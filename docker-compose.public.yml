@@ -109,6 +109,13 @@ services:
       # Page events (blocks, caret, presence) go to collabpage:<pageId>; the deployed client
       # drops them on collab:<ws>, so off here means no live co-editing (0/12 edits, 2026-10-27).
       COLLAB_PAGE_TOPICS: "1"
+      # Server-Timing on the events route: per-hop durations + PostgREST call count, read by the
+      # rtmulti probe to find where co-edit latency goes (bridge-server-timing.mjs). Header only.
+      COLLAB_SERVER_TIMING: "1"
+      # Allow verdicts of the events route cached ≤2 s (bridge-collab-auth-cache.mjs, devil C5):
+      # 5 PostgREST reads per co-edit event made access p50 174 ms (rtmulti, 2026-10-27).
+      # Writers bump the access generation, so a revoke is never served from the cache.
+      COLLAB_AUTH_CACHE: "1"
 
   # Image generation stays off in public until the prompt gate and the output
   # gate exist (devil C70/C72/C73): environment: beats .env.local, so a stray
