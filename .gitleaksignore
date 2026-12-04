@@ -58,7 +58,8 @@ apps/osionos/app/tests/bridge/ide-exec-parse.test.mjs:generic-api-key:45
 scripts/tests/revoke-automation-sessions.bats:generic-api-key:65
 
 # Doc examples: $VAR placeholders in curl lines, sample CLI output of local dev engines (archive),
-# SonarCloud issue ids, a public CI badge token
+# SonarCloud issue ids, a public CI badge token, the RFC 6455 sample Sec-WebSocket-Key nonce
+docs/superpowers/plans/2026-10-26-beta-release-pipeline.md:generic-api-key:679
 apps/grobase/infra/config/audit/issues-all.json:generic-api-key:132
 apps/grobase/infra/config/audit/issues-all.json:generic-api-key:3
 apps/grobase/infra/config/audit/issues-all.json:generic-api-key:46
