@@ -73,6 +73,10 @@ COPY scripts/bridge-session-token.mjs scripts/bridge-session-cutoff.mjs scripts/
 # 5xx scrub (osionos develop, 2026-11-23). The character class keeps the build working on
 # a pin that predates the module: a wildcard that matches nothing copies nothing.
 COPY scripts/bridge-error-sentence[s].mjs ./scripts/
+# The outbound-address guard shared with the bridge (custom apps U2, RL1):
+# connections/endpointGuard.ts and platformProviders.ts import it once the pin
+# carries it; the character class keeps an older pin building.
+COPY scripts/bridge-egress-guar[d].mjs ./scripts/
 # The lists of the L0 gate: the module reads them next to itself, at import.
 COPY scripts/moderation-lists ./scripts/moderation-lists
 
