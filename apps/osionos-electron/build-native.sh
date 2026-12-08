@@ -16,7 +16,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; cd "$REPO"
 EL=apps/osionos-electron; RT="$EL/native-runtime"; CACHE="$EL/.native-cache"
 GW_IMAGE="${AUTH_GATEWAY_IMAGE:-dlesieur/prismatica-auth-gateway:latest}"
 GOTRUE_IMAGE="${BAAS_GOTRUE_IMAGE:-public.ecr.aws/supabase/gotrue:v2.188.1}"
-PG_VER="${PG_VER:-16.4.0}"; PGRST_VER="${PGRST_VER:-v12.2.3}"
+PG_VER="${PG_VER:-16.4.0}"; PGRST_VER="${PGRST_VER:-v12.2.3}"; PGVECTOR_VER="${PGVECTOR_VER:-v0.8.0}"
 MODE="${1:-}"
 
 echo "[1/5] reset $RT"
@@ -25,15 +25,24 @@ rm -rf "$RT"; mkdir -p "$RT/gateway" "$RT/bridge" "$RT/native" "$RT/models" "$RT
 echo "[2/5] extract the auth-gateway Node bundle from $GW_IMAGE"
 cid="$(docker create "$GW_IMAGE")"
 docker cp "$cid:/app/scripts" "$RT/gateway/scripts" >/dev/null
-mkdir -p "$RT/gateway/node_modules/@mini-baas"
-docker cp "$cid:/app/node_modules/@mini-baas/js" "$RT/gateway/node_modules/@mini-baas/js" >/dev/null
+mkdir -p "$RT/gateway/node_modules/@grobase"
+docker cp "$cid:/app/node_modules/@grobase/js" "$RT/gateway/node_modules/@grobase/js" >/dev/null
 docker rm -f "$cid" >/dev/null
 
 echo "[3/5] copy bridge + native modules + migrations"
-cp apps/osionos/app/scripts/bridge-api.mjs apps/osionos/app/scripts/bridge-graph.mjs "$RT/bridge/"
+# Same set as the bridge image (apps/osionos/app/docker/services/bridge/Dockerfile COPY lines).
+find apps/osionos/app/scripts -maxdepth 1 \( -name 'bridge-*.mjs' -o -name 'ide-*.mjs' \) \
+  ! -name '*.test.mjs' -exec cp {} "$RT/bridge/" \;
+cp -r apps/osionos/app/scripts/moderation-lists "$RT/bridge/"
 cp "$EL"/native/firstrun.mjs "$EL"/native/restProxy.mjs "$EL"/native/supervisor.mjs \
    "$EL"/native/supervisor-run.mjs "$EL"/native/bootstrap.sql "$RT/native/"
 cp models/*.sql "$RT/models/"
+# The schema hosted runs: every grobase migration in pg-migrate's glob order, then the groot
+# models in the shared order (scripts/apply-models.sh).
+GB_MIGRATIONS=apps/grobase/scripts/migrations/postgresql
+for f in "$GB_MIGRATIONS"/*.sql; do cp "$f" "$RT/models/grobase-${f##*/}"; done
+{ (cd "$RT/models" && find . -maxdepth 1 -name 'grobase-*.sql' -printf '%f\n' | LC_ALL=C sort)
+  bash scripts/apply-models.sh order | sed 's|.*/||'; } > "$RT/models/ORDER"
 
 echo "[4/5] acquire binaries (cached in $CACHE): embedded postgres $PG_VER + postgrest $PGRST_VER"
 if [ ! -f "$CACHE/pg-$PG_VER.txz" ]; then
@@ -44,6 +53,16 @@ if [ ! -f "$CACHE/pg-$PG_VER.txz" ]; then
   mv "$CACHE/pgx"/postgres-linux-*.txz "$CACHE/pg-$PG_VER.txz"; rm -rf "$CACHE/pgx" "$CACHE/pg.jar"
 fi
 tar -xJf "$CACHE/pg-$PG_VER.txz" -C "$RT/pgsql"
+# pgvector (the AI, social and recommendation models) is not in zonky's contrib set.
+if [ ! -f "$CACHE/pgvector-$PGVECTOR_VER/vector.so" ]; then
+  mkdir -p "$CACHE/pgvector-$PGVECTOR_VER"
+  docker run --rm -v "$REPO/$CACHE/pgvector-$PGVECTOR_VER":/out public.ecr.aws/docker/library/postgres:16-bookworm bash -ec "
+    apt-get update -qq && apt-get install -y -qq --no-install-recommends build-essential git ca-certificates postgresql-server-dev-16 >/dev/null
+    git clone -q --depth 1 --branch $PGVECTOR_VER https://github.com/pgvector/pgvector.git /src && cd /src && make -s OPTFLAGS='' >/dev/null
+    cp vector.so vector.control sql/vector--*.sql /out/ && chown -R $(id -u):$(id -g) /out"
+fi
+cp "$CACHE/pgvector-$PGVECTOR_VER/vector.so" "$RT/pgsql/lib/postgresql/"
+cp "$CACHE/pgvector-$PGVECTOR_VER"/vector.control "$CACHE/pgvector-$PGVECTOR_VER"/vector--*.sql "$RT/pgsql/share/postgresql/extension/"
 if [ ! -f "$CACHE/postgrest-$PGRST_VER" ]; then
 
   curl -fsSL --proto '=https' --tlsv1.2 -o "$CACHE/pgrst.tar.xz" "https://github.com/PostgREST/postgrest/releases/download/${PGRST_VER}/postgrest-${PGRST_VER}-linux-static-x64.tar.xz"
@@ -61,7 +80,7 @@ echo "[5/5] bundle the pure-JS pg client (zonky ships no psql)"
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/tmp/.npm \
   -v "$REPO/$RT":/w -w /w public.ecr.aws/docker/library/node:22-bookworm-slim \
   npm install pg@8 --no-audit --no-fund --omit=dev >/dev/null 2>&1
-echo "  assembled $(find "$RT" -type f | wc -l) files ($(du -sh "$RT" | cut -f1)); pg=$(ls "$RT"/pgsql/bin | tr '\n' ' ')"
+echo "  assembled $(find "$RT" -type f | wc -l) files ($(du -sh "$RT" | cut -f1)); pg=$(find "$RT"/pgsql/bin -mindepth 1 -maxdepth 1 -printf '%f ')"
 
 # ---- --test: boot the whole stack end-to-end in one container --------------
 if [ "$MODE" = "--test" ]; then

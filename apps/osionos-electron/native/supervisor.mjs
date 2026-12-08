@@ -13,7 +13,7 @@
 // extraResources (build.sh --native). Pure Node — no deps.
 // ===========================================================================
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, readdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { firstRun, importDump, applyPostGoTrueMigrations } from "./firstrun.mjs";
 import { startRestProxy } from "./restProxy.mjs";
@@ -33,6 +33,16 @@ async function httpOk(url, init) {
   try { return (await fetch(url, init)).status < 500; } catch { return false; }
 }
 
+// Each child appends stdout+stderr to <dataDir>/logs/<name>.log (dir 0700, file 0600), so a
+// child that dies at boot leaves its reason behind instead of a bare health-gate timeout.
+// Caveat: no rotation and no redaction; a child that prints a secret writes it to its log.
+function logStdio(dataDir, name) {
+  const dir = join(dataDir, "logs");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const fd = openSync(join(dir, `${name}.log`), "a", 0o600);
+  return ["ignore", fd, fd];
+}
+
 // ---- Postgres: initdb on first launch, then run on loopback --------------
 function ensurePgData({ bin, dataDir, superPass }) {
   const pgdata = join(dataDir, "pgdata");
@@ -45,9 +55,9 @@ function ensurePgData({ bin, dataDir, superPass }) {
   return pgdata;
 }
 
-function startPostgres({ bin, pgdata, port }, children) {
+function startPostgres({ bin, pgdata, port, dataDir }, children) {
   // Loopback only; the unix socket lives in pgdata so nothing leaks to the host.
-  const child = spawn(bin.postgres, ["-D", pgdata, "-p", String(port), "-c", "listen_addresses=127.0.0.1", "-k", pgdata], { stdio: "ignore" });
+  const child = spawn(bin.postgres, ["-D", pgdata, "-p", String(port), "-c", "listen_addresses=127.0.0.1", "-k", pgdata], { stdio: logStdio(dataDir, "postgres") });
   children.push({ name: "postgres", child });
   return child;
 }
@@ -60,7 +70,7 @@ export async function startSuite(opts) {
   try {
     // 1. Postgres
     const pgdata = ensurePgData({ bin, dataDir, superPass });
-    startPostgres({ bin, pgdata, port: ports.pg }, children);
+    startPostgres({ bin, pgdata, port: ports.pg, dataDir }, children);
 
     // 2. Schema + secrets (idempotent). firstRun connect-retries via the pure-JS
     //    `pg` client == the postgres readiness gate (zonky ships no pg_isready/psql).
@@ -69,7 +79,7 @@ export async function startSuite(opts) {
     // 2b. gotrue (static Go binary) — the password authority for real accounts.
     //     Runs its own migrations into the auth schema; shares the JWT secret with
     //     postgrest + the gateway so tokens validate everywhere. Autoconfirm = no SMTP.
-    const gotrue = spawn(bin.gotrue, [], { stdio: "ignore", env: { ...process.env,
+    const gotrue = spawn(bin.gotrue, [], { stdio: logStdio(dataDir, "gotrue"), env: { ...process.env,
       GOTRUE_API_HOST: "127.0.0.1", GOTRUE_API_PORT: String(ports.gotrue),
       GOTRUE_DB_DRIVER: "postgres",
       GOTRUE_DB_DATABASE_URL: `postgres://postgres:${superPass}@127.0.0.1:${ports.pg}/postgres?search_path=auth`,
@@ -92,7 +102,7 @@ export async function startSuite(opts) {
     }
 
     // 3. PostgREST (connects as authenticator; JWT-gated) — proven path
-    const rest = spawn(bin.postgrest, [], { stdio: "ignore", env: { ...process.env,
+    const rest = spawn(bin.postgrest, [], { stdio: logStdio(dataDir, "postgrest"), env: { ...process.env,
       PGRST_DB_URI: `postgres://authenticator:${secrets.authenticatorPassword}@127.0.0.1:${ports.pg}/postgres`,
       PGRST_DB_SCHEMAS: "public", PGRST_DB_ANON_ROLE: "anon",
       PGRST_JWT_SECRET: secrets.jwtSecret, PGRST_SERVER_PORT: String(ports.postgrest) } });
@@ -112,7 +122,7 @@ export async function startSuite(opts) {
     //    No gotrue service (marker only), no Redis (store.mjs falls back to a bounded
     //    in-memory map when REDIS_URL is empty). Talks to the DB via the SDK -> restProxy.
     //    cwd = gateway dir so its bundled node_modules resolve.
-    const gw = spawn(bin.node, [bin.gatewayScript], { cwd: bin.gatewayDir, stdio: "ignore", env: { ...process.env, ...(bin.nodeEnv || {}),
+    const gw = spawn(bin.node, [bin.gatewayScript], { cwd: bin.gatewayDir, stdio: logStdio(dataDir, "auth-gateway"), env: { ...process.env, ...(bin.nodeEnv || {}),
       AUTH_GATEWAY_PORT: String(ports.gateway),
       PUBLIC_BAAS_URL: `http://127.0.0.1:${ports.restProxy}`,
       PUBLIC_BAAS_ANON_KEY: secrets.anonKey, SERVICE_ROLE_KEY: secrets.serviceRoleKey,
@@ -125,7 +135,7 @@ export async function startSuite(opts) {
     await waitUntil("auth-gateway", () => httpOk(`http://127.0.0.1:${ports.gateway}/`));
 
     // 6. bridge (zero-dep Node) — what the renderer talks to on :4000
-    const bridge = spawn(bin.node, [bin.bridgeScript], { stdio: "ignore", env: { ...process.env, ...(bin.nodeEnv || {}),
+    const bridge = spawn(bin.node, [bin.bridgeScript], { stdio: logStdio(dataDir, "bridge"), env: { ...process.env, ...(bin.nodeEnv || {}),
       OSIONOS_BRIDGE_PORT: String(ports.bridge),
       OSIONOS_BAAS_URL: `http://127.0.0.1:${ports.restProxy}`,
       AUTH_GATEWAY_URL: `http://127.0.0.1:${ports.gateway}`,

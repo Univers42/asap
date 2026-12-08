@@ -11,7 +11,7 @@
 // as the postgres readiness gate.
 // ===========================================================================
 import pg from "pg";
-import { randomBytes, createHmac } from "node:crypto";
+import { randomBytes, createHmac, createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -21,36 +21,24 @@ import { tmpdir } from "node:os";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Authoritative production order (apps/baas/scripts/apply-project-sql.sh):
-// user -> gdpr -> auth-security -> osionos-bridge -> folder-surface -> rls-hardening.
-// gdpr adds users.deletion_requested_at/deleted_at (a migrated dump needs them);
-// rls-hardening last (it grants on the gdpr functions). Calendar/mail are skipped
-// (separate apps). bootstrap.sql (roles) runs before all of these. object-databases
-// last — it needs osionos_workspaces (from osionos-bridge) and is otherwise standalone;
-// it gives the offline edition the same server-side home for `/database` blocks.
-// osionos-service-role-only-migration.sql runs after everything: it revokes what
-// earlier files and older boots granted, closing /rest/v1 and /graphql/v1 for
-// osionos_* to anon and authenticated.
+// The schema is grobase 001_initial_schema.sql plus every groot model, in the order
+// build-native.sh writes to <migrationsDir>/ORDER from `scripts/apply-models.sh order`
+// (one order for hosted and local). The ledger is the same table apply-models.sh keeps.
 const SERVICE_ROLE_ONLY = "osionos-service-role-only-migration.sql";
-const AUTH_SESSION_CUTOFFS = "auth-session-cutoffs.sql";
-const ACCOUNT_FOUNDATION = "osionos-account-foundation-migration.sql";
-const MIGRATIONS = [
-  "user.sql",
-  "gdpr-migration.sql",
-  "auth-security-migration.sql",
-  "osionos-bridge-migration.sql",
-  "osionos-folder-surface-migration.sql",
-  "rls-hardening-migration.sql",
-  "osionos-admin-migration.sql",
-  "osionos-object-databases-migration.sql",
-  "osionos-page-cover-position-migration.sql",
-  "osionos-page-search-migration.sql",
-  "osionos-page-version-migration.sql",
-  "osionos-page-version-tombstone-migration.sql",
-  "osionos-app-connections-migration.sql",
-  "osionos-code-surface-migration.sql",
-  SERVICE_ROLE_ONLY,
-];
+const GRANTS_LAST = "users-pii-grants-migration.sql";
+// Never run locally:
+// - seeds.sql: demo rows.
+// - user.sql, gdpr-migration.sql, rls-hardening-migration.sql: the older integer-id users model;
+//   grobase's uuid public.users replaces it and nothing the bridge or gateway calls lives there.
+// - newsletter-optin-migration.sql: psql-only (\gset/\if). The gateway's newsletter routes
+//   therefore have no functions locally, which a one-owner install does not need.
+const SKIP = new Set([
+  "seeds.sql", "user.sql", "gdpr-migration.sql", "rls-hardening-migration.sql", "newsletter-optin-migration.sql",
+]);
+const LEDGER_SQL = `CREATE TABLE IF NOT EXISTS public.osionos_model_migrations (
+  filename text PRIMARY KEY, sha256 text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE public.osionos_model_migrations ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.osionos_model_migrations FROM anon, authenticated;`;
 
 function signJwt(payload, secret) {
   const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -88,40 +76,84 @@ async function connectWithRetry(cfg, tries = 90, delayMs = 500) {
   throw new Error(`postgres did not become ready: ${lastErr?.message || "unknown"}`);
 }
 
-// Apply bootstrap + osionos migrations (idempotent) + (re)assert the authenticator
-// password; return the local secrets. NOTE: gotrue's auth.users is created later
-// (when gotrue starts), so the data import runs separately, after gotrue — see importDump.
+// Bootstrap the roles (idempotent) + (re)assert the authenticator password; return the
+// local secrets. The models need gotrue's auth.users, so they apply later, after gotrue.
 export async function firstRun(cfg) {
   const secrets = ensureSecrets(cfg.dataDir);
   const client = await connectWithRetry(cfg);
   try {
     const { rows } = await client.query("SELECT to_regclass('public.osionos_pages') IS NOT NULL AS done");
-    const bootstrapped = !rows[0].done;
-    if (bootstrapped) {
-      await client.query(readFileSync(join(HERE, "bootstrap.sql"), "utf8"));
-      for (const m of MIGRATIONS) await client.query(readFileSync(join(cfg.migrationsDir, m), "utf8"));
-    } else {
-      // Existing installs keep the grants they received at their first launch.
-      await client.query(readFileSync(join(cfg.migrationsDir, SERVICE_ROLE_ONLY), "utf8"));
-    }
+    await client.query(readFileSync(join(HERE, "bootstrap.sql"), "utf8"));
     await client.query(`ALTER ROLE authenticator LOGIN PASSWORD '${secrets.authenticatorPassword}'`);
-    return { secrets, bootstrapped };
+    return { secrets, bootstrapped: !rows[0].done };
   } finally {
     await client.end();
   }
 }
 
-// Applied on every boot, AFTER gotrue: both files reference auth.users, which only
-// gotrue's own migrations create, so they cannot sit in MIGRATIONS. The bridge enforces
-// session cutoffs and loads public.osionos_sessions whenever it has a service key and BaaS
-// URL, and answers 503 until it can read both, so a desktop install without them would
-// serve nothing. Both files are idempotent.
+// grobase migrations open with `#` lines that its pg-migrate drops (`sed "/^#/d"`) before psql.
+const stripGrobaseHeader = (name, sql) => (name.startsWith("grobase-") ? sql.replace(/^#.*$/gm, "") : sql);
+
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+
+// One file in one transaction, recorded in the ledger in that same transaction.
+// Caveat: CONCURRENTLY is stripped (it cannot run in a transaction), so an index build on
+// an existing install locks its table for the build; one owner's tables make that brief.
+async function applyOne(client, name, sql) {
+  await client.query("BEGIN");
+  try {
+    await client.query(sql.replace(/\bCONCURRENTLY\b/gi, ""));
+    await client.query(
+      "INSERT INTO public.osionos_model_migrations (filename, sha256) VALUES ($1, $2) ON CONFLICT (filename) DO UPDATE SET sha256 = EXCLUDED.sha256, applied_at = now()",
+      [name, sha256(sql)],
+    );
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  }
+}
+
+// Apply in ORDER, then retry the failures until a pass applies nothing new. The order is
+// right for a database that grew file by file; a fresh one meets a few files before
+// the ones they need, and a later pass picks them up.
+// Caveat: a file that fails for a reason other than order is retried once per pass and
+// reported only at the end, with the error from its last attempt.
+export async function applyUntilStable(client, files, readSql) {
+  const applied = [];
+  let pending = files;
+  for (;;) {
+    const failed = [];
+    for (const name of pending) {
+      try { await applyOne(client, name, readSql(name)); applied.push(name); }
+      catch (err) { failed.push(`${name}: ${String(err.message).split("\n")[0]}`); }
+    }
+    if (failed.length === 0) return applied;
+    if (failed.length === pending.length) throw new Error(`models that never apply: ${failed.join("; ")}`);
+    pending = failed.map((line) => line.slice(0, line.indexOf(": ")));
+  }
+}
+
+// Every boot, AFTER gotrue (the models reference auth.users): apply each model that is new
+// or changed since the ledger recorded it. The bridge answers 503 until the session tables
+// exist, so a failure here stops the boot instead of serving a half schema.
 export async function applyPostGoTrueMigrations(cfg) {
   const client = await connectWithRetry(cfg);
   try {
-    for (const file of [AUTH_SESSION_CUTOFFS, ACCOUNT_FOUNDATION]) {
-      await client.query(readFileSync(join(cfg.migrationsDir, file), "utf8"));
+    const readSql = (name) => stripGrobaseHeader(name, readFileSync(join(cfg.migrationsDir, name), "utf8"));
+    const order = readSql("ORDER").split("\n").map((l) => l.trim()).filter((l) => l && !SKIP.has(l));
+    await client.query(LEDGER_SQL);
+    const { rows } = await client.query("SELECT filename, sha256 FROM public.osionos_model_migrations");
+    const recorded = new Map(rows.map((r) => [r.filename, r.sha256]));
+    const pending = order.filter((name) => recorded.get(name) !== sha256(readSql(name)));
+    const applied = await applyUntilStable(client, pending, readSql);
+    // A file retried in a later pass ran after the grants files; re-assert both last.
+    const grantsAt = applied.indexOf(GRANTS_LAST);
+    if (grantsAt !== -1 && grantsAt < applied.length - 1) {
+      for (const name of [GRANTS_LAST, SERVICE_ROLE_ONLY]) await applyOne(client, name, readSql(name));
     }
+    // Existing installs keep only the grants the service-role-only file leaves.
+    await client.query(readSql(SERVICE_ROLE_ONLY));
   } finally {
     await client.end();
   }

@@ -8,6 +8,8 @@
 -- ===========================================================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+-- gotrue runs with search_path=auth and creates nothing outside it (grobase db-bootstrap.psql:2).
+CREATE SCHEMA IF NOT EXISTS auth;
 
 -- PostgREST roles. anon/authenticated are SET ROLE'd into per request from the
 -- JWT; service_role bypasses RLS for the bridge's server-side reads/writes.
@@ -22,6 +24,8 @@ DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticator')
 GRANT anon, authenticated, service_role TO authenticator;
 
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES   TO anon, authenticated;
+-- No default table privilege for the PostgREST roles, as hosted (db-bootstrap.psql N-3): every
+-- table PostgREST serves carries its own GRANT, so a table nothing granted stays unreachable.
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM anon, authenticated;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL                          ON TABLES   TO service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT                 ON SEQUENCES TO anon, authenticated, service_role;

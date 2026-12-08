@@ -1,89 +1,141 @@
 "use strict";
-// P9/P0-4: the native edition applies the session cutoffs and the account foundation
-// after gotrue created auth.users, because the bridge answers 503 until it can read
-// both public.auth_session_cutoffs and public.osionos_sessions.
-// No supervisor smoke run here (test/smoke SKIPs the native edition); this proves the
-// applied SQL and the call order in supervisor.mjs.
-const { describe, it, before, after } = require("node:test");
+// The native edition builds its schema from the shared model order (ORDER, written by
+// build-native.sh from scripts/apply-models.sh) with the same ledger hosted keeps. A fresh
+// database meets a few files before the ones they need, so failures are retried in passes.
+// The bridge answers 503 until the session tables exist, so a file that never applies
+// must stop the boot. No supervisor smoke run here; this proves the runner and its wiring.
+const { describe, it, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
 const NATIVE = path.join(__dirname, "..", "native");
-const MODELS = path.join(__dirname, "..", "..", "..", "models");
-const CUTOFFS_FILE = "auth-session-cutoffs.sql";
-const FOUNDATION_FILE = "osionos-account-foundation-migration.sql";
+const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
 
-describe("applyPostGoTrueMigrations", () => {
+describe("native model runner", () => {
   let dir;
-  let applyPostGoTrueMigrations;
+  let models;
+  let runner;
+  const db = globalThis;
+
+  // Writes ORDER plus one file per name; a file's SQL is its own name, so the log reads plainly.
+  function writeModels(names) {
+    fs.rmSync(models, { recursive: true, force: true });
+    fs.mkdirSync(models);
+    for (const name of names) fs.writeFileSync(path.join(models, name), `-- ${name}`);
+    fs.writeFileSync(path.join(models, "ORDER"), `${names.join("\n")}\n`);
+  }
+  const cfg = () => ({ host: "h", port: 1, db: "d", superUser: "u", superPass: "p", migrationsDir: models });
+  const attempted = () => db.__pg.log.filter((sql) => sql.startsWith("-- ")).map((sql) => sql.slice(3));
 
   before(async () => {
     // WHY: firstrun.mjs imports `pg`, which only exists in native-runtime. A copy of the real
-    // file beside a recording stub pg exercises the real code without installing the driver.
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-post-gotrue-"));
+    // file beside a stub pg exercises the real code without installing the driver.
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-models-"));
+    models = path.join(dir, "models");
     fs.mkdirSync(path.join(dir, "native"));
     fs.mkdirSync(path.join(dir, "node_modules", "pg"), { recursive: true });
     fs.copyFileSync(path.join(NATIVE, "firstrun.mjs"), path.join(dir, "native", "firstrun.mjs"));
     fs.writeFileSync(path.join(dir, "node_modules", "pg", "package.json"), '{"name":"pg","main":"index.js"}');
     fs.writeFileSync(
       path.join(dir, "node_modules", "pg", "index.js"),
-      `const log = (globalThis.__pgLog = globalThis.__pgLog || []);
-       class Client {
-         async connect() { log.push("connect"); }
-         async query(sql) { log.push(["query", sql]); }
-         async end() { log.push("end"); }
+      `class Client {
+         async connect() { globalThis.__pg.events.push("connect"); }
+         async query(sql) {
+           const s = globalThis.__pg;
+           s.log.push(sql);
+           if (sql.startsWith("SELECT filename, sha256")) return { rows: s.ledger };
+           const blocked = s.needs[sql.slice(3)];
+           if (blocked && !s.log.some((q) => q === "-- " + blocked)) throw new Error("missing " + blocked);
+           if (s.broken.has(sql.slice(3))) throw new Error("syntax error\\nLINE 1");
+           return { rows: [] };
+         }
+         async end() { globalThis.__pg.events.push("end"); }
        }
        module.exports = { Client };
        module.exports.default = module.exports;`,
     );
-    ({ applyPostGoTrueMigrations } = await import(path.join(dir, "native", "firstrun.mjs")));
+    runner = await import(path.join(dir, "native", "firstrun.mjs"));
+  });
+
+  beforeEach(() => {
+    db.__pg = { log: [], events: [], ledger: [], needs: {}, broken: new Set() };
   });
 
   after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  it("connects, applies the cutoffs then the foundation verbatim, then closes", async () => {
-    globalThis.__pgLog.length = 0;
-    await applyPostGoTrueMigrations({ host: "h", port: 1, db: "d", superUser: "u", superPass: "p", migrationsDir: MODELS });
-    const cutoffs = fs.readFileSync(path.join(MODELS, CUTOFFS_FILE), "utf8");
-    const foundation = fs.readFileSync(path.join(MODELS, FOUNDATION_FILE), "utf8");
-    assert.deepEqual(globalThis.__pgLog, ["connect", ["query", cutoffs], ["query", foundation], "end"]);
+  it("applies a file met before its dependency in a later pass", async () => {
+    writeModels(["a.sql", "b.sql", "osionos-service-role-only-migration.sql"]);
+    db.__pg.needs["a.sql"] = "b.sql";
+    await runner.applyPostGoTrueMigrations(cfg());
+    assert.deepEqual(attempted(), ["a.sql", "b.sql", "osionos-service-role-only-migration.sql", "a.sql", "osionos-service-role-only-migration.sql"]);
+    assert.deepEqual(db.__pg.events, ["connect", "end"]);
   });
 
-  it("closes the connection when the cutoffs file is missing, and rejects", async () => {
-    globalThis.__pgLog.length = 0;
-    await assert.rejects(applyPostGoTrueMigrations({ host: "h", port: 1, db: "d", superUser: "u", superPass: "p", migrationsDir: dir }), /ENOENT/);
-    assert.deepEqual(globalThis.__pgLog, ["connect", "end"]);
+  it("skips seeds and the psql-only newsletter file, and what the ledger already holds", async () => {
+    writeModels(["seeds.sql", "newsletter-optin-migration.sql", "done.sql", "new.sql", "osionos-service-role-only-migration.sql"]);
+    db.__pg.ledger = [
+      { filename: "done.sql", sha256: sha("-- done.sql") },
+      { filename: "osionos-service-role-only-migration.sql", sha256: sha("-- osionos-service-role-only-migration.sql") },
+    ];
+    await runner.applyPostGoTrueMigrations(cfg());
+    assert.deepEqual(attempted(), ["new.sql", "osionos-service-role-only-migration.sql"]);
   });
 
-  it("closes the connection when the foundation file is missing, after the cutoffs", async () => {
-    const cutoffsOnly = path.join(dir, "cutoffs-only");
-    fs.mkdirSync(cutoffsOnly, { recursive: true });
-    fs.copyFileSync(path.join(MODELS, CUTOFFS_FILE), path.join(cutoffsOnly, CUTOFFS_FILE));
-    globalThis.__pgLog.length = 0;
-    await assert.rejects(applyPostGoTrueMigrations({ host: "h", port: 1, db: "d", superUser: "u", superPass: "p", migrationsDir: cutoffsOnly }), /ENOENT/);
-    assert.deepEqual(globalThis.__pgLog, ["connect", ["query", fs.readFileSync(path.join(MODELS, CUTOFFS_FILE), "utf8")], "end"]);
+  it("re-applies a changed file", async () => {
+    writeModels(["edited.sql", "osionos-service-role-only-migration.sql"]);
+    db.__pg.ledger = [{ filename: "edited.sql", sha256: sha("an older body") }];
+    await runner.applyPostGoTrueMigrations(cfg());
+    assert.ok(attempted().includes("edited.sql"));
+  });
+
+  it("re-asserts the grants files when a retried file ran after them", async () => {
+    const grants = "users-pii-grants-migration.sql";
+    const serviceOnly = "osionos-service-role-only-migration.sql";
+    writeModels(["late.sql", "dep.sql", serviceOnly, grants]);
+    db.__pg.needs["late.sql"] = "dep.sql";
+    await runner.applyPostGoTrueMigrations(cfg());
+    assert.deepEqual(attempted(), ["late.sql", "dep.sql", serviceOnly, grants, "late.sql", grants, serviceOnly, serviceOnly]);
+  });
+
+  it("stops the boot naming each file that never applies, and closes the connection", async () => {
+    writeModels(["good.sql", "bad.sql", "osionos-service-role-only-migration.sql"]);
+    db.__pg.broken.add("bad.sql");
+    await assert.rejects(runner.applyPostGoTrueMigrations(cfg()), /models that never apply: bad\.sql: syntax error$/);
+    assert.deepEqual(db.__pg.events, ["connect", "end"]);
+  });
+
+  it("strips CONCURRENTLY so an index file can run in its transaction", async () => {
+    const applied = await runner.applyUntilStable(
+      { query: async (sql) => { db.__pg.log.push(sql); return { rows: [] }; } },
+      ["idx.sql"],
+      () => "CREATE INDEX CONCURRENTLY IF NOT EXISTS i ON t (c);",
+    );
+    assert.deepEqual(applied, ["idx.sql"]);
+    assert.ok(db.__pg.log.includes("CREATE INDEX  IF NOT EXISTS i ON t (c);"));
   });
 });
 
 describe("supervisor wiring", () => {
   const supervisor = fs.readFileSync(path.join(NATIVE, "supervisor.mjs"), "utf8");
+  const build = fs.readFileSync(path.join(__dirname, "..", "build-native.sh"), "utf8");
 
-  it("applies the post-GoTrue migrations after gotrue is healthy and before postgrest starts", () => {
+  it("applies the models after gotrue is healthy and before postgrest starts", () => {
     const gotrueReady = supervisor.indexOf('waitUntil("gotrue"');
     const apply = supervisor.indexOf("await applyPostGoTrueMigrations(");
     const postgrest = supervisor.indexOf("const rest = spawn(");
     assert.ok(gotrueReady > 0 && apply > gotrueReady && postgrest > apply, `order ${gotrueReady} < ${apply} < ${postgrest}`);
   });
 
-  it("no longer calls a cutoffs-only step", () => {
-    assert.ok(!supervisor.includes("applyAuthSessionCutoffs"));
+  it("bundles grobase migrations, the shared model order and pgvector", () => {
+    assert.match(build, /scripts\/apply-models\.sh order/);
+    assert.match(build, /apps\/grobase\/scripts\/migrations\/postgresql/);
+    assert.match(build, /vector\.so/);
   });
 
-  it("ships both models files in the native bundle", () => {
-    assert.ok(fs.existsSync(path.join(MODELS, CUTOFFS_FILE)));
-    assert.ok(fs.existsSync(path.join(MODELS, FOUNDATION_FILE)));
-    assert.match(fs.readFileSync(path.join(__dirname, "..", "build-native.sh"), "utf8"), /cp models\/\*\.sql/);
+  it("gives every child a log file instead of discarding its output", () => {
+    assert.ok(!supervisor.includes('stdio: "ignore"'));
   });
 });
