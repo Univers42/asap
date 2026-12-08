@@ -93,13 +93,19 @@ file_sum() { sha256sum "$1" | cut -d' ' -f1; }
 # The glob follows LC_COLLATE: under en_US.UTF-8 `users-pii-grants-migration.sql` sorts before
 # `user.sql`. The users grants file must override every grant before it, so it goes last by
 # name, not by collation (ADR 0014, ML-7). Paths are word-split: MODELS_DIR has no spaces.
+# folder-, wiki- and code-surface each DROP+ADD the whole osionos_pages_surface_check, and
+# by name `code` sorts first, so a fresh database ended on wiki's list without 'code'. code
+# is the newest and the only full list: it goes after the other two.
 GRANTS_LAST=users-pii-grants-migration.sql
+SURFACE_LAST=osionos-code-surface-migration.sql
 ordered_models() {
 	for f in "$MODELS_DIR"/*.sql; do
 		[ -f "$f" ] || continue
-		[ "$(basename "$f")" = "$GRANTS_LAST" ] || printf '%s\n' "$f"
+		case "$(basename "$f")" in "$GRANTS_LAST" | "$SURFACE_LAST") ;; *) printf '%s\n' "$f" ;; esac
 	done
-	if [ -f "$MODELS_DIR/$GRANTS_LAST" ]; then printf '%s\n' "$MODELS_DIR/$GRANTS_LAST"; fi
+	for last in "$SURFACE_LAST" "$GRANTS_LAST"; do
+		if [ -f "$MODELS_DIR/$last" ]; then printf '%s\n' "$MODELS_DIR/$last"; fi
+	done
 }
 
 # Record every current file as applied without running any SQL.
