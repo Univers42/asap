@@ -76,8 +76,18 @@ async function connectWithRetry(cfg, tries = 90, delayMs = 500) {
   throw new Error(`postgres did not become ready: ${lastErr?.message || "unknown"}`);
 }
 
+// The first gotrue account is the install's owner; null until someone signed up. Two
+// statements: Postgres resolves auth.users at parse time, so a CASE guard cannot hide it
+// before gotrue's first boot creates the table.
+async function readOwnerEmail(client) {
+  const { rows } = await client.query("SELECT to_regclass('auth.users') IS NOT NULL AS ready");
+  if (!rows[0].ready) return null;
+  const owner = await client.query("SELECT email FROM auth.users ORDER BY created_at LIMIT 1");
+  return owner.rows[0]?.email ?? null;
+}
+
 // Bootstrap the roles (idempotent) + (re)assert the authenticator password; return the
-// local secrets. The models need gotrue's auth.users, so they apply later, after gotrue.
+// local secrets and the owner. The models need gotrue's auth.users, so they apply later.
 export async function firstRun(cfg) {
   const secrets = ensureSecrets(cfg.dataDir);
   const client = await connectWithRetry(cfg);
@@ -85,7 +95,7 @@ export async function firstRun(cfg) {
     const { rows } = await client.query("SELECT to_regclass('public.osionos_pages') IS NOT NULL AS done");
     await client.query(readFileSync(join(HERE, "bootstrap.sql"), "utf8"));
     await client.query(`ALTER ROLE authenticator LOGIN PASSWORD '${secrets.authenticatorPassword}'`);
-    return { secrets, bootstrapped: !rows[0].done };
+    return { secrets, bootstrapped: !rows[0].done, ownerEmail: await readOwnerEmail(client) };
   } finally {
     await client.end();
   }

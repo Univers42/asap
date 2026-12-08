@@ -14,7 +14,10 @@ import http from "node:http";
 // routes: [{ prefix: "/rest/v1", target: "http://127.0.0.1:33001" }, ...]
 export function startRestProxy({ listenPort, routes }) {
   const compiled = routes.map((r) => ({ prefix: r.prefix, target: new URL(r.target) }));
+  const ownHosts = new Set([`127.0.0.1:${listenPort}`, `localhost:${listenPort}`]);
   const server = http.createServer((req, res) => {
+    // A foreign Host on loopback is DNS rebinding: a page's own name resolved to 127.0.0.1.
+    if (!ownHosts.has(String(req.headers.host || "").toLowerCase())) { res.writeHead(421).end('{"error":"loopback only"}'); return; }
     const url = req.url || "/";
     const route = compiled.find((r) => url === r.prefix || url.startsWith(`${r.prefix}/`) || url.startsWith(`${r.prefix}?`));
     if (!route) { res.writeHead(404).end('{"error":"no route"}'); return; }

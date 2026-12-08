@@ -22,18 +22,25 @@ MODE="${1:-}"
 echo "[1/5] reset $RT"
 rm -rf "$RT"; mkdir -p "$RT/gateway" "$RT/bridge" "$RT/native" "$RT/models" "$RT/pgsql" "$RT/bin"; mkdir -p "$CACHE"
 
-echo "[2/5] extract the auth-gateway Node bundle from $GW_IMAGE"
+# Sources come from git refs, never the working tree, so a dirty checkout cannot leak in.
+# Default: the commits groot pins; OSIONOS_REF/PRISMATICA_REF=origin/develop|main for newer.
+OSIONOS_REF="${OSIONOS_REF:-$(git -C apps/osionos/app rev-parse HEAD)}"
+PRISMATICA_REF="${PRISMATICA_REF:-$(git -C apps/opposite-osiris rev-parse HEAD)}"
+
+echo "[2/5] auth-gateway: scripts + mail templates from prismatica $PRISMATICA_REF, @grobase/js from $GW_IMAGE"
+git -C apps/opposite-osiris archive "$PRISMATICA_REF" scripts src/email-templates | tar -x -C "$RT/gateway"
 cid="$(docker create "$GW_IMAGE")"
-docker cp "$cid:/app/scripts" "$RT/gateway/scripts" >/dev/null
 mkdir -p "$RT/gateway/node_modules/@grobase"
 docker cp "$cid:/app/node_modules/@grobase/js" "$RT/gateway/node_modules/@grobase/js" >/dev/null
 docker rm -f "$cid" >/dev/null
 
-echo "[3/5] copy bridge + native modules + migrations"
+echo "[3/5] bridge from osionos $OSIONOS_REF + native modules + migrations"
 # Same set as the bridge image (apps/osionos/app/docker/services/bridge/Dockerfile COPY lines).
-find apps/osionos/app/scripts -maxdepth 1 \( -name 'bridge-*.mjs' -o -name 'ide-*.mjs' \) \
+BRIDGE_SRC="$(mktemp -d)"; trap 'rm -rf "$BRIDGE_SRC"' EXIT
+git -C apps/osionos/app archive "$OSIONOS_REF" scripts | tar -x -C "$BRIDGE_SRC"
+find "$BRIDGE_SRC/scripts" -maxdepth 1 \( -name 'bridge-*.mjs' -o -name 'ide-*.mjs' \) \
   ! -name '*.test.mjs' -exec cp {} "$RT/bridge/" \;
-cp -r apps/osionos/app/scripts/moderation-lists "$RT/bridge/"
+cp -r "$BRIDGE_SRC/scripts/moderation-lists" "$RT/bridge/"
 cp "$EL"/native/firstrun.mjs "$EL"/native/restProxy.mjs "$EL"/native/supervisor.mjs \
    "$EL"/native/supervisor-run.mjs "$EL"/native/bootstrap.sql "$RT/native/"
 cp models/*.sql "$RT/models/"

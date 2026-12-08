@@ -123,9 +123,9 @@ describe("supervisor wiring", () => {
   const build = fs.readFileSync(path.join(__dirname, "..", "build-native.sh"), "utf8");
 
   it("applies the models after gotrue is healthy and before postgrest starts", () => {
-    const gotrueReady = supervisor.indexOf('waitUntil("gotrue"');
+    const gotrueReady = supervisor.indexOf('waitUntil(run, "gotrue"');
     const apply = supervisor.indexOf("await applyPostGoTrueMigrations(");
-    const postgrest = supervisor.indexOf("const rest = spawn(");
+    const postgrest = supervisor.indexOf('spawnChild(run, "postgrest"');
     assert.ok(gotrueReady > 0 && apply > gotrueReady && postgrest > apply, `order ${gotrueReady} < ${apply} < ${postgrest}`);
   });
 

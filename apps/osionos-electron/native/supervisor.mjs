@@ -1,152 +1,182 @@
 // ===========================================================================
-// osionos NATIVE edition — process supervisor (no Docker).
+// osionos NATIVE edition — process supervisor (no Docker), groot ADR 0091.
 //
 // Boots the lean backend as native child processes on loopback, in order, with
 // a health gate between each, then hands the bridge URL to the Electron window:
 //
-//   embedded postgres ──▶ firstRun (bootstrap+migrations+secrets)
-//     ──▶ PostgREST ──▶ restProxy (/rest/v1) ──▶ auth-gateway ──▶ bridge :4000
+//   embedded postgres ──▶ firstRun (roles + secrets) ──▶ gotrue ──▶ models
+//     ──▶ PostgREST ──▶ restProxy (/rest/v1, /auth/v1) ──▶ auth-gateway ──▶ bridge
 //
-// Wiring validated by the Phase-2 PoC: stock postgres hosts the osionos schema;
-// PostgREST + a service_role JWT serves it (200; 401 without); the bridge is a
-// zero-dep Node process. `bin` paths are resolved by main.js from the bundled
-// extraResources (build.sh --native). Pure Node — no deps.
+// One owner per install: every listener binds 127.0.0.1, signup closes once the
+// owner exists, and a port someone else already holds stops the boot (a squatter
+// on the bridge port would otherwise receive the owner's password). Pure Node.
 // ===========================================================================
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync, readdirSync, openSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { firstRun, importDump, applyPostGoTrueMigrations } from "./firstrun.mjs";
 import { startRestProxy } from "./restProxy.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const LOOPBACK = "127.0.0.1";
 
-// Poll an async predicate until it resolves truthy (or throw after the budget).
-async function waitUntil(label, fn, { tries = 60, delayMs = 500 } = {}) {
+// The only parent variables a child sees; every secret a child needs is passed explicitly.
+const INHERITED_ENV = ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR", "SYSTEMROOT", "WINDIR"];
+export function childEnv(own, parent = process.env) {
+  const env = {};
+  for (const name of INHERITED_ENV) if (parent[name] !== undefined) env[name] = parent[name];
+  return { ...env, ...own };
+}
+
+// Resolves when the port is free on loopback; rejects naming it when anything holds it.
+export function assertPortFree(name, port) {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", (err) => reject(new Error(err.code === "EADDRINUSE"
+      ? `port ${port} (${name}) is already in use: another ASAP Local or another program holds it`
+      : `port ${port} (${name}) cannot be bound: ${err.message}`)));
+    probe.listen(port, LOOPBACK, () => probe.close(resolve));
+  });
+}
+
+// Each child appends stdout+stderr to <dataDir>/logs/<name>.log (dir 0700, file 0600).
+// Caveat: no rotation and no redaction; a child that prints a secret writes it to its log.
+function openLog(dataDir, name) {
+  const dir = join(dataDir, "logs");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return openSync(join(dir, `${name}.log`), "a", 0o600);
+}
+
+function spawnChild(run, name, command, args, { env, cwd } = {}) {
+  const log = openLog(run.dataDir, name);
+  let child;
+  try {
+    child = spawn(command, args, { cwd, env: childEnv(env), stdio: ["ignore", log, log] });
+  } finally {
+    closeSync(log);
+  }
+  child.on("exit", (code, signal) => {
+    if (run.stopping) return;
+    run.failure ??= `${name} exited (${signal ?? `code ${code}`}); see ${join(run.dataDir, "logs", `${name}.log`)}`;
+    for (const listener of run.exitListeners) listener(run.failure);
+  });
+  run.children.push({ name, child });
+  return child;
+}
+
+// Poll until ready; a child that already died fails the wait at once, naming its log.
+async function waitUntil(run, label, fn, { tries = 60, delayMs = 500 } = {}) {
   for (let i = 0; i < tries; i++) {
+    if (run.failure) throw new Error(`[supervisor] ${run.failure}`);
     try { if (await fn()) return; } catch { /* not ready yet */ }
     await sleep(delayMs);
   }
-  throw new Error(`[supervisor] timed out waiting for ${label}`);
+  throw new Error(`[supervisor] timed out waiting for ${label}; see ${join(run.dataDir, "logs")}`);
 }
 
 async function httpOk(url, init) {
   try { return (await fetch(url, init)).status < 500; } catch { return false; }
 }
 
-// Each child appends stdout+stderr to <dataDir>/logs/<name>.log (dir 0700, file 0600), so a
-// child that dies at boot leaves its reason behind instead of a bare health-gate timeout.
-// Caveat: no rotation and no redaction; a child that prints a secret writes it to its log.
-function logStdio(dataDir, name) {
-  const dir = join(dataDir, "logs");
+// The data directory holds the database, secrets and logs: owner-only, created or tightened.
+function ensureOwnerOnlyDir(dir) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const fd = openSync(join(dir, `${name}.log`), "a", 0o600);
-  return ["ignore", fd, fd];
+  chmodSync(dir, 0o700);
 }
 
 // ---- Postgres: initdb on first launch, then run on loopback --------------
 function ensurePgData({ bin, dataDir, superPass }) {
   const pgdata = join(dataDir, "pgdata");
   if (existsSync(join(pgdata, "PG_VERSION"))) return pgdata;
-  mkdirSync(dataDir, { recursive: true });
   const pwFile = join(dataDir, ".pgpw");
   writeFileSync(pwFile, superPass, { mode: 0o600 });
-  const r = spawnSync(bin.initdb, ["-D", pgdata, "-U", "postgres", "--auth-host=scram-sha-256", "--auth-local=trust", `--pwfile=${pwFile}`], { encoding: "utf8" });
-  if (r.status !== 0) throw new Error(`initdb failed: ${r.stderr || r.stdout}`);
+  try {
+    const r = spawnSync(bin.initdb, ["-D", pgdata, "-U", "postgres", "--auth-host=scram-sha-256", "--auth-local=trust", `--pwfile=${pwFile}`], { encoding: "utf8" });
+    if (r.status !== 0) throw new Error(`initdb failed: ${r.stderr || r.stdout}`);
+  } finally {
+    rmSync(pwFile, { force: true });
+  }
   return pgdata;
-}
-
-function startPostgres({ bin, pgdata, port, dataDir }, children) {
-  // Loopback only; the unix socket lives in pgdata so nothing leaks to the host.
-  const child = spawn(bin.postgres, ["-D", pgdata, "-p", String(port), "-c", "listen_addresses=127.0.0.1", "-k", pgdata], { stdio: logStdio(dataDir, "postgres") });
-  children.push({ name: "postgres", child });
-  return child;
 }
 
 // ---- the suite -----------------------------------------------------------
 export async function startSuite(opts) {
   const { bin, dataDir, ports, superPass, migrationsDir, appUrl } = opts;
-  const children = [];
-  const stop = () => { for (const { child } of children.reverse()) { try { child.kill("SIGTERM"); } catch { /* */ } } };
+  const run = { dataDir, children: [], exitListeners: [], stopping: false, failure: null };
+  const stop = () => {
+    run.stopping = true;
+    for (const { child } of run.children.reverse()) { try { child.kill("SIGTERM"); } catch { /* gone */ } }
+  };
+  const db = { host: LOOPBACK, port: ports.pg, db: "postgres", superUser: "postgres", superPass, migrationsDir, dataDir };
   try {
-    // 1. Postgres
+    for (const [name, port] of Object.entries(ports)) await assertPortFree(name, port);
+    ensureOwnerOnlyDir(dataDir);
+
+    // 1. Postgres: loopback only; its unix socket lives in pgdata (0700).
     const pgdata = ensurePgData({ bin, dataDir, superPass });
-    startPostgres({ bin, pgdata, port: ports.pg, dataDir }, children);
+    spawnChild(run, "postgres", bin.postgres, ["-D", pgdata, "-p", String(ports.pg), "-c", `listen_addresses=${LOOPBACK}`, "-k", pgdata]);
 
-    // 2. Schema + secrets (idempotent). firstRun connect-retries via the pure-JS
-    //    `pg` client == the postgres readiness gate (zonky ships no pg_isready/psql).
-    const { secrets } = await firstRun({ host: "127.0.0.1", port: ports.pg, db: "postgres", superUser: "postgres", superPass, migrationsDir, dataDir });
+    // 2. Roles + secrets. firstRun's connect-retry is the postgres readiness gate.
+    const { secrets, ownerEmail } = await firstRun(db);
 
-    // 2b. gotrue (static Go binary) — the password authority for real accounts.
-    //     Runs its own migrations into the auth schema; shares the JWT secret with
-    //     postgrest + the gateway so tokens validate everywhere. Autoconfirm = no SMTP.
-    const gotrue = spawn(bin.gotrue, [], { stdio: logStdio(dataDir, "gotrue"), env: { ...process.env,
-      GOTRUE_API_HOST: "127.0.0.1", GOTRUE_API_PORT: String(ports.gotrue),
+    // 3. gotrue: the password authority. Public signup is open only until the owner exists.
+    spawnChild(run, "gotrue", bin.gotrue, [], { env: {
+      GOTRUE_API_HOST: LOOPBACK, GOTRUE_API_PORT: String(ports.gotrue),
       GOTRUE_DB_DRIVER: "postgres",
-      GOTRUE_DB_DATABASE_URL: `postgres://postgres:${superPass}@127.0.0.1:${ports.pg}/postgres?search_path=auth`,
+      GOTRUE_DB_DATABASE_URL: `postgres://postgres:${superPass}@${LOOPBACK}:${ports.pg}/postgres?search_path=auth`,
       GOTRUE_DB_MIGRATIONS_PATH: bin.gotrueMigrations,
       GOTRUE_JWT_SECRET: secrets.jwtSecret, GOTRUE_JWT_AUD: "authenticated",
       GOTRUE_JWT_DEFAULT_GROUP_NAME: "authenticated", GOTRUE_JWT_EXP: "3600",
-      GOTRUE_SITE_URL: appUrl, API_EXTERNAL_URL: `http://127.0.0.1:${ports.restProxy}/auth/v1`,
+      GOTRUE_SITE_URL: appUrl, API_EXTERNAL_URL: `http://${LOOPBACK}:${ports.restProxy}/auth/v1`,
       GOTRUE_MAILER_AUTOCONFIRM: "true", GOTRUE_EXTERNAL_EMAIL_ENABLED: "true",
-      GOTRUE_DISABLE_SIGNUP: "false", GOTRUE_LOG_LEVEL: "warn" } });
-    children.push({ name: "gotrue", child: gotrue });
-    await waitUntil("gotrue", () => httpOk(`http://127.0.0.1:${ports.gotrue}/health`), { tries: 90 });
+      GOTRUE_DISABLE_SIGNUP: ownerEmail ? "true" : "false", GOTRUE_LOG_LEVEL: "warn" } });
+    await waitUntil(run, "gotrue", () => httpOk(`http://${LOOPBACK}:${ports.gotrue}/health`), { tries: 90 });
 
-    // 2b'. auth.users now exists: apply the session cutoffs (P9) and the account
-    //      foundation (P0-4), the two tables the bridge's guard reads.
-    await applyPostGoTrueMigrations({ host: "127.0.0.1", port: ports.pg, db: "postgres", superUser: "postgres", superPass, migrationsDir });
+    // 4. auth.users now exists: grobase migrations + groot models, then a one-time import.
+    await applyPostGoTrueMigrations(db);
+    if (await importDump(db)) console.log("[supervisor] imported account + data dump");
 
-    // 2c. One-time account/data import (now that gotrue owns auth.users).
-    if (await importDump({ host: "127.0.0.1", port: ports.pg, db: "postgres", superUser: "postgres", superPass, dataDir })) {
-      console.log("[supervisor] imported account + data dump");
-    }
-
-    // 3. PostgREST (connects as authenticator; JWT-gated) — proven path
-    const rest = spawn(bin.postgrest, [], { stdio: logStdio(dataDir, "postgrest"), env: { ...process.env,
-      PGRST_DB_URI: `postgres://authenticator:${secrets.authenticatorPassword}@127.0.0.1:${ports.pg}/postgres`,
+    // 5. PostgREST (connects as authenticator; JWT-gated).
+    spawnChild(run, "postgrest", bin.postgrest, [], { env: {
+      PGRST_DB_URI: `postgres://authenticator:${secrets.authenticatorPassword}@${LOOPBACK}:${ports.pg}/postgres`,
       PGRST_DB_SCHEMAS: "public", PGRST_DB_ANON_ROLE: "anon",
-      PGRST_JWT_SECRET: secrets.jwtSecret, PGRST_SERVER_PORT: String(ports.postgrest) } });
-    children.push({ name: "postgrest", child: rest });
-    await waitUntil("postgrest", () => httpOk(`http://127.0.0.1:${ports.postgrest}/osionos_workspaces`, { headers: { Authorization: "Bearer probe" } }));
+      PGRST_JWT_SECRET: secrets.jwtSecret, PGRST_SERVER_HOST: LOOPBACK, PGRST_SERVER_PORT: String(ports.postgrest) } });
+    await waitUntil(run, "postgrest", () => httpOk(`http://${LOOPBACK}:${ports.postgrest}/osionos_workspaces`, { headers: { Authorization: "Bearer probe" } }));
 
-    // 4. Kong-style routing shim: /rest/v1->postgrest, /auth/v1->gotrue (the gateway
-    //    + bridge speak to one base URL with Kong's path conventions).
+    // 6. Kong's path conventions for the gateway and bridge: /rest/v1 and /auth/v1.
     const proxy = await startRestProxy({ listenPort: ports.restProxy, routes: [
-      { prefix: "/rest/v1", target: `http://127.0.0.1:${ports.postgrest}` },
-      { prefix: "/auth/v1", target: `http://127.0.0.1:${ports.gotrue}` },
+      { prefix: "/rest/v1", target: `http://${LOOPBACK}:${ports.postgrest}` },
+      { prefix: "/auth/v1", target: `http://${LOOPBACK}:${ports.gotrue}` },
     ] });
-    children.push({ name: "rest-proxy", child: { kill: () => proxy.close() } });
+    run.children.push({ name: "rest-proxy", child: { kill: () => proxy.close() } });
 
-    // 5. auth-gateway — a Node script (extracted from the prismatica image:
-    //    scripts/auth-gateway.mjs + scripts/auth/* + node_modules/@mini-baas/js, ~232K).
-    //    No gotrue service (marker only), no Redis (store.mjs falls back to a bounded
-    //    in-memory map when REDIS_URL is empty). Talks to the DB via the SDK -> restProxy.
-    //    cwd = gateway dir so its bundled node_modules resolve.
-    const gw = spawn(bin.node, [bin.gatewayScript], { cwd: bin.gatewayDir, stdio: logStdio(dataDir, "auth-gateway"), env: { ...process.env, ...(bin.nodeEnv || {}),
-      AUTH_GATEWAY_PORT: String(ports.gateway),
-      PUBLIC_BAAS_URL: `http://127.0.0.1:${ports.restProxy}`,
+    // 7. auth-gateway: no Redis (bounded in-memory store). Once the owner exists the
+    //    signup allowlist is exactly the owner, which also stops admin-API account creation.
+    spawnChild(run, "auth-gateway", bin.node, [bin.gatewayScript], { cwd: bin.gatewayDir, env: { ...(bin.nodeEnv || {}),
+      AUTH_GATEWAY_HOST: LOOPBACK, AUTH_GATEWAY_PORT: String(ports.gateway),
+      PUBLIC_BAAS_URL: `http://${LOOPBACK}:${ports.restProxy}`,
       PUBLIC_BAAS_ANON_KEY: secrets.anonKey, SERVICE_ROLE_KEY: secrets.serviceRoleKey,
       TURNSTILE_BYPASS_LOCAL: "true", AUTH_REQUIRE_EMAIL_VERIFICATION: "false",
-      OSIONOS_BRIDGE_URL: `http://127.0.0.1:${ports.bridge}/api/auth/bridge/session`,
+      ...(ownerEmail ? { AUTH_SIGNUP_ALLOWLIST: ownerEmail } : {}),
+      OSIONOS_BRIDGE_URL: `http://${LOOPBACK}:${ports.bridge}/api/auth/bridge/session`,
       OSIONOS_BRIDGE_SHARED_SECRET: secrets.bridgeSharedSecret,
       OSIONOS_APP_SESSION_SECRET: secrets.appSessionSecret,
       PUBLIC_OSIONOS_APP_URL: appUrl, REDIS_URL: "" } });
-    children.push({ name: "auth-gateway", child: gw });
-    await waitUntil("auth-gateway", () => httpOk(`http://127.0.0.1:${ports.gateway}/`));
+    await waitUntil(run, "auth-gateway", () => httpOk(`http://${LOOPBACK}:${ports.gateway}/`));
 
-    // 6. bridge (zero-dep Node) — what the renderer talks to on :4000
-    const bridge = spawn(bin.node, [bin.bridgeScript], { stdio: logStdio(dataDir, "bridge"), env: { ...process.env, ...(bin.nodeEnv || {}),
-      OSIONOS_BRIDGE_PORT: String(ports.bridge),
-      OSIONOS_BAAS_URL: `http://127.0.0.1:${ports.restProxy}`,
-      AUTH_GATEWAY_URL: `http://127.0.0.1:${ports.gateway}`,
+    // 8. bridge: what the renderer talks to. Strict origin = only appUrl, loopback Host only.
+    spawnChild(run, "bridge", bin.node, [bin.bridgeScript], { env: { ...(bin.nodeEnv || {}),
+      OSIONOS_BRIDGE_HOST: LOOPBACK, OSIONOS_BRIDGE_PORT: String(ports.bridge), OSIONOS_BRIDGE_STRICT_ORIGIN: "1",
+      OSIONOS_BAAS_URL: `http://${LOOPBACK}:${ports.restProxy}`,
+      AUTH_GATEWAY_URL: `http://${LOOPBACK}:${ports.gateway}`,
       OSIONOS_BRIDGE_PERSISTENCE: "baas",
       SERVICE_ROLE_KEY: secrets.serviceRoleKey, PUBLIC_BAAS_ANON_KEY: secrets.anonKey,
       OSIONOS_APP_SESSION_SECRET: secrets.appSessionSecret, OSIONOS_BRIDGE_SHARED_SECRET: secrets.bridgeSharedSecret,
       OSIONOS_APP_URL: appUrl, OSIONOS_ALLOWED_ORIGIN: appUrl } });
-    children.push({ name: "bridge", child: bridge });
-    await waitUntil("bridge", () => httpOk(`http://127.0.0.1:${ports.bridge}/api/auth/bridge/health`));
+    await waitUntil(run, "bridge", () => httpOk(`http://${LOOPBACK}:${ports.bridge}/api/auth/bridge/health`));
 
-    return { stop, bridgeUrl: `http://127.0.0.1:${ports.bridge}` };
+    return { stop, bridgeUrl: `http://${LOOPBACK}:${ports.bridge}`, onChildExit: (listener) => run.exitListeners.push(listener) };
   } catch (err) {
     stop();
     throw err;
