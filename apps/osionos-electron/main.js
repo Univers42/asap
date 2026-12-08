@@ -6,7 +6,7 @@
 // the background, and provides a frameless window whose chrome is the app's own
 // top bar (its window controls call the preload bridge).
 // ===========================================================================
-const { app, BrowserWindow, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain } = require("electron");
 const path = require("node:path");
 const { existsSync, statSync, readFileSync } = require("node:fs");
 const crypto = require("node:crypto");
@@ -75,6 +75,13 @@ const IS_NATIVE = existsSync(path.join(NATIVE_DIR, "native", "supervisor.mjs"));
 // enforcement; its :4000 calls then rely on the bridge's CORS). Escape hatch: set the env.
 const EDITION = editionOf({ isNative: IS_NATIVE, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
 let nativeHandle = null;
+// One native install, one process: a second launch would race this one for the data
+// directory and the loopback ports, so it focuses the running window instead (ADR 0091 L5).
+if (IS_NATIVE && !app.requestSingleInstanceLock()) app.exit(0);
+app.on("second-instance", () => {
+  const win = BrowserWindow.getAllWindows()[0];
+  if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+});
 
 let mainWindow = null;
 
@@ -231,7 +238,16 @@ app.whenReady().then(async () => {
   protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION) }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.
   if (IS_NATIVE) {
-    try { nativeHandle = await startNative({ nativeDir: NATIVE_DIR, userDataDir: app.getPath("userData") }); } catch (e) { console.error("[native] backend failed to start:", e); }
+    // The owner sees why the local backend is down, never a blank window (ADR 0091 L4).
+    try {
+      nativeHandle = await startNative({ nativeDir: NATIVE_DIR, userDataDir: app.getPath("userData") });
+      nativeHandle.onChildExit((reason) => dialog.showErrorBox("ASAP's local backend stopped", reason));
+    } catch (e) {
+      console.error("[native] backend failed to start:", e);
+      dialog.showErrorBox("ASAP could not start its local backend", e && e.message ? e.message : String(e));
+      app.exit(1);
+      return;
+    }
   } else if (isLoopbackUrl(BAAS_TARGET)) {
     bootSuite();
   }

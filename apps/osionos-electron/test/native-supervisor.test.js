@@ -95,3 +95,17 @@ describe("supervisor wiring", () => {
     assert.ok(source.indexOf("assertPortFree(name, port)") < source.indexOf('spawnChild(run, "postgres"'));
   });
 });
+
+describe("main.js native wiring", () => {
+  const main = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
+
+  it("takes the single-instance lock for the native edition before the app is ready", () => {
+    const lock = main.indexOf("IS_NATIVE && !app.requestSingleInstanceLock()");
+    assert.ok(lock > 0 && lock < main.indexOf("app.whenReady()"));
+  });
+
+  it("shows why the backend failed and exits, and reports a child that dies later", () => {
+    assert.match(main, /dialog\.showErrorBox\("ASAP could not start its local backend"[^;]*;\s*app\.exit\(1\);/);
+    assert.match(main, /nativeHandle\.onChildExit\(\(reason\) => dialog\.showErrorBox\(/);
+  });
+});
