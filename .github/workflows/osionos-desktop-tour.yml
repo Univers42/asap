@@ -125,6 +125,11 @@ jobs:
           [ "$rc" = 0 ] || { echo "--- electron.log"; tail -50 "$SMOKE_OUT/electron.log"; }
           exit "$rc"
 
+      # Ruling asap-local-rows RW6: the store's times at 10 000 rows on each OS, recorded, not gated.
+      - name: Rows bench (recorded)
+        continue-on-error: true
+        run: node test/bench/rows-bench.mjs 10000 "$RUNNER_TEMP" | tee "$RUNNER_TEMP/tour/rows-bench.json"
+
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
