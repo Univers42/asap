@@ -1,0 +1,79 @@
+"use strict";
+// Attached databases (groot ADR 0091 L19/L20): the router dials only what this validates, never
+// ASAP's own ports or an HTTP target, and credentials are sealed by the OS keychain when it exists.
+const { describe, it, after } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { mountDsn, validMount, nanoMountsJson, loadMounts, saveMounts } = require("../desktop-mounts");
+
+const SUITE = [54329, 9998, 33001, 4010, 8788, 4000, 4011];
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mounts-"));
+after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+describe("mountDsn", () => {
+  it("builds each engine's DSN with percent-encoded credentials", () => {
+    assert.equal(mountDsn({ engine: "postgresql", host: "127.0.0.1", port: 5432, user: "app", password: "p@ss:/w", database: "shop" }, SUITE), "postgres://app:p%40ss%3A%2Fw@127.0.0.1:5432/shop");
+    assert.equal(mountDsn({ engine: "mariadb", host: "db.lan", user: "u", password: "x", database: "d" }, SUITE), "mysql://u:x@db.lan:3306/d");
+    assert.equal(mountDsn({ engine: "mongodb", host: "localhost", database: "app" }, SUITE), "mongodb://localhost:27017/app");
+    assert.equal(mountDsn({ engine: "redis", host: "localhost", password: "s", database: "0" }, SUITE), "redis://:s@localhost:6379/0");
+    assert.equal(mountDsn({ engine: "mssql", host: "sql.lan", user: "sa", password: "Str0ng!", database: "erp" }, SUITE), "mssql://sa:Str0ng!@sql.lan:1433/erp");
+    assert.equal(mountDsn({ engine: "sqlite", file: "/home/me/notes.db" }, SUITE), "/home/me/notes.db");
+  });
+
+  it("refuses ASAP's own ports on this computer, but not the same port elsewhere", () => {
+    for (const host of ["127.0.0.1", "localhost", "::1"]) {
+      assert.throws(() => mountDsn({ engine: "postgresql", host, port: 54329 }, SUITE), /belongs to ASAP itself/);
+    }
+    assert.equal(mountDsn({ engine: "postgresql", host: "db.lan", port: 54329 }, SUITE), "postgres://db.lan:54329/");
+  });
+
+  it("refuses the HTTP adapter, unknown engines and hostile input", () => {
+    assert.throws(() => mountDsn({ engine: "http", host: "x" }, SUITE), /Engine must be one of/);
+    assert.throws(() => mountDsn({ engine: "__proto__" }, SUITE), /Engine must be one of/);
+    assert.throws(() => mountDsn({ engine: "postgresql", host: "a/b@evil" }, SUITE), /Host must be/);
+    assert.throws(() => mountDsn({ engine: "postgresql", host: "h", port: 70000 }, SUITE), /Port must be/);
+    assert.throws(() => mountDsn({ engine: "postgresql", host: "h", user: "a\nb" }, SUITE), /control characters/);
+    assert.throws(() => mountDsn({ engine: "sqlite", file: "relative.db" }, SUITE), /absolute file path/);
+    assert.throws(() => mountDsn({ engine: "mssql", host: "h", user: "sa", password: "a@b" }, SUITE), /may not contain @ or \//);
+  });
+});
+
+describe("validMount / nanoMountsJson", () => {
+  it("names a mount safely and renders what the router reads", () => {
+    const m = validMount({ id: "shop", label: "Shop DB", engine: "postgresql", host: "localhost", database: "shop" }, SUITE);
+    assert.deepEqual(JSON.parse(nanoMountsJson([m])), { shop: { engine: "postgresql", dsn: "postgres://localhost:5432/shop" } });
+    for (const id of ["", "1abc", "Shop", "a b", "a".repeat(33), "__proto__"]) {
+      assert.throws(() => validMount({ id, engine: "sqlite", file: "/x.db" }, SUITE), /Name must start with a letter/, id);
+    }
+  });
+});
+
+describe("loadMounts / saveMounts", () => {
+  const keychain = {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => "gnome_libsecret",
+    encryptString: (t) => Buffer.from(`enc(${t})`),
+    decryptString: (b) => b.toString().replace(/^enc\((.*)\)$/s, "$1"),
+  };
+  const mounts = [{ id: "shop", engine: "postgresql", label: "Shop", dsn: "postgres://u:secret@h:5432/d" }];
+
+  it("seals with the keychain: the password is not in the file, 0600, and reads back", () => {
+    const file = path.join(dir, "sealed", "mounts.json");
+    assert.equal(saveMounts(file, mounts, keychain), true);
+    assert.ok(!fs.readFileSync(file, "utf8").includes("secret"));
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.deepEqual(loadMounts(file, keychain), mounts);
+  });
+
+  it("falls back to a 0600 plain file without a keychain or with basic_text, and says so", () => {
+    for (const ss of [undefined, { ...keychain, isEncryptionAvailable: () => false }, { ...keychain, getSelectedStorageBackend: () => "basic_text" }]) {
+      const file = path.join(fs.mkdtempSync(path.join(dir, "plain-")), "mounts.json");
+      assert.equal(saveMounts(file, mounts, ss), false);
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      assert.deepEqual(loadMounts(file, ss), mounts);
+    }
+    assert.deepEqual(loadMounts(path.join(dir, "none.json"), keychain), []);
+  });
+});
