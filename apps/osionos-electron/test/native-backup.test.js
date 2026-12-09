@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const NATIVE = path.join(__dirname, "..", "native");
 
@@ -24,7 +25,7 @@ describe("native backup primitives", () => {
     fs.writeFileSync(path.join(dir, "node_modules", "pg", "index.js"), "module.exports = { Client: class {} }; module.exports.default = module.exports;");
     fakePostgres = path.join(dir, "postgres");
     fs.writeFileSync(fakePostgres, "#!/bin/sh\necho 'postgres (PostgreSQL) 16.4'\n", { mode: 0o755 });
-    backup = await import(path.join(dir, "native", "backup.mjs"));
+    backup = await import(pathToFileURL(path.join(dir, "native", "backup.mjs")).href);
   });
 
   after(() => fs.rmSync(dir, { recursive: true, force: true }));

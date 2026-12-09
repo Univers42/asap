@@ -4,6 +4,7 @@
 // its own storage partition.
 const { describe, it, beforeEach, after } = require("node:test");
 const assert = require("node:assert/strict");
+const { assertOwnerOnly } = require("./owner-only");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -48,7 +49,7 @@ describe("activeProfile / chooseProfile", () => {
 
   it("stores a custom server as its origin, 0600, and refuses an invalid one without saving", () => {
     assert.deepEqual(chooseProfile(file, "custom", "https://asap.example.org/x"), { name: "custom", origin: "https://asap.example.org" });
-    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assertOwnerOnly(file);
     assert.throws(() => chooseProfile(file, "custom", "http://10.0.0.2"), /https, or http on this computer/);
     assert.throws(() => chooseProfile(file, "nope"), /Unknown profile/);
     assert.deepEqual(activeProfile(file), { name: "custom", origin: "https://asap.example.org" });

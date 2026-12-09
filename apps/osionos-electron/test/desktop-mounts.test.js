@@ -3,6 +3,7 @@
 // ASAP's own ports or an HTTP target, and credentials are sealed by the OS keychain when it exists.
 const { describe, it, after } = require("node:test");
 const assert = require("node:assert/strict");
+const { assertOwnerOnly } = require("./owner-only");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -68,7 +69,7 @@ describe("loadMounts / saveMounts", () => {
     const file = path.join(dir, "sealed", "mounts.json");
     assert.equal(saveMounts(file, mounts, keychain), true);
     assert.ok(!fs.readFileSync(file, "utf8").includes("secret"));
-    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assertOwnerOnly(file);
     assert.deepEqual(loadMounts(file, keychain), mounts);
   });
 
@@ -76,7 +77,7 @@ describe("loadMounts / saveMounts", () => {
     for (const ss of [undefined, { ...keychain, isEncryptionAvailable: () => false }, { ...keychain, getSelectedStorageBackend: () => "basic_text" }]) {
       const file = path.join(fs.mkdtempSync(path.join(dir, "plain-")), "mounts.json");
       assert.equal(saveMounts(file, mounts, ss), false);
-      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      assertOwnerOnly(file);
       assert.deepEqual(loadMounts(file, ss), mounts);
     }
     assert.deepEqual(loadMounts(path.join(dir, "none.json"), keychain), []);

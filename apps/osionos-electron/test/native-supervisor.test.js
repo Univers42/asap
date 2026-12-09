@@ -9,6 +9,7 @@ const http = require("node:http");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const NATIVE = path.join(__dirname, "..", "native");
 
@@ -25,8 +26,8 @@ describe("native supervisor primitives", () => {
     fs.mkdirSync(path.join(dir, "node_modules", "pg"), { recursive: true });
     fs.writeFileSync(path.join(dir, "node_modules", "pg", "package.json"), '{"name":"pg","main":"index.js"}');
     fs.writeFileSync(path.join(dir, "node_modules", "pg", "index.js"), "module.exports = { Client: class {} }; module.exports.default = module.exports;");
-    supervisor = await import(path.join(dir, "native", "supervisor.mjs"));
-    restProxy = await import(path.join(dir, "native", "restProxy.mjs"));
+    supervisor = await import(pathToFileURL(path.join(dir, "native", "supervisor.mjs")).href);
+    restProxy = await import(pathToFileURL(path.join(dir, "native", "restProxy.mjs")).href);
   });
 
   after(() => fs.rmSync(dir, { recursive: true, force: true }));

@@ -6,10 +6,12 @@
 // must stop the boot. No supervisor smoke run here; this proves the runner and its wiring.
 const { describe, it, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
+const { assertOwnerOnly } = require("./owner-only");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const NATIVE = path.join(__dirname, "..", "native");
 const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
@@ -57,7 +59,7 @@ describe("native model runner", () => {
        module.exports = { Client };
        module.exports.default = module.exports;`,
     );
-    runner = await import(path.join(dir, "native", "firstrun.mjs"));
+    runner = await import(pathToFileURL(path.join(dir, "native", "firstrun.mjs")).href);
   });
 
   beforeEach(() => {
@@ -112,7 +114,7 @@ describe("native model runner", () => {
     const secrets = runner.ensureSecrets(data);
     for (const key of ["jwtSecret", "authenticatorPassword", "appSessionSecret", "bridgeSharedSecret", "serviceRoleKey", "anonKey", "machineSigningKey"]) assert.ok(secrets[key], key);
     assert.equal(Buffer.from(secrets.machineSigningKey, "base64url").length, 32);
-    assert.equal(fs.statSync(path.join(data, "secrets.json")).mode & 0o777, 0o600);
+    assertOwnerOnly(path.join(data, "secrets.json"));
   });
 
   it("ensureSecrets: an older file gains only the missing secrets and keeps every value", () => {
