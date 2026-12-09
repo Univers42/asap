@@ -90,8 +90,8 @@ async function relayToBaas(net, baasTarget, request, url) {
   }
 }
 
-// WHY: the app's files carry its CSP under the edition's header (enforced in FULL, Report-Only in
-// LOCAL/NATIVE whose C15 smoke is pending). The terminal's policy is always enforced: it is
+// WHY: the app's files carry its CSP under the edition's header (enforced in FULL and NATIVE, Report-Only in
+// LOCAL, whose C15 smoke is pending). The terminal's policy is always enforced: it is
 // narrower than the app's, and frame-ancestors has no effect in Report-Only.
 function createAppHandler({ net, rendererDir, baasTarget, rendererPolicy, rendererCspHeader }) {
   const policies = {

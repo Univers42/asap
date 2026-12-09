@@ -3,7 +3,6 @@
 // The shells live in a utilityProcess (pty-host.js); the main process brokers create and kill from
 // the main window's top frame, and each pty's I/O runs on its own port, frame to host (ADR 0039).
 // Nothing from page content chooses the shell, its argv, cwd or env.
-const { HARDENED_EDITIONS } = require("./desktop-guards");
 
 const PTY_LIMITS = Object.freeze({
   maxPerWindow: 8,
@@ -15,8 +14,10 @@ const PTY_LIMITS = Object.freeze({
   lowWatermark: 5000,
 });
 
+// FULL only (ADR 0038). Not tied to hardening: the native edition hardens its window without
+// gaining a shell (groot ADR 0091 L16 needs its own ruling for that).
 function ptyEnabledFor(edition) {
-  return HARDENED_EDITIONS.has(edition);
+  return edition === "full";
 }
 
 // A shell started from the app must not inherit the app's runtime: ELECTRON_RUN_AS_NODE would turn

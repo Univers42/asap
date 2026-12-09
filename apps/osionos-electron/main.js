@@ -69,7 +69,7 @@ if (process.platform === "linux") {
 // supervise embedded postgres + postgrest + gateway + bridge as child processes.
 const NATIVE_DIR = path.join(process.resourcesPath || __dirname, "native-runtime");
 const IS_NATIVE = existsSync(path.join(NATIVE_DIR, "native", "supervisor.mjs"));
-// WHY: FULL enforces the CSP and turns webSecurity on after its clean C15 smoke; LOCAL/NATIVE wait for theirs.
+// WHY: FULL and NATIVE enforce the CSP with webSecurity on after their clean C15 smokes; LOCAL waits for its own.
 // Ponytail: the edition is inferred, not declared — a LOCAL build launched without
 // OSIONOS_LOCAL_COMPOSE reads as FULL and gets the stricter settings (fails toward
 // enforcement; its :4000 calls then rely on the bridge's CORS). Escape hatch: set the env.
@@ -169,8 +169,8 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: true,
-      // WHY: on in FULL (its C15 smoke ran clean; the bridge allows app://osionos
-      // by CORS), off in LOCAL/NATIVE until their smoke runs (C15). While off, the
+      // WHY: on in FULL and NATIVE (their C15 smokes ran clean; the bridge allows
+      // app://osionos by CORS), off in LOCAL until its smoke runs (C15). While off, the
       // navigation/window-open guards (web-contents-created) keep foreign pages out
       // of this window, and authz stays in the auth-gateway + Postgres RLS.
       webSecurity: webSecurityFor(EDITION),
@@ -226,7 +226,7 @@ app.whenReady().then(async () => {
   // global-menu integration otherwise spams LIBDBUSMENU-GLIB-WARNING on Linux.
   Menu.setApplicationMenu(null);
   const rendererDir = path.join(__dirname, "renderer");
-  // WHY: the file responses carry this CSP (enforced in FULL, Report-Only elsewhere); [] hashes on read failure keeps the header present.
+  // WHY: the file responses carry this CSP (enforced in FULL and NATIVE, Report-Only in LOCAL); [] hashes on read failure keeps the header present.
   const frameOrigins = frameOriginsFrom(process.env.OSIONOS_FRAME_ORIGINS);
   let rendererPolicy = rendererCsp({ scriptHashes: [], frameOrigins });
   try {
