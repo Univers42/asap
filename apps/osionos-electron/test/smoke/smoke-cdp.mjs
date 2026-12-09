@@ -37,7 +37,8 @@ export function pssByProcess() {
     try {
       const comm = readFileSync(`/proc/${pid}/comm`, "utf8").trim();
       const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
-      const type = (cmd.find((a) => a.startsWith("--type=")) || "").slice(7);
+      // Chromium's children rewrite their command line with spaces, not NULs, between arguments.
+      const type = /--type=(\S+)/.exec(cmd.join(" "))?.[1] ?? "";
       const script = cmd.find((a) => /(bridge-api|auth-gateway)\.mjs$/.test(a));
       const name = script ? script.split("/").pop() : type ? `electron:${type}` : comm;
       const pss = Number(/^Pss:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/smaps_rollup`, "utf8"))?.[1] || 0);

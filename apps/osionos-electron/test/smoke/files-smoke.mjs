@@ -123,7 +123,7 @@ if (TOUR) verdicts.push("SKIP no-tcp-listener — host tour, not a container"); 
 const lines = c.events.map(pick).filter(Boolean);
 // The text/plain probe above is refused on purpose; it is the one expected non-2xx.
 const errors = lines.filter((l) => /^(exception|console\.error|network failed|http )/.test(l) && l !== "http 415: app://osionos/api/pages");
-// The terminal's one deliberate fetch is refused by its CSP (connect-src 'none'): that line is expected.
+// The terminal's one deliberate fetch of app://osionos is refused by its CSP (connect-src 'self'): that line is expected.
 const termCsp = termEvents.filter((l) => /Content Security Policy|Content-Security-Policy/i.test(l) && !l.includes("app://osionos/api/workspaces"));
 const termErrors = termEvents.filter((l) => /^(exception|console\.error)/.test(l) && !l.includes("app://osionos/api/workspaces"));
 verdict(termErrors.length === 0 && termCsp.length === 0, "terminal-errors-and-csp", `${termErrors.length} errors, ${termCsp.length} csp: ${[...termErrors, ...termCsp].slice(0, 5).join(" | ")}`);

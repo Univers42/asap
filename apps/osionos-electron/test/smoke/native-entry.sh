@@ -6,6 +6,13 @@ set -euo pipefail
 cd /app
 export HOME=/tmp/home && mkdir -p "$HOME/.config/osionos"
 if [ -n "${SMOKE_PROFILE:-}" ]; then printf '%s' "$SMOKE_PROFILE" >"$HOME/.config/osionos/profiles.json"; fi
+# SMOKE_ROWS: a workspace holding that many row pages, written before the app opens it (RW8).
+if [ -n "${SMOKE_ROWS:-}" ]; then
+  rows="$HOME/Documents/ASAP/Rows" && mkdir -p "$rows" "$HOME/.config/osionos/files-edition"
+  node /app/test/bench/rows-bench.mjs --write "$rows" "$SMOKE_ROWS"
+  printf '{"ownerId":"00000000-0000-4000-8000-0000000000aa","ownerName":"Owner","workspaces":[{"id":"00000000-0000-4000-8000-0000000000bb","name":"Rows","slug":"rows","dir":"%s","createdAt":"2026-12-09T00:00:00.000Z"}]}\n' "$rows" >"$HOME/.config/osionos/files-edition/workspaces.json"
+  sleep 2.1 # past the store's racy window
+fi
 if [ -n "${SMOKE_SERVE_PORT:-}" ]; then node /smoke/native-profile-server.mjs "$SMOKE_SERVE_PORT" & fi
 # A fixed display and auth file, so the driver can press keys (xdotool) on the app's screen.
 export XAUTHORITY=/tmp/smoke.xauth

@@ -4,10 +4,11 @@
 # and Electron. Then it runs Electron under Xvfb in a container with its own network namespace.
 # Prerequisites: native/.generated/omdCodec.mjs (native/build-codec.mjs) and the image
 # osionos-electron-frontend:files (VITE_API_URL=app://osionos).
-# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh [files|files-db|profile]   (exit 1 if any check FAILs)
+# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh [files|files-db|rows|profile]   (exit 1 if any check FAILs)
 #   files (default): no backend, pages as .omd in ~/Documents/ASAP, the RAM budget.
 #   files-db: a Postgres sidecar attached through Ctrl+Shift+D (F14 D2/D3). Also needs the router:
 #     router-runtime/data-plane-router (build-router.sh) or SMOKE_ROUTER.
+#   rows: SMOKE_ROWS (default 100000) row pages in one workspace; the RAM budget with them listed (RW8).
 #   profile: a custom server profile cannot reach local powers or start the router (L14/L15).
 set -euo pipefail
 EL="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -46,9 +47,10 @@ files-db)
   for _ in $(seq 60); do docker exec "$pg" pg_isready -q -U smoke -d shop -h 127.0.0.1 && break; sleep 1; done
   docker exec "$pg" psql -q -U smoke -d shop -c "CREATE TABLE inventory (id int PRIMARY KEY, item text); INSERT INTO inventory VALUES (1, 'desk'), (2, 'lamp');"
   set -- --network "container:$pg" -e SMOKE_PG_PASSWORD="$pass" -e SMOKE_SCRIPT=files-db-smoke.mjs -e ASAP_LOCAL_STORE=files ;;
+rows) set -- -e SMOKE_SCRIPT=rows-smoke.mjs -e SMOKE_ROWS="${SMOKE_ROWS:-100000}" -e ASAP_LOCAL_STORE=files ;;
 profile) set -- -e SMOKE_SCRIPT=native-profile-smoke.mjs -e SMOKE_SERVE_PORT=8099 \
   -e SMOKE_PROFILE='{"active":"custom","custom":"http://127.0.0.1:8099"}' -e ASAP_LOCAL_STORE=files ;;
-*) echo "usage: $0 [files|files-db|profile]" >&2; exit 2 ;;
+*) echo "usage: $0 [files|files-db|rows|profile]" >&2; exit 2 ;;
 esac
 run "$@" -e SMOKE_OUT=/out -e NATIVE_SMOKE_BUDGET_MIB="${NATIVE_SMOKE_BUDGET_MIB:-800}" \
   -v "$WORK/app":/app -v "$EL/test/smoke":/smoke:ro -v "$OUT":/out asap-native-smoke bash /smoke/native-entry.sh
