@@ -3,7 +3,7 @@
 // cannot leave the folder (F5), durable atomic writes (F1) that refuse to overwrite an outside
 // edit (F2), and a scan that keeps every file sharing a page id (F3).
 import { createHash } from "node:crypto";
-import { lstatSync, openSync, fsyncSync, closeSync, writeFileSync, renameSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { lstatSync, statSync, openSync, fsyncSync, closeSync, writeFileSync, renameSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve, sep, isAbsolute } from "node:path";
 
 const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
@@ -53,8 +53,19 @@ export function resolveInside(root, rel) {
 
 export const hashOf = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
+// A synced folder is untrusted (ADR 0092 F13): a page file is read whole into the main
+// process, so an oversized one is refused instead of exhausting memory, and the folder walks
+// stop at MAX_DEPTH levels.
+// Caveat: the size is read before the file; one that grows past the cap between the stat and
+// the read is still read whole, once.
+export const MAX_PAGE_BYTES = 16 * 1024 * 1024;
+export const MAX_DEPTH = 64;
+const warnedTooLarge = new Set();
+
 // Lenient read: a BOM and CRLF from a Windows editor are not a change.
 export function readPage(abs) {
+  const { size } = statSync(abs);
+  if (size > MAX_PAGE_BYTES) throw Object.assign(new Error(`${abs} is ${size} bytes; pages over ${MAX_PAGE_BYTES} bytes are not opened`), { code: "EPAGETOOBIG" });
   const text = readFileSync(abs, "utf8").replace(/^﻿/, "").replace(/\r\n?/g, "\n");
   return { text, hash: hashOf(text) };
 }
@@ -121,14 +132,21 @@ export function pageIdOf(text) {
 export function scanWorkspace(root) {
   const byId = new Map();
   const withoutId = [];
-  const walk = (dir) => {
+  const walk = (dir, depth = 0) => {
+    if (depth > MAX_DEPTH) return;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.name.startsWith(".") || entry.name === CACHE_DIR) continue;
       const abs = join(dir, entry.name);
-      if (entry.isDirectory()) walk(abs);
+      if (entry.isDirectory()) walk(abs, depth + 1);
       else if (entry.isFile() && entry.name.toLowerCase().endsWith(".omd")) {
         const rel = relative(root, abs).split(sep).join("/");
-        const { text, hash } = readPage(abs);
+        let page;
+        try { page = readPage(abs); } catch (e) {
+          if (e.code !== "EPAGETOOBIG") throw e;
+          if (!warnedTooLarge.has(abs)) { warnedTooLarge.add(abs); console.warn(`[files] skipped: ${e.message}`); }
+          continue;
+        }
+        const { text, hash } = page;
         const id = pageIdOf(text);
         if (!id) { withoutId.push(rel); continue; }
         if (!byId.has(id)) byId.set(id, []);
@@ -144,11 +162,12 @@ export function scanWorkspace(root) {
 // Temp files a killed write left behind (F1 keeps the target whole, not the folder clean).
 export function sweepTemps(root) {
   let removed = 0;
-  const walk = (dir) => {
+  const walk = (dir, depth = 0) => {
+    if (depth > MAX_DEPTH) return;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const abs = join(dir, entry.name);
       if (entry.isFile() && entry.name.endsWith(".asap-tmp")) { rmSync(abs, { force: true }); removed++; }
-      else if (entry.isDirectory() && !entry.name.startsWith(".")) walk(abs);
+      else if (entry.isDirectory() && !entry.name.startsWith(".")) walk(abs, depth + 1);
     }
   };
   walk(resolve(root));

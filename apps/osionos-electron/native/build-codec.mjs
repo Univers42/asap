@@ -19,6 +19,7 @@ await build({
     contents: [
       'export { pageToFile, fileToPage } from "@/features/page-file/model/pageFileCodec";',
       'export { splitFrontMatter, joinFrontMatter } from "@/features/page-file/model/frontMatter";',
+      'export { sanitizeLinkBlockFields } from "@/entities/block/model/linkBlocks";',
     ].join("\n"),
     resolveDir: appSrc, loader: "ts",
   },

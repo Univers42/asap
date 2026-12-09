@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
 import { posix } from "node:path";
-import { ConflictError, hashOf, portableName, readPage, resolveInside, scanWorkspace, sweepTemps, uniqueName, writePage } from "./workspaceFs.mjs";
+import { ConflictError, MAX_DEPTH, hashOf, portableName, readPage, resolveInside, scanWorkspace, sweepTemps, uniqueName, writePage } from "./workspaceFs.mjs";
 
 export class ApiError extends Error {
   constructor(status, body) { super(body?.error || body?.code || `http ${status}`); this.status = status; this.body = body; }
@@ -28,6 +28,14 @@ function canonical(value) {
 const childDirOf = (rel) => rel.slice(0, -".omd".length);
 const parentRelOf = (rel) => (posix.dirname(rel) === "." ? null : `${posix.dirname(rel)}.omd`);
 
+// The exact block list a page was saved with, kept in its front matter: served only when it is a
+// well-formed block tree no deeper than MAX_DEPTH, with link fields cleaned as the Markdown path
+// cleans them (F13: a synced file is untrusted). Anything else falls back to the body.
+function isBlockList(list, depth = 0) {
+  return Array.isArray(list) && depth < MAX_DEPTH && list.every((b) => b !== null && typeof b === "object" && !Array.isArray(b)
+    && typeof b.id === "string" && typeof b.type === "string" && (b.children === undefined || isBlockList(b.children, depth + 1)));
+}
+
 export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = () => new Date().toISOString() }) {
   sweepTemps(root);
   const parsedByHash = new Map(); // hash → {meta, page, content, body}: a re-scan re-parses only what changed
@@ -43,8 +51,8 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
     const split = codec.splitFrontMatter(text);
     const meta = split.meta || {};
     const parsed = codec.fileToPage(text);
-    const keep = Array.isArray(meta.asap_content) && meta.asap_body_hash === hashOf(split.body);
-    const value = { meta, patch: parsed.patch || {}, content: keep ? meta.asap_content : parsed.content, body: split.body };
+    const keep = meta.asap_body_hash === hashOf(split.body) && isBlockList(meta.asap_content);
+    const value = { meta, patch: parsed.patch || {}, content: keep ? codec.sanitizeLinkBlockFields(meta.asap_content) : parsed.content, body: split.body };
     parsedByHash.set(hash, value);
     return value;
   }
@@ -229,13 +237,14 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
     tasks() {
       reconcile();
       const rows = [];
-      const walk = (blocks, page) => {
+      const walk = (blocks, page, depth = 0) => {
+        if (depth > MAX_DEPTH) return;
         for (const b of Array.isArray(blocks) ? blocks : []) {
           if (b?.type === "to_do" && b.id) {
             const due = typeof b.dueAt === "string" && !Number.isNaN(Date.parse(b.dueAt)) ? new Date(b.dueAt).toISOString() : null;
             rows.push({ page_id: page._id, block_id: b.id, workspace_id: workspaceId, content: typeof b.content === "string" ? b.content : "", checked: b.checked === true, due_at: due, updated_at: page.updatedAt });
           }
-          walk(b?.children, page);
+          walk(b?.children, page, depth + 1);
         }
       };
       for (const entry of entries.values()) { const page = pageOf(entry, true); walk(page.content, page); }
