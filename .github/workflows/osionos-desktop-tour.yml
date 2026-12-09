@@ -1,0 +1,125 @@
+name: osionos desktop tour
+
+# The files-only Local edition (ADR 0092) signed in and toured in the real Electron window on
+# Linux, macOS and Windows (devil condition F9): a page made by the app is a file, a hand edit
+# is read back, a file dropped in appears live, and the tour logs 0 errors, 0 HTTP errors and
+# 0 CSP violations. The renderer is built once on Linux from osionos develop (groot pins the
+# app at the live main, which predates the edition) and shipped to the three runners.
+# Caveat: one page and one reload, not every view; RAM and "nothing listens on TCP" are held by
+# native-smoke.sh files in a container, not here (SKIP in this tour).
+
+on:
+  push:
+    branches: [develop, main]
+    paths:
+      - ".github/workflows/osionos-desktop-tour.yml"
+      - "apps/osionos-electron/**"
+  workflow_dispatch:
+    inputs:
+      osionos_ref:
+        description: "osionos branch or commit the renderer is built from"
+        default: develop
+
+concurrency:
+  group: osionos-desktop-tour-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  OSIONOS_REF: ${{ inputs.osionos_ref || 'develop' }}
+
+jobs:
+  renderer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Submodules over anonymous HTTPS
+        run: |
+          git config --global --add url."https://github.com/".insteadOf "git@github.com:"
+          git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+
+      - name: osionos at ${{ env.OSIONOS_REF }}, with its nested submodules
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 apps/osionos/app
+          git -C apps/osionos/app fetch --depth 1 origin "$OSIONOS_REF"
+          git -C apps/osionos/app checkout -q FETCH_HEAD
+          git -C apps/osionos/app submodule update --init --recursive --depth 1
+          git -C apps/osionos/app log -1 --format='osionos %H %s'
+
+      - name: The files-edition renderer and the .omd codec
+        run: bash apps/osionos-electron/build.sh --files --renderer-only
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: files-renderer
+          path: |
+            apps/osionos-electron/renderer
+            apps/osionos-electron/native/.generated
+          include-hidden-files: true
+          retention-days: 3
+
+  tour:
+    name: tour (${{ matrix.os }})
+    needs: renderer
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/osionos-electron
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: files-renderer
+          path: apps/osionos-electron
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      # node-pty is only loaded by the full edition's terminal; skipping install scripts skips
+      # its native build, so Electron's own binary download is run by hand.
+      - name: Electron
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/electron/install.js
+
+      - name: Sign in and tour
+        env:
+          ASAP_LOCAL_STORE: files
+          SMOKE_TOUR: "1"
+          SMOKE_OUT: ${{ runner.temp }}/tour
+        run: |
+          set -euo pipefail
+          mkdir -p "$SMOKE_OUT"
+          launch=(npx --no-install electron . --remote-debugging-port=9222)
+          [ "$RUNNER_OS" = Linux ] && launch=(xvfb-run -a -s "-screen 0 1440x900x24" "${launch[@]}")
+          "${launch[@]}" >"$SMOKE_OUT/electron.log" 2>&1 &
+          rc=0
+          node test/smoke/files-smoke.mjs || rc=$?
+          kill %1 2>/dev/null || true
+          [ "$rc" = 0 ] || { echo "--- electron.log"; tail -50 "$SMOKE_OUT/electron.log"; }
+          exit "$rc"
+
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tour-${{ matrix.os }}
+          path: ${{ runner.temp }}/tour
+          retention-days: 7

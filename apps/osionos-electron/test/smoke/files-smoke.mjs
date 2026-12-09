@@ -2,6 +2,9 @@
 // `native-smoke.sh files`: the owner is signed in by the handoff with no form, a page made
 // through the app's own origin becomes a .omd file, a hand edit of that file is what the app
 // reads back, nothing listens on TCP, and the whole package stays in the RAM budget.
+// SMOKE_TOUR=1 runs the same tour on the host of any OS (groot workflow osionos-desktop-tour.yml,
+// F9); the RAM and TCP checks read Linux /proc and the container's own network namespace, so
+// there they are SKIP, and the caller stops Electron.
 // Caveat: the page is created through the app's /api from inside the page (the real origin
 // and headers), not by clicking the sidebar; the UI check is that the sidebar then lists it.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -11,6 +14,7 @@ import { cdp, pageTarget, pick, report, sleep } from "./smoke-cdp.mjs";
 
 const OUT = process.env.SMOKE_OUT || "/out";
 const TITLE = "Smoke page";
+const TOUR = process.env.SMOKE_TOUR === "1";
 const verdicts = [];
 const verdict = (ok, name, evidence) => verdicts.push(`${ok ? "PASS" : "FAIL"} ${name} — ${evidence}`);
 
@@ -75,12 +79,12 @@ while (!seen && Date.now() - droppedAt < 5000) { await sleep(100); seen = await 
 verdict(seen === true && Date.now() - droppedAt <= 2000, "outside-file-appears-live", `${seen ? `${Date.now() - droppedAt} ms` : "not shown in 5 s"}`);
 const shot = await c.send("Page.captureScreenshot", { format: "png" });
 writeFileSync(`${OUT}/files-screen.png`, Buffer.from(shot.result.data, "base64"));
-const mem = report("files edition, signed in, one page");
+const mem = TOUR ? "[mem] not measured on a host tour" : report("files edition, signed in, one page");
 
 // Every TCP listener in this container, except the debugging port this driver uses.
 const listeners = ["tcp", "tcp6"].flatMap((f) => { try { return readFileSync(`/proc/net/${f}`, "utf8").trim().split("\n").slice(1); } catch { return []; } })
   .map((l) => l.trim().split(/\s+/)).filter((col) => col[3] === "0A").map((col) => col[1]).filter((a) => !a.endsWith(":2406"));
-verdict(listeners.length === 0, "no-tcp-listener", `${listeners.length} ${listeners.join(" ")}`);
+if (TOUR) verdicts.push("SKIP no-tcp-listener — host tour, not a container"); else verdict(listeners.length === 0, "no-tcp-listener", `${listeners.length} ${listeners.join(" ")}`);
 
 const lines = c.events.map(pick).filter(Boolean);
 // The text/plain probe above is refused on purpose; it is the one expected non-2xx.
@@ -89,12 +93,12 @@ const csp = lines.filter((l) => /Content Security Policy|Content-Security-Policy
 verdict(errors.length === 0, "errors", `${errors.length}`);
 verdict(csp.length === 0, "csp-violations", `${csp.length}`);
 const total = Number(/PACKAGE TOTAL\s+PSS\s+([\d.]+)/.exec(mem)?.[1] || Infinity);
-verdict(total <= Number(process.env.NATIVE_SMOKE_BUDGET_MIB || 800), "ram-budget", `${total} MiB`);
+if (TOUR) verdicts.push("SKIP ram-budget — measured by native-smoke.sh files on Linux"); else verdict(total <= Number(process.env.NATIVE_SMOKE_BUDGET_MIB || 800), "ram-budget", `${total} MiB`);
 
 const summary = [...verdicts, `errors:`, ...errors.slice(0, 40).map((l) => `  ${l}`), `csp:`, ...csp.slice(0, 20).map((l) => `  ${l}`), mem].join("\n");
 writeFileSync(`${OUT}/files-summary.txt`, summary);
 writeFileSync(`${OUT}/files-events.txt`, lines.join("\n"));
 console.log(summary);
 c.close();
-execFileSync("sh", ["-c", "kill -TERM $(pgrep -f 'electron/dist/electron' | head -1) 2>/dev/null || true"]);
+if (!TOUR) execFileSync("sh", ["-c", "kill -TERM $(pgrep -f 'electron/dist/electron' | head -1) 2>/dev/null || true"]);
 process.exit(verdicts.some((v) => v.startsWith("FAIL")) ? 1 : 0);
