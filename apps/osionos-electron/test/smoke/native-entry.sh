@@ -9,5 +9,7 @@ cd /app
 export HOME=/tmp/home && mkdir -p "$HOME/.config/osionos"
 if [ -n "${SMOKE_PROFILE:-}" ]; then printf '%s' "$SMOKE_PROFILE" >"$HOME/.config/osionos/profiles.json"; fi
 if [ -n "${SMOKE_SERVE_PORT:-}" ]; then node /smoke/native-profile-server.mjs "$SMOKE_SERVE_PORT" & fi
-xvfb-run -a -s "-screen 0 1440x900x24" ./node_modules/electron/dist/electron . --no-sandbox --remote-debugging-port=9222 >"$SMOKE_OUT/electron.log" 2>&1 &
-node "/smoke/${SMOKE_SCRIPT:-native-smoke.mjs}"
+# A fixed display and auth file, so the driver can press keys (xdotool) on the app's screen.
+export XAUTHORITY=/tmp/smoke.xauth
+xvfb-run -n 99 -f "$XAUTHORITY" -s "-screen 0 1440x900x24" ./node_modules/electron/dist/electron . --no-sandbox --remote-debugging-port=9222 >"$SMOKE_OUT/electron.log" 2>&1 &
+DISPLAY=:99 node "/smoke/${SMOKE_SCRIPT:-native-smoke.mjs}"

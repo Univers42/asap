@@ -3,6 +3,7 @@
 // It is a plain (Request) => Response function, mounted on app://osionos by the main process,
 // so no port is opened. Every path not listed here answers 404 `not_served` (ADR 0092 table).
 import { ApiError } from "./pageFiles.mjs";
+import { databaseRoutes } from "./localDatabases.mjs";
 
 const MAX_BODY = 32 * 1024 * 1024;
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -48,12 +49,12 @@ function openTasks(stores, due, now = Date.now()) {
     .map((t) => ({ pageId: t.page_id, blockId: t.block_id, workspaceId: t.workspace_id, content: t.content, checked: t.checked, dueAt: t.due_at }));
 }
 
-const PATTERNS = [
-  ["/api/pages/:id", /^\/api\/pages\/([^/]+)$/],
-  ["/api/account/self-data/:source", /^\/api\/account\/self-data\/([^/]+)$/],
-];
+// "GET /api/pages/:id" → a regex over "GET /api/pages/<one segment>", one capture per parameter.
+const patternOf = (route) => new RegExp(`^${route.replace(/:[^/]+/g, "([^/]+)")}$`);
 
-export function createLocalApi({ session, registry }) {
+// databases + serve: the attached databases and the router facade (desktop-databases.js,
+// dataFacade.mjs); absent where no router ships, and then /api/databases is not served.
+export function createLocalApi({ session, registry, databases = null, serve = null }) {
   function storeOf(workspaceId) {
     const store = registry.store(String(workspaceId ?? ""));
     if (!store) throw new ApiError(404, { error: "workspace_not_found" });
@@ -80,7 +81,7 @@ export function createLocalApi({ session, registry }) {
     "POST /api/auth/bridge/logout": (req) => { session.logout(req.headers.get("authorization")); return new Response(null, { status: 204 }); },
     "POST /api/auth/login": () => json(403, { error: "local_owner_only" }),
     "POST /api/auth/register": () => json(403, { error: "local_owner_only" }),
-    "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: false } }),
+    "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: Boolean(databases) } }),
   };
 
   const signedIn = {
@@ -108,15 +109,18 @@ export function createLocalApi({ session, registry }) {
       }
       throw new ApiError(404, { error: "not_found" });
     },
+    ...(databases ? databaseRoutes({ databases, serve, readBody: bodyOf }) : {}),
   };
+  const patterned = Object.keys(signedIn).filter((r) => r.includes("/:")).map((r) => [r, patternOf(r)]);
 
   function route(method, pathname) {
     const exact = `${method} ${pathname}`;
     if (open[exact]) return { handler: open[exact], needsSession: false };
     if (signedIn[exact]) return { handler: signedIn[exact], needsSession: true };
-    for (const [pattern, regex] of PATTERNS) {
-      const hit = regex.exec(pathname);
-      if (hit && signedIn[`${method} ${pattern}`]) return { handler: signedIn[`${method} ${pattern}`], needsSession: true, id: decodeURIComponent(hit[1]) };
+    for (const [pattern, regex] of patterned) {
+      const hit = regex.exec(exact);
+      if (!hit) continue;
+      try { return { handler: signedIn[pattern], needsSession: true, params: hit.slice(1).map(decodeURIComponent) }; } catch { return null; }
     }
     return null;
   }
@@ -127,7 +131,7 @@ export function createLocalApi({ session, registry }) {
     if (!found) return json(404, { error: "not_served" });
     if (found.needsSession && !session.verify(request.headers.get("authorization"))) return json(401, { error: "unauthorized" });
     try {
-      return await found.handler(request, url, found.id);
+      return await found.handler(request, url, ...(found.params ?? []));
     } catch (e) {
       if (e instanceof ApiError) return json(e.status, e.body);
       if (e?.message?.startsWith("path ") || e?.message?.startsWith("not a workspace path")) return json(400, { error: "bad_path" });

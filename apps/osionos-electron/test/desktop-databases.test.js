@@ -1,11 +1,12 @@
 "use strict";
 // Attached databases behind one queue (F14 ruling D2/D3): an attach is kept only when the router
-// can open it, and the app's attach needs the owner's yes.
+// can open it, the app's attach needs the owner's yes, and no answer of /api/databases carries a DSN.
 const { describe, it, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { createDatabases, probeClass } = require("../desktop-databases");
 const { fieldsFromDsn } = require("../desktop-mounts");
 
@@ -93,3 +94,32 @@ describe("fieldsFromDsn", () => {
   });
 });
 
+describe("/api/databases on the files edition (contract)", () => {
+  it("serves every route, and no answer carries a DSN", async () => {
+    const { createLocalApi } = await import(pathToFileURL(path.join(__dirname, "..", "native", "localApi.mjs")).href);
+    const { databases } = store();
+    const facade = [];
+    const serve = async (method, p, readBody) => { facade.push(`${method} ${p}`); if (method === "POST") await readBody(); return new Response('{"ok":true}', { status: 200 }); };
+    const session = { verify: (h) => h === "Bearer t" };
+    const api = createLocalApi({ session, registry: { stores: () => [] }, databases, serve });
+    const call = async (method, p, body) => {
+      const res = await api(new Request(`app://osionos${p}`, { method, headers: { authorization: "Bearer t", "content-type": "application/json" }, body: body && JSON.stringify(body) }));
+      const text = await res.text();
+      assert.doesNotMatch(text, /dsn|s3cret|postgresql:\/\//i, `${method} ${p} leaked a connection string`);
+      return { status: res.status, body: JSON.parse(text) };
+    };
+    const created = await call("POST", "/api/databases?workspaceId=w", pg());
+    assert.equal(created.status, 201);
+    const id = created.body.database.id;
+    assert.deepEqual((await call("GET", "/api/databases?plane=external&workspaceId=w")).body, { databases: [{ id, name: "Shop", engine: "postgresql" }] });
+    assert.equal((await call("POST", `/api/databases/${id}/test`)).body.ok, true);
+    for (const [m, p] of [["GET", "descriptor"], ["GET", "schema"], ["POST", "schema/ddl"], ["POST", "tables/my%20table"], ["GET", "automations"]]) {
+      assert.equal((await call(m, `/api/databases/${id}/${p}`, m === "POST" ? {} : undefined)).status, 200, `${m} ${p}`);
+    }
+    assert.deepEqual(facade, ["GET /mounts/" + id + "/descriptor", `GET /${id}/schema`, `POST /${id}/schema/ddl`, `POST /${id}/tables/my%20table`, `GET /${id}/automations`]);
+    assert.equal((await call("DELETE", "/api/databases/00000000-0000-4000-8000-000000000000")).status, 404);
+    assert.equal((await call("DELETE", `/api/databases/${id}`)).status, 200);
+    assert.equal((await call("GET", "/api/capabilities")).body.capabilities.h6Attach, true);
+    assert.equal((await api(new Request("app://osionos/api/databases"))).status, 401);
+  });
+});

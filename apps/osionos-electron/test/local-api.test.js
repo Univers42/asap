@@ -217,7 +217,8 @@ describe("the app's route table (F10)", () => {
   it("lists exactly the routes this API serves", { skip: !fs.existsSync(ROUTE_TABLE) && "app checkout predates localFilesRoutes.json" }, () => {
     const table = ROUTE_TABLE;
     const { registry, session } = rig();
-    const routes = createLocalApi({ session, registry }).routes;
+    // Where a router ships (Linux files edition), /api/databases is served too; the app lists both.
+    const routes = createLocalApi({ session, registry, databases: {}, serve: async () => null }).routes;
     assert.deepEqual([...routes].sort(), JSON.parse(fs.readFileSync(table, "utf8")).sort());
   });
 });
