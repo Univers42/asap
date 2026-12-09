@@ -140,3 +140,17 @@ export function scanWorkspace(root) {
   for (const files of byId.values()) files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
   return { byId, withoutId, duplicates: [...byId].filter(([, files]) => files.length > 1).map(([id]) => id) };
 }
+
+// Temp files a killed write left behind (F1 keeps the target whole, not the folder clean).
+export function sweepTemps(root) {
+  let removed = 0;
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const abs = join(dir, entry.name);
+      if (entry.isFile() && entry.name.endsWith(".asap-tmp")) { rmSync(abs, { force: true }); removed++; }
+      else if (entry.isDirectory() && !entry.name.startsWith(".")) walk(abs);
+    }
+  };
+  walk(resolve(root));
+  return removed;
+}

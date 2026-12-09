@@ -1,0 +1,182 @@
+"use strict";
+// The files-only Local /api (groot ADR 0092): the app's own requests, answered from a folder.
+// Needs the bundled codec: CODEC_DEPS=<dir> node native/build-codec.mjs
+const { describe, it, before } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const NATIVE = path.join(__dirname, "..", "native");
+const CODEC = path.join(NATIVE, ".generated", "omdCodec.mjs");
+const load = (name) => import(pathToFileURL(path.join(NATIVE, name)).href);
+let codec, createLocalSession, openRegistry, createLocalApi;
+
+before(async () => {
+  assert.ok(fs.existsSync(CODEC), `missing ${CODEC}: run native/build-codec.mjs first`);
+  codec = await import(pathToFileURL(CODEC).href);
+  ({ createLocalSession } = await load("localSession.mjs"));
+  ({ openRegistry } = await load("localWorkspaces.mjs"));
+  ({ createLocalApi } = await load("localApi.mjs"));
+});
+
+function rig() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "asap-local-"));
+  const trashed = [];
+  const trash = async (abs) => { trashed.push(abs); fs.renameSync(abs, path.join(home, `trashed-${trashed.length}`)); };
+  const registry = openRegistry({ configPath: path.join(home, "userData", "workspaces.json"), base: path.join(home, "Documents", "ASAP"), codec, trash });
+  const session = createLocalSession({ ownerId: registry.ownerId, workspaces: registry.list });
+  const api = createLocalApi({ session, registry });
+  let token = null;
+  const call = async (method, p, body, headers = {}) => {
+    const res = await api(new Request(`app://osionos${p}`, {
+      method, body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
+    }));
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null };
+  };
+  const signIn = async () => {
+    const r = await call("POST", "/api/auth/bridge/consume", { token: session.handoffToken() });
+    token = r.body.session.accessToken;
+    return r;
+  };
+  return { home, trashed, registry, session, call, signIn, workspaceDir: () => registry.list()[0].settings.localFolder };
+}
+
+const para = (id, content, extra = {}) => ({ id, type: "paragraph", content, ...extra });
+
+describe("local session", () => {
+  it("trades the handoff once, then refuses it", async () => {
+    const { call, signIn, session } = rig();
+    const spent = session.handoffToken();
+    const first = await signIn();
+    assert.equal(first.status, 200);
+    assert.equal(first.body.ok, true);
+    assert.match(first.body.session.accessToken, /^osionos_v1\./);
+    assert.equal(first.body.session.privateWorkspaces.length, 1);
+    assert.equal((await call("POST", "/api/auth/bridge/consume", { token: spent })).status, 401);
+  });
+
+  it("burns the handoff on a wrong guess", () => {
+    const { session } = rig();
+    const real = session.handoffToken();
+    assert.equal(session.consume("guess"), null);
+    assert.equal(session.consume(real), null);
+  });
+
+  it("rotates refresh tokens and revokes the family on reuse", async () => {
+    const { call, signIn } = rig();
+    const { body } = await signIn();
+    const first = await call("POST", "/api/auth/bridge/refresh", { refreshToken: body.session.refreshToken });
+    assert.equal(first.status, 200);
+    assert.match(first.body.refreshToken, /^osb_rt\./);
+    const reused = await call("POST", "/api/auth/bridge/refresh", { refreshToken: body.session.refreshToken });
+    assert.deepEqual([reused.status, reused.body.code], [401, "refresh_token_reused"]);
+    const after = await call("POST", "/api/auth/bridge/refresh", { refreshToken: first.body.refreshToken });
+    assert.equal(after.body.code, "session_revoked");
+  });
+
+  it("refuses signed-in routes without a token, and logout ends the session", async () => {
+    const { call, signIn } = rig();
+    assert.equal((await call("GET", "/api/workspaces")).status, 401);
+    await signIn();
+    assert.equal((await call("GET", "/api/workspaces")).status, 200);
+    assert.equal((await call("POST", "/api/auth/bridge/logout")).status, 204);
+    assert.equal((await call("GET", "/api/workspaces")).status, 401);
+  });
+});
+
+describe("pages as files", () => {
+  it("creates, lists without content, saves with a version and refuses a stale save", async () => {
+    const { call, signIn, registry, workspaceDir } = rig();
+    await signIn();
+    const workspaceId = registry.list()[0]._id;
+    const created = await call("POST", "/api/pages", { workspaceId, title: "Plans", content: [para("b1", "first")] });
+    assert.equal(created.status, 201);
+    const id = created.body._id;
+    assert.ok(fs.existsSync(path.join(workspaceDir(), "Plans.omd")));
+
+    const all = await call("GET", `/api/pages/all?workspaceId=${workspaceId}`);
+    assert.equal(all.body.length, 1);
+    assert.equal("content" in all.body[0], false, "the list must not carry content: the app merges with `?? cached`");
+
+    const saved = await call("PATCH", `/api/pages/${id}`, { content: [para("b1", "second")], baseVersion: 0 });
+    assert.deepEqual([saved.status, saved.body.version], [200, 1]);
+    const stale = await call("PATCH", `/api/pages/${id}`, { content: [para("b1", "lost")], baseVersion: 0 });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.body.code, "version_conflict");
+    assert.equal(stale.body.details.content[0].content, "second");
+  });
+
+  it("reads an outside edit, follows a title rename, and derives the parent from the folder", async () => {
+    const { call, signIn, registry, workspaceDir } = rig();
+    await signIn();
+    const workspaceId = registry.list()[0]._id;
+    const parent = (await call("POST", "/api/pages", { workspaceId, title: "Trip" })).body;
+    const child = (await call("POST", "/api/pages", { workspaceId, title: "Day 1", parentPageId: parent._id, content: [para("c1", "walk")] })).body;
+    const childFile = path.join(workspaceDir(), "Trip", "Day 1.omd");
+    assert.ok(fs.existsSync(childFile));
+    assert.equal(child.parentPageId, parent._id);
+
+    fs.writeFileSync(childFile, fs.readFileSync(childFile, "utf8").replace("walk", "swim"));
+    const read = await call("GET", `/api/pages/${child._id}`);
+    assert.equal(read.body.content[0].content, "swim");
+
+    await call("PATCH", `/api/pages/${parent._id}`, { title: "Holiday" });
+    assert.ok(fs.existsSync(path.join(workspaceDir(), "Holiday.omd")));
+    assert.ok(fs.existsSync(path.join(workspaceDir(), "Holiday", "Day 1.omd")), "children move with the parent");
+    assert.equal((await call("GET", `/api/pages/${child._id}`)).body.parentPageId, parent._id);
+  });
+
+  it("deletes a page and its children to the trash (F4)", async () => {
+    const { call, signIn, registry, trashed, workspaceDir } = rig();
+    await signIn();
+    const workspaceId = registry.list()[0]._id;
+    const parent = (await call("POST", "/api/pages", { workspaceId, title: "Old" })).body;
+    const child = (await call("POST", "/api/pages", { workspaceId, title: "Older", parentPageId: parent._id })).body;
+    const gone = await call("DELETE", `/api/pages/${parent._id}`);
+    assert.deepEqual(gone.body.deletedIds.sort(), [parent._id, child._id].sort());
+    assert.deepEqual(trashed.map((p) => path.relative(workspaceDir(), p)).sort(), ["Old", "Old.omd"]);
+    assert.equal((await call("GET", `/api/pages/${child._id}`)).status, 404);
+  });
+
+  it("keeps blocks Markdown cannot hold, until the body is edited by hand", async () => {
+    const { call, signIn, registry, workspaceDir } = rig();
+    await signIn();
+    const workspaceId = registry.list()[0]._id;
+    const lossy = [para("p1", "hi", { placeholderText: "Type here" })];
+    const page = (await call("POST", "/api/pages", { workspaceId, title: "Exact", content: lossy })).body;
+    assert.deepEqual((await call("GET", `/api/pages/${page._id}`)).body.content, lossy);
+    const file = path.join(workspaceDir(), "Exact.omd");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/\nhi$/, "\nhello"));
+    assert.equal((await call("GET", `/api/pages/${page._id}`)).body.content[0].content, "hello");
+  });
+
+  it("gives a hand-made file an id and keeps both copies of a duplicated id (F3)", async () => {
+    const { call, signIn, registry, workspaceDir } = rig();
+    await signIn();
+    const workspaceId = registry.list()[0]._id;
+    fs.writeFileSync(path.join(workspaceDir(), "Notes.omd"), "# Notes\n\nfrom vim\n");
+    const page = (await call("POST", "/api/pages", { workspaceId, title: "Shared" })).body;
+    fs.copyFileSync(path.join(workspaceDir(), "Shared.omd"), path.join(workspaceDir(), "Shared (conflicted copy).omd"));
+    const all = (await call("GET", `/api/pages/all?workspaceId=${workspaceId}`)).body;
+    assert.equal(all.length, 3);
+    assert.ok(all.some((p) => p._id === page._id));
+    assert.equal(all.filter((p) => p._id.startsWith(`${page._id}~copy-`)).length, 1);
+    assert.match(fs.readFileSync(path.join(workspaceDir(), "Notes.omd"), "utf8"), /^---\n(.*\n)*id: "/);
+  });
+
+  it("searches titles and bodies, and answers unknown routes not_served", async () => {
+    const { call, signIn, registry } = rig();
+    await signIn();
+    const workspaceId = registry.list()[0]._id;
+    await call("POST", "/api/pages", { workspaceId, title: "Recipes", content: [para("r1", "a tomato soup")] });
+    const hits = (await call("GET", `/api/pages/search?workspaceId=${workspaceId}&q=tomato`)).body;
+    assert.equal(hits.length, 1);
+    assert.match(hits[0].snippet, /tomato/);
+    assert.deepEqual(await call("GET", "/api/chat/rooms"), { status: 404, body: { error: "not_served" } });
+    assert.deepEqual((await call("GET", "/api/capabilities")).body, { capabilities: { recs: false, publish: false, mediaSign: false } });
+  });
+});
