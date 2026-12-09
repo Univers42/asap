@@ -26,6 +26,7 @@
     "appId": "fr.trackbinocle.osionos",
     "productName": "osionos",
     "executableName": "osionos",
+    "afterPack": "./linux-launcher.js",
     "directories": { "output": "dist" },
     "files": ["main.js", "preload.js", "desktop-guards.js", "desktop-proxy.js", "desktop-backend.js", "desktop-pty.js", "desktop-app-protocol.js", "desktop-keys.js", "desktop-profiles.js", "desktop-server-window.js", "desktop-mounts.js", "desktop-mounts-window.js", "desktop-files-edition.js", "native/workspaceFs.mjs", "native/pageFiles.mjs", "native/localWorkspaces.mjs", "native/workspaceWatch.mjs", "native/folderLock.mjs", "native/localSession.mjs", "native/localApi.mjs", "native/.generated/omdCodec.mjs", "chooser.html", "chooser.js", "chooser.css", "chooser-preload.js", "mounts.html", "mounts.js", "mounts-preload.js", "pty-host.js", "desktop-config.json", "renderer/**/*", "node_modules/node-pty/**/*"],
     "asarUnpack": ["node_modules/node-pty/**/*"],

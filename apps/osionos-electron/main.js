@@ -8,7 +8,7 @@
 // ===========================================================================
 const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain } = require("electron");
 const path = require("node:path");
-const { existsSync, statSync, readFileSync } = require("node:fs");
+const { existsSync, readFileSync } = require("node:fs");
 const crypto = require("node:crypto");
 const { createExternalOpenThrottle, isExternalHttpUrl, isAppPageUrl, isMachineWindowUrl, isAllowedSubframeUrl, senderAllowed, inlineScriptHashes, frameOriginsFrom, rendererCsp, editionOf, cspHeaderName, webSecurityFor, baasTargetOf, isLoopbackUrl } = require("./desktop-guards");
 const { applyTailnetBypass } = require("./desktop-proxy");
@@ -48,22 +48,8 @@ app.commandLine.appendSwitch("enable-zero-copy");
 // on Linux feels like hesitation/lag with a real mouse. Disable -> instant,
 // 1:1 wheel scrolling.
 app.commandLine.appendSwitch("disable-smooth-scrolling");
-// Disable the chrome sandbox ONLY when its setuid helper isn't usable — i.e. the
-// AppImage (read-only temp mount) or a kernel that restricts unprivileged user
-// namespaces (Ubuntu 24.04). The installed .deb setuids /opt/osionos/chrome-sandbox,
-// so it KEEPS its sandbox. (process.env.APPIMAGE is not reliably set, so probe the
-// helper's mode directly.) The setuid helper exists only on Linux, so other
-// platforms never drop the sandbox.
-if (process.platform === "linux") {
-  try {
-    const sandbox = path.join(path.dirname(process.execPath), "chrome-sandbox");
-    const st = statSync(sandbox);
-    const setuidRoot = st.uid === 0 && (st.mode & 0o4000) !== 0;
-    if (!setuidRoot) app.commandLine.appendSwitch("no-sandbox");
-  } catch {
-    app.commandLine.appendSwitch("no-sandbox"); // helper missing → can't sandbox anyway
-  }
-}
+// The sandbox is chosen before this file runs: on Linux, linux-launcher.js (the packaged
+// executable) passes --no-sandbox where Chromium's sandbox cannot start.
 
 // NATIVE edition: a bundled `native-runtime/` (extraResources) means NO Docker —
 // supervise embedded postgres + postgrest + gateway + bridge as child processes.

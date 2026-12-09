@@ -100,6 +100,14 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           node node_modules/electron/install.js
 
+      # Ubuntu 24.04 refuses unprivileged user namespaces, so the tour runs with the helper set
+      # up the way the .deb installs it: sandboxed, as users get it.
+      - name: Chromium sandbox helper (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+
       - name: Sign in and tour
         env:
           ASAP_LOCAL_STORE: files
