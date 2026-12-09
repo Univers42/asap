@@ -28,7 +28,7 @@ The PSS budget is measured with Postgres untuned and without the Electron window
 ASAP Local is a second assembly of existing parts that lives in `apps/osionos-electron`. It is not a port.
 
 - **Same features.** The bridge runs unmodified, against real Postgres, PostgREST and GoTrue. We rejected porting to SQLite or to `binocle-one`: 40+ tables, RLS and RPCs are Postgres-specific, so porting would mean a rewrite and a second schema to maintain.
-- **grobase stays as it is.** The router uses existing additive cargo features (`nano`, `engines-full`). Its `default` build and every hosted default stay unchanged, and CI asserts both (L17). There is no runtime branch keyed on "local" (L18).
+- **grobase stays as it is.** The router uses existing additive cargo features (`nano`, `engines-full`). Its `default` build and every hosted default stay unchanged, and CI asserts both (L17). There is no runtime branch keyed on "local" (L18). The one grobase change is additive: a `NANO_MOUNTS` entry may carry `isolation`, parsed like a registry mount's (grobase `092e55cf`). Locally every mount is `tenant_owned`, so the owner's existing tables are served as they are; an entry without the field is owner-scoped as before.
 - **Schema.** The local install applies the schema hosted runs: every grobase migration in `pg-migrate`'s glob order, then the groot models in `scripts/apply-models.sh order`, recorded in the same ledger (`osionos_model_migrations`). It skips `seeds.sql`, the old integer-id users trio, and the psql-only newsletter file, so the gateway's newsletter routes have no functions locally. The empty grobase control tables come along unused. Postgres bundles pgvector 0.8.0.
 - **Dropped for one owner.** The WAF, Kong, tenant-control, adapter-registry, permission-engine, query-router, vaults, Redis and observability are not part of the local assembly.
 - **ADR 0087 still holds locally.** The bridge never dials private addresses, because it shares loopback with Postgres, GoTrue and PostgREST. Only the router child dials databases the owner attached. ADR 0088/0089's "attach blocked" applies to hosted editions only.
@@ -54,9 +54,20 @@ ASAP Local is a second assembly of existing parts that lives in `apps/osionos-el
 
 ## Consequences
 
-- The bridge binds `0.0.0.0` (`bridge-api.mjs:5767`) and the router defaults to `0.0.0.0` (`config.rs:327`). The local supervisor must pin both to 127.0.0.1, which the bridge cannot do today.
+- The bridge binds `0.0.0.0` (`bridge-api.mjs:5767`) and the router defaults to `0.0.0.0` (`config.rs:327`). The local supervisor pins both to 127.0.0.1 (the bridge through `OSIONOS_BRIDGE_HOST`, osionos `ce15492ca`).
 - The local bundle needs pgvector built for each target platform. It is built for linux-amd64 only.
-- The bridge's mount routes call adapter-registry and tenant-control (`bridge-api.mjs:660-760`). Locally they need a stand-in that answers the same response shapes from the router's mounts.
+- The bridge's mount routes call the TS query-router (`/query/v1/<dbId>/…`) and a tenant-mounts URL. Locally `native/dataFacade.mjs`, served by the rest proxy under `/query/v1`, maps them onto the router's `/data/v1` API and lists the attached mounts by id, name and engine. Transactions, read-only SQL and the probe route answer 404; automations answer an empty list.
 - A fresh hosted database built by `apply-models.sh` would also have ended on `wiki-surface`'s constraint without `'code'`. The shared order now puts `code-surface` last but one (`scripts/tests/apply-models-order.bats`).
 - No fresh-install path reproduces `user.sql`, `gdpr-migration.sql` or `rls-hardening-migration.sql` against grobase's uuid `users`, on hosted either. Live has them through ledger adoption. Retiring or rewriting them is separate work.
 - Not in scope: multi-user local servers, and sync between a local workspace and an online one.
+
+## Status of the conditions (2026-12-09)
+
+| Condition | Status | Evidence |
+| --- | --- | --- |
+| L1–L9 | Met, except the hosted origin-reflection ruling (separate) | `test/smoke/native-smoke.sh app` 6/6; spike 16/16 |
+| L10–L13 | Met | backup restore: 253 tables identical; 20/20 SIGKILL restarts, 0 lost |
+| L14–L16 | Met | `native-smoke.sh profile` 5/5 |
+| L17–L20 | Met | `native-smoke.sh mounts` 11/11: a SQLite file and a second Postgres attached, existing rows read and written through the bridge, detach answers 403, no DSN in the bridge's environment, every listener on 127.0.0.1 |
+| L21 | Not needed: GoTrue and the gateway stay, so there is no single-owner mint | — |
+| L22 | Met | 656.9 MiB PSS signed in, Electron and the router included (`native-smoke.sh app`) |
