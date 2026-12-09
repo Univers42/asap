@@ -92,3 +92,33 @@ describe("createAppHandler — the /__baas/ relay stays on baasTarget's origin",
     assert.deepEqual(await relayThrough("http://127.0.0.1:8000", "app://osionos/__baas/rest/v1/x?a=1&b=2"), ["http://127.0.0.1:8000/rest/v1/x?a=1&b=2"]);
   });
 });
+
+describe("createAppHandler — the Local edition's in-process /api (ADR 0092 F6)", () => {
+  const seen = [];
+  const localApi = async (request) => { seen.push(`${request.method} ${new URL(request.url).pathname}`); return new Response("{}", { status: 200 }); };
+  const handler = createAppHandler({ net: {}, rendererDir, baasTarget: "http://127.0.0.1:1", rendererPolicy: "", rendererCspHeader: "content-security-policy", localApi });
+  const call = (url, init) => handler(new Request(url, init));
+  const json = { "content-type": "application/json" };
+
+  it("is only routed when a local API is given", () => {
+    assert.deepEqual(resolve("app://osionos/api/pages"), { status: 200, file: path.join(rendererDir, "index.html"), policy: "renderer" });
+    assert.deepEqual(resolveAppRequest("app://osionos/api/pages", { rendererDir, isFile: () => false, hasLocalApi: true }), { api: true });
+    assert.deepEqual(resolveAppRequest("app://terminal/api/pages", { rendererDir, isFile: () => false, hasLocalApi: true }), notFound);
+    assert.equal(resolveAppRequest("app://osionos/apiary", { rendererDir, isFile: () => false, hasLocalApi: true }).api, undefined);
+  });
+  it("serves reads and the app's own JSON writes", async () => {
+    seen.length = 0;
+    assert.equal((await call("app://osionos/api/pages/all?workspaceId=w")).status, 200);
+    assert.equal((await call("app://osionos/api/pages/p1", { method: "PATCH", headers: { ...json, origin: "app://osionos" }, body: "{}" })).status, 200);
+    assert.deepEqual(seen, ["GET /api/pages/all", "PATCH /api/pages/p1"]);
+  });
+  it("refuses a write from another origin or without JSON", async () => {
+    seen.length = 0;
+    for (const origin of [undefined, "app://terminal", "http://127.0.0.1:4000", "null"]) {
+      const headers = origin ? { ...json, origin } : json;
+      assert.equal((await call("app://osionos/api/pages", { method: "POST", headers, body: "{}" })).status, 403);
+    }
+    assert.equal((await call("app://osionos/api/pages", { method: "POST", headers: { origin: "app://osionos", "content-type": "text/plain" }, body: "{}" })).status, 415);
+    assert.deepEqual(seen, []);
+  });
+});

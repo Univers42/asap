@@ -39,7 +39,7 @@ function insideRoot(root, pathname) {
   return rel;
 }
 
-function resolveAppRequest(url, { rendererDir, isFile }) {
+function resolveAppRequest(url, { rendererDir, isFile, hasLocalApi = false }) {
   const u = new URL(url);
   if (u.host === "terminal") {
     const root = path.join(rendererDir, "terminal");
@@ -49,6 +49,7 @@ function resolveAppRequest(url, { rendererDir, isFile }) {
   }
   if (u.host !== "osionos") return NOT_FOUND;
   if (u.pathname.startsWith("/__baas/")) return { relay: true };
+  if (hasLocalApi && (u.pathname === "/api" || u.pathname.startsWith("/api/"))) return { api: true };
   const index = { status: 200, file: path.join(rendererDir, "index.html"), policy: "renderer" };
   const rel = insideRoot(rendererDir, u.pathname);
   if (rel === null) return index;
@@ -93,15 +94,32 @@ async function relayToBaas(net, baasTarget, request, url) {
 // WHY: the app's files carry its CSP under the edition's header (enforced in FULL and NATIVE, Report-Only in
 // LOCAL, whose C15 smoke is pending). The terminal's policy is always enforced: it is
 // narrower than the app's, and frame-ancestors has no effect in Report-Only.
-function createAppHandler({ net, rendererDir, baasTarget, rendererPolicy, rendererCspHeader }) {
+// localApi(request): the files-only Local edition's API (groot ADR 0092), answered in-process on
+// the app's own origin: there is no port for another process or a browser tab to reach. A write
+// must come from app://osionos itself (app://terminal is another origin) and carry JSON.
+const SAFE_METHODS = new Set(["GET", "HEAD"]);
+function refuseForeignWrite(request) {
+  if (SAFE_METHODS.has(request.method)) return null;
+  const json = { "content-type": "application/json" };
+  if (request.headers.get("origin") !== "app://osionos") return new Response('{"error":"forbidden_origin"}', { status: 403, headers: json });
+  const type = String(request.headers.get("content-type") || "");
+  if (request.method !== "DELETE" && !/^application\/json\b/i.test(type)) return new Response('{"error":"json_only"}', { status: 415, headers: json });
+  return null;
+}
+
+function createAppHandler({ net, rendererDir, baasTarget, rendererPolicy, rendererCspHeader, localApi = null }) {
   const policies = {
     renderer: [rendererCspHeader, rendererPolicy],
     terminal: ["content-security-policy", terminalCsp()],
   };
   return async (request) => {
     const url = new URL(request.url);
-    const resolved = resolveAppRequest(request.url, { rendererDir, isFile: isRegularFile });
+    const resolved = resolveAppRequest(request.url, { rendererDir, isFile: isRegularFile, hasLocalApi: Boolean(localApi) });
     if (resolved.relay) return relayToBaas(net, baasTarget, request, url);
+    if (resolved.api) {
+      const refusal = refuseForeignWrite(request);
+      return refusal || localApi(request);
+    }
     const [cspName, cspValue] = policies[resolved.policy];
     if (resolved.status === 404) return new Response("Not found", { status: 404, headers: { "content-type": "text/plain", [cspName]: cspValue } });
     const res = await net.fetch(pathToFileURL(resolved.file).toString());
