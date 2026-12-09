@@ -181,9 +181,11 @@ describe("pages as files", () => {
   });
 });
 
+// groot pins the app to its live main, which may predate the table (osionos b98d01a9b).
+const ROUTE_TABLE = path.join(__dirname, "..", "..", "osionos", "app", "src", "shared", "api", "localFilesRoutes.json");
 describe("the app's route table (F10)", () => {
-  it("lists exactly the routes this API serves", () => {
-    const table = path.join(__dirname, "..", "..", "osionos", "app", "src", "shared", "api", "localFilesRoutes.json");
+  it("lists exactly the routes this API serves", { skip: !fs.existsSync(ROUTE_TABLE) && "app checkout predates localFilesRoutes.json" }, () => {
+    const table = ROUTE_TABLE;
     const { registry, session } = rig();
     const routes = createLocalApi({ session, registry }).routes;
     assert.deepEqual([...routes].sort(), JSON.parse(fs.readFileSync(table, "utf8")).sort());
