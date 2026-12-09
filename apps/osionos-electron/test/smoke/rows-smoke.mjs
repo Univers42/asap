@@ -35,6 +35,9 @@ for (let i = 0; i < 120 && !(listed?.count >= ROWS); i++) {
 }
 verdict(listed?.count === ROWS, "rows-listed", `${listed?.count} of ${ROWS} in ${(Date.now() - started) / 1000} s after attach; last list ${listed?.ms} ms`);
 await sleep(5000); // the renderer's own hydration of the pages it fetched
+// The sidebar tree mounts only the lines in view: before, 5 000 rows mounted 55 006 elements.
+const dom = await evaluate(`({ lines: document.querySelectorAll('[aria-label="Workspace files"] [role="treeitem"]').length, all: document.getElementsByTagName("*").length })`);
+verdict(dom?.lines > 0 && dom.lines <= 200, "tree-virtualized", `${dom?.lines} tree lines mounted, ${dom?.all} elements in the page`);
 const mem = report(`files edition, ${ROWS} rows`);
 const total = Number(/PACKAGE TOTAL\s+PSS\s+([\d.]+)/.exec(mem)?.[1] || Infinity);
 verdict(total <= BUDGET, "ram-budget", `${total} MiB at ${ROWS} rows`);
