@@ -1,6 +1,6 @@
 # 0091. ASAP Local is a single-owner localhost assembly of the same bridge, with no grobase
 
-- Status: accepted with conditions (phases 0–2 may build; attach, single-owner mint and shipping are gated)
+- Status: superseded for ASAP Local by ADR 0092 (2026-12-09). The Postgres path (supervisor, first run, prefix proxy, bootstrap, backup, the native build and its smoke) is deleted by the F14 ruling D5; its git history keeps it. Server profiles (L14/L15) and the router attach (L17–L20) live on in the files edition. Was: accepted with conditions (phases 0–2 may build; attach, single-owner mint and shipping are gated)
 - Date: 2026-12-09
 - Deciders: devil ruling 2026-12-08 (PROCEED-WITH-CONDITIONS, L1–L22); human go for every ship
 

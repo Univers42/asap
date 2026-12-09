@@ -7,7 +7,7 @@
 ## Context
 
 - ADR 0091 runs the hosted stack on one computer: embedded Postgres, GoTrue, PostgREST, a prefix proxy, the auth-gateway and the bridge. It works (656.9 MiB PSS signed in, `native-smoke.sh app`), but it hosts a cloud system inside a local app: accounts, tenancy, RLS and a login for a machine with one owner.
-- The owner's direction: on Local, the filesystem is the store. Pages are `.omd` files the owner can open, move, sync and version with their own tools. Databases are only the owner's own raw-data databases, attached through the router (ADR 0091 L17–L20, already built). The web edition and hosted grobase do not change.
+- The owner's direction: on Local, the filesystem is the store. Pages are `.omd` files the owner can open, move, sync and version with their own tools. Databases are only the owner's own raw-data databases, attached through the router (ADR 0091 L17–L20). Its router child, mounts store and facade were built for 0091 and are ported to the files edition by the F14 ruling D2; they are not "already built" for files. The web edition and hosted grobase do not change.
 - The app reaches every server feature through one client and `VITE_API_URL` (`apps/osionos/app/src/shared/api/client.ts:40`). A census of the app source (`rg` over `apps/osionos/app/src`, tests excluded, 2026-12-09) finds 139 distinct `/api/*` paths in 56 groups. Optional features are already read from `GET /api/capabilities` (`shared/api/bridgeCapabilities.ts`).
 
 ## Decision
