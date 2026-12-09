@@ -1,0 +1,92 @@
+// The data-plane router as a child of the files edition (groot ADR 0091 L17–L20, ported by the
+// F14 ruling D2): it dials only the databases the owner attached, whose DSNs reach this child's
+// env alone. It runs only while at least one database is attached, so an edition with none
+// listens on no TCP port at all (ADR 0092). Its port and key are new on every launch and are
+// never written to disk; it binds 127.0.0.1 and refuses a request without the key.
+// Caveat: the port is found by binding :0 and closing it, so another program can take it in
+// between; the start then fails with "router did not answer" and the next attach retries.
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { closeSync, mkdirSync, openSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+
+const LOOPBACK = "127.0.0.1";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The only parent variables a child sees; every secret a child needs is passed explicitly.
+const INHERITED_ENV = ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR", "SYSTEMROOT", "WINDIR"];
+export function childEnv(own, parent = process.env) {
+  const env = {};
+  for (const name of INHERITED_ENV) if (parent[name] !== undefined) env[name] = parent[name];
+  return { ...env, ...own };
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, LOOPBACK, () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
+  });
+}
+
+const routerMounts = (mounts) => JSON.stringify(Object.fromEntries(mounts.map((m) => [m.id, { engine: m.engine, dsn: m.dsn, isolation: "tenant_owned" }])));
+
+// binary: the router executable. dataDir: where its key store and log live (owner-only).
+export function createRouterChild({ binary, dataDir, key = randomBytes(32).toString("hex"), readyTimeoutMs = 15000 }) {
+  let child = null;
+  let url = null;
+  let port = null;
+
+  async function stop() {
+    const running = child;
+    child = null;
+    url = null;
+    if (!running || running.exitCode !== null || running.signalCode) return;
+    await new Promise((resolve) => { running.once("exit", resolve); running.kill("SIGTERM"); });
+  }
+
+  async function start(mounts) {
+    mkdirSync(join(dataDir, "logs"), { recursive: true, mode: 0o700 });
+    port ??= await freePort();
+    const log = openSync(join(dataDir, "logs", "router.log"), "a", 0o600);
+    let spawned;
+    try {
+      spawned = spawn(binary, [], { stdio: ["ignore", log, log], env: childEnv({
+        DATA_PLANE_ROUTER_HOST: LOOPBACK, DATA_PLANE_ROUTER_PORT: String(port),
+        NANO_DATA_DIR: join(dataDir, "router"), NANO_ADMIN_KEY: key,
+        NANO_MOUNTS: routerMounts(mounts), RUST_LOG: "warn" }) });
+    } finally { closeSync(log); }
+    let failed = null;
+    spawned.once("error", (e) => { failed = e.message; });
+    spawned.once("exit", (code, signal) => { failed ??= `exited (${signal ?? `code ${code}`})`; });
+    const origin = `http://${LOOPBACK}:${port}`;
+    for (const deadline = Date.now() + readyTimeoutMs; Date.now() < deadline; await sleep(200)) {
+      if (failed) break;
+      try { if ((await fetch(`${origin}/v1/health`)).ok) { child = spawned; url = origin; return; } } catch { /* not up yet */ }
+    }
+    spawned.kill("SIGKILL");
+    port = null;
+    throw new Error(`The database router did not answer (${failed ?? "timed out"}); see ${join(dataDir, "logs", "router.log")}.`);
+  }
+
+  return {
+    key,
+    url: () => url,
+    port: () => port,
+    // The router restarts with exactly these mounts; none at all stops it.
+    async setMounts(mounts) {
+      await stop();
+      if (mounts.length > 0) await start(mounts);
+    },
+    // Connection test for one attached database: the router introspects it.
+    async probeMount(id) {
+      if (!url) return { ok: false, message: "The database router is not running." };
+      const r = await fetch(`${url}/data/v1/schema`, { method: "POST", signal: AbortSignal.timeout(15000),
+        headers: { "Content-Type": "application/json", "X-Baas-Api-Key": key }, body: JSON.stringify({ dbId: id }) });
+      const body = await r.json().catch(() => ({}));
+      return r.ok ? { ok: true, tables: (body.tables ?? []).length } : { ok: false, message: String(body.message ?? `status ${r.status}`) };
+    },
+    stop,
+  };
+}

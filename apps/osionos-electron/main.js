@@ -6,7 +6,7 @@
 // the background, and provides a frameless window whose chrome is the app's own
 // top bar (its window controls call the preload bridge).
 // ===========================================================================
-const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain, safeStorage } = require("electron");
 const path = require("node:path");
 const { existsSync, readFileSync } = require("node:fs");
 const crypto = require("node:crypto");
@@ -19,6 +19,7 @@ const { wireWindowKeys } = require("./desktop-keys");
 const { activeProfile, customOrigin, partitionFor, isSameOrigin } = require("./desktop-profiles");
 const { startRemoteProfile, createServerChooser } = require("./desktop-server-window");
 const { createMountsWindow } = require("./desktop-mounts-window");
+const { createDatabases } = require("./desktop-databases");
 const { wantsFilesEdition, startFilesEdition } = require("./desktop-files-edition");
 
 // The renderer (secure app:// origin) calls the plain-HTTP query-router same-origin via
@@ -60,6 +61,14 @@ const IS_NATIVE = existsSync(path.join(NATIVE_DIR, "native", "supervisor.mjs"));
 // OSIONOS_LOCAL_COMPOSE reads as FULL and gets the stricter settings (fails toward
 // enforcement; its :4000 calls then rely on the bridge's CORS). Escape hatch: set the env.
 const IS_FILES = wantsFilesEdition(process.env, path.join(__dirname, "desktop-config.json"));
+// The packaged router (build.sh --files), else one next to a dev checkout; absent → no databases.
+const routerBinary = () => [process.resourcesPath, __dirname].filter(Boolean)
+  .map((dir) => path.join(dir, "router-runtime", process.platform === "win32" ? "data-plane-router.exe" : "data-plane-router")).find(existsSync) ?? null;
+// An attach asked for by the app's page: only the owner's click in this native dialog lets the router dial it.
+const confirmAttach = async ({ engine, name, where }) => (await dialog.showMessageBox({
+  type: "question", buttons: ["Attach", "Cancel"], defaultId: 1, cancelId: 1, title: "Attach a database",
+  message: `Attach the ${engine} database "${name}"?`, detail: `ASAP will connect to ${where} with the credentials you entered.`,
+})).response === 0;
 const EDITION = editionOf({ isFiles: IS_FILES, isNative: IS_NATIVE, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
 let nativeHandle = null, filesEdition = null, stopFolderGuard = null;
 const appHome = () => (filesEdition ? filesEdition.homeUrl() : "app://osionos/index.html");
@@ -220,7 +229,7 @@ app.whenReady().then(async () => {
   }
   if (IS_FILES) {
     try {
-      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p) });
+      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach });
     } catch (e) { dialog.showErrorBox("ASAP could not open its workspace folders", e && e.message ? e.message : String(e)); app.exit(1); return; }
     filesEdition.watchPages((change) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("asap:pages-changed", change); });
     stopFolderGuard = filesEdition.guardFolders(({ dir, host, since }) => dialog.showMessageBox({
@@ -228,16 +237,18 @@ app.whenReady().then(async () => {
       message: `${path.basename(dir)} is also open on ${host}`,
       detail: `${dir} was in use on ${host} at ${since}. Editing it on both computers at once can leave conflict copies from your sync client. Close it on ${host} first.`,
     }));
+    // Ctrl/Cmd+Shift+D: the owner's own databases, where the package ships the router (F14 D2).
+    if (filesEdition.databases) globalShortcut.register("CommandOrControl+Shift+D", createMountsWindow({ databases: filesEdition.databases }).open);
   }
   protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.
   if (IS_FILES) { /* nothing to boot: the folders are the store */ } else if (IS_NATIVE) {
     // The owner sees why the local backend is down, never a blank window (ADR 0091 L4).
     // Ctrl/Cmd+Shift+D: the owner's own databases (ADR 0091 L17–L20).
-    const mountsWindow = createMountsWindow({ file: path.join(app.getPath("userData"), "native", "mounts.json"), handle: () => nativeHandle });
-    globalShortcut.register("CommandOrControl+Shift+D", mountsWindow.open);
+    const databases = createDatabases({ file: path.join(app.getPath("userData"), "native", "mounts.json"), safeStorage, router: () => nativeHandle, reservedPorts: () => (nativeHandle ? Object.values(nativeHandle.ports) : []) });
+    globalShortcut.register("CommandOrControl+Shift+D", createMountsWindow({ databases }).open);
     try {
-      nativeHandle = await startNative({ nativeDir: NATIVE_DIR, userDataDir: app.getPath("userData"), mounts: mountsWindow.load() });
+      nativeHandle = await startNative({ nativeDir: NATIVE_DIR, userDataDir: app.getPath("userData"), mounts: databases.records() });
       nativeHandle.onChildExit((reason) => dialog.showErrorBox("ASAP's local backend stopped", reason));
     } catch (e) {
       console.error("[native] backend failed to start:", e);
@@ -272,6 +283,7 @@ app.on("before-quit", () => {
   globalShortcut.unregisterAll();
   if (nativeHandle) { try { nativeHandle.stop(); } catch { /* */ } nativeHandle = null; }
   if (stopFolderGuard) { stopFolderGuard(); stopFolderGuard = null; }
+  if (filesEdition) filesEdition.stop().catch(() => {});
 });
 
 app.on("window-all-closed", () => {

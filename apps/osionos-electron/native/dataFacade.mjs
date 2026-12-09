@@ -35,9 +35,8 @@ function presentedKey(req) {
   return req.headers["x-baas-api-key"] ?? bearer?.[1];
 }
 
-function send(res, status, body) {
-  res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
-}
+const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const fail = (status, message) => Object.assign(new Error(message), { status });
 
 function readJson(req) {
   return new Promise((resolve, reject) => {
@@ -45,64 +44,77 @@ function readJson(req) {
     const chunks = [];
     req.on("data", (c) => {
       size += c.length;
-      if (size > BODY_LIMIT) { reject(Object.assign(new Error("body too large"), { status: 413 })); req.destroy(); return; }
+      if (size > BODY_LIMIT) { reject(fail(413, "body too large")); req.destroy(); return; }
       chunks.push(c);
     });
     req.on("end", () => {
       const text = Buffer.concat(chunks).toString("utf8");
-      try { resolve(text ? JSON.parse(text) : {}); } catch { reject(Object.assign(new Error("body is not JSON"), { status: 400 })); }
+      try { resolve(text ? JSON.parse(text) : {}); } catch { reject(fail(400, "body is not JSON")); }
     });
     req.on("error", reject);
   });
 }
 
-// routerUrl: the router's loopback origin. key: the one per-install key the bridge presents
-// and the router verifies. mounts(): the current attached databases [{id, engine, label}].
-export function createDataFacade({ routerUrl, key, mounts }) {
-  const forward = async (res, method, path, body) => {
+// The routing core, shared by the ADR 0091 HTTP facade and the files edition's /api/databases
+// (localApi.mjs): (method, path, readBody) => Response. routerUrl: the router's loopback origin,
+// or a function giving it (null while no router runs). key: what the router verifies.
+// mounts(): the attached databases [{id, engine, label}].
+export function createFacadeCore({ routerUrl, key, mounts }) {
+  const origin = typeof routerUrl === "function" ? routerUrl : () => routerUrl;
+  const forward = async (method, path, body) => {
+    const base = origin();
     let upstream;
     try {
-      upstream = await fetch(`${routerUrl}${path}`, {
+      if (!base) throw new Error("no router");
+      upstream = await fetch(`${base}${path}`, {
         method, headers: { "Content-Type": "application/json", "X-Baas-Api-Key": key },
         body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30000),
       });
     } catch {
-      send(res, 503, { error: "engine_unavailable", message: "The local database router is not answering." });
-      return;
+      return json(503, { error: "engine_unavailable", message: "The local database router is not answering." });
     }
-    res.writeHead(upstream.status, { "Content-Type": upstream.headers.get("content-type") || "application/json" });
-    res.end(Buffer.from(await upstream.arrayBuffer()));
+    return new Response(await upstream.arrayBuffer(), { status: upstream.status, headers: { "Content-Type": upstream.headers.get("content-type") || "application/json" } });
   };
   const listed = (m) => ({ id: m.id, name: m.label || m.id, engine: m.engine });
   const handlers = {
-    mounts: (res) => send(res, 200, mounts().map(listed)),
-    descriptor: (res, [id]) => {
+    mounts: () => json(200, mounts().map(listed)),
+    descriptor: ([id]) => {
       const m = mounts().find((x) => x.id === id);
-      if (!m) return send(res, 404, { error: "not_found", message: "No such database." });
-      return send(res, 200, { ...listed(m), location: "local" });
+      return m ? json(200, { ...listed(m), location: "local" }) : json(404, { error: "not_found", message: "No such database." });
     },
-    capabilities: (res) => forward(res, "GET", "/v1/capabilities"),
-    schema: (res, [id]) => forward(res, "POST", "/data/v1/schema", { dbId: id }),
-    query: async (res, [id, table], req) => {
-      const { resource: _resource, ...operation } = await readJson(req);
-      return forward(res, "POST", "/data/v1/query", { dbId: id, operation: { ...operation, resource: decodeURIComponent(table) } });
+    capabilities: () => forward("GET", "/v1/capabilities"),
+    schema: ([id]) => forward("POST", "/data/v1/schema", { dbId: id }),
+    query: async ([id, table], readBody) => {
+      const { resource: _resource, ...operation } = await readBody();
+      return forward("POST", "/data/v1/query", { dbId: id, operation: { ...operation, resource: decodeURIComponent(table) } });
     },
-    ddl: async (res, [id], req) => forward(res, "POST", "/data/v1/schema/ddl", { dbId: id, ddl: await readJson(req) }),
-    graph: async (res, _m, req) => forward(res, "POST", "/data/v1/graph/overview", await readJson(req)),
+    ddl: async ([id], readBody) => forward("POST", "/data/v1/schema/ddl", { dbId: id, ddl: await readBody() }),
+    graph: async (_m, readBody) => forward("POST", "/data/v1/graph/overview", await readBody()),
     // ponytail: no automation store locally; an empty rule list, add one when automations ship locally.
-    automationsGet: (res) => send(res, 200, { rules: [] }),
+    automationsGet: () => json(200, { rules: [] }),
   };
-  return async function handle(req, res, path) {
-    if (!sameKey(presentedKey(req), key)) return send(res, 401, { error: "unauthorized", message: "A valid key is required." });
+  return async function serve(method, path, readBody) {
     const pathname = path.split("?")[0];
-    for (const [method, pattern, name] of ROUTES) {
+    for (const [verb, pattern, name] of ROUTES) {
       const match = pattern.exec(pathname);
-      if (match && req.method === method) {
-        try { return await handlers[name](res, match.slice(1), req); } catch (error) {
-          return send(res, error.status || 500, { error: "invalid_request", message: error.message });
+      if (match && method === verb) {
+        try { return await handlers[name](match.slice(1), readBody); } catch (error) {
+          return json(error.status || 500, { error: "invalid_request", message: error.message });
         }
       }
     }
-    return send(res, 404, { error: "not_found", message: "Not available on ASAP Local." });
+    return json(404, { error: "not_found", message: "Not available on ASAP Local." });
+  };
+}
+
+// The /query/v1 HTTP facade the ADR 0091 bridge calls through restProxy: the key, then the core.
+export function createDataFacade({ routerUrl, key, mounts }) {
+  const serve = createFacadeCore({ routerUrl, key, mounts });
+  return async function handle(req, res, path) {
+    const answer = sameKey(presentedKey(req), key)
+      ? await serve(req.method, path, () => readJson(req))
+      : json(401, { error: "unauthorized", message: "A valid key is required." });
+    res.writeHead(answer.status, { "Content-Type": answer.headers.get("content-type") });
+    res.end(Buffer.from(await answer.arrayBuffer()));
   };
 }

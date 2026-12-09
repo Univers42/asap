@@ -1,0 +1,78 @@
+// The databases the owner attached, behind one queue: the "Attached databases" window and the
+// app's /api/databases (files edition) both change them through here, so two attaches never
+// race on mounts.json or on a router restart. An attach is kept only when the router can
+// introspect the database; otherwise it is undone. Callers see id, name and engine, never a DSN.
+const { performance } = require("node:perf_hooks");
+const crypto = require("node:crypto");
+const { validMount, fieldsFromDsn, loadMounts, saveMounts } = require("./desktop-mounts");
+
+const listed = (m) => ({ id: m.id, label: m.label, engine: m.engine });
+
+// Caveat: the router reports a failed probe as text; "timed out" and "refused" are read from
+// its wording, so an unfamiliar message is reported as "refused".
+function probeClass(message) {
+  if (/time(d)? ?out/i.test(message)) return "timeout";
+  if (/resolve|unreachable|no route|dns/i.test(message)) return "unreachable";
+  return "refused";
+}
+
+// file: where mounts are kept. safeStorage: Electron's, seals them. router(): the running
+// router ({setMounts, probeMount}) or null. reservedPorts(): loopback ports ASAP itself holds.
+// confirm({engine, name, where}): the owner's yes in a native dialog, for attaches the app's
+// page asks for; script in that page cannot answer it, so it cannot make the router dial a host.
+function createDatabases({ file, safeStorage, router, reservedPorts = () => [], confirm = async () => false }) {
+  let last = Promise.resolve();
+  const queued = (fn) => (...args) => {
+    const run = last.then(() => fn(...args));
+    last = run.catch(() => {});
+    return run;
+  };
+  const running = () => {
+    const r = router();
+    if (!r) throw Object.assign(new Error("ASAP's database router is not available."), { status: 503 });
+    return r;
+  };
+  const records = () => loadMounts(file, safeStorage);
+  const attach = queued(async (input) => {
+    const current = records();
+    const mount = validMount(input, reservedPorts());
+    await running().setMounts([...current, mount]);
+    const probe = await running().probeMount(mount.id);
+    if (!probe.ok) {
+      await running().setMounts(current);
+      throw Object.assign(new Error(`ASAP could not open this database: ${probe.message}`), { status: 422 });
+    }
+    const sealed = saveMounts(file, [...current, mount], safeStorage);
+    return { mount: listed(mount), tables: probe.tables, sealed };
+  });
+  return {
+    records,
+    list: () => records().map(listed),
+    find: (id) => records().find((m) => m.id === String(id)) ?? null,
+    attach,
+    // The app's attach (Settings → Databases): one connection string, then the owner's yes.
+    async attachDsn({ engine, name, dsn }) {
+      const fields = fieldsFromDsn(String(engine ?? ""), dsn);
+      const mount = validMount({ ...fields, id: crypto.randomUUID(), label: name }, reservedPorts());
+      const where = fields.file ?? `${fields.host}:${fields.port || "default port"}`;
+      if (!(await confirm({ engine: mount.engine, name: mount.label, where }))) {
+        throw Object.assign(new Error("The attach was declined in ASAP's dialog."), { status: 403 });
+      }
+      return attach({ ...fields, id: mount.id, label: mount.label });
+    },
+    detach: queued(async (id) => {
+      const next = records().filter((m) => m.id !== String(id));
+      await running().setMounts(next);
+      saveMounts(file, next, safeStorage);
+    }),
+    // The app's "Test connection": {ok, ms, class?} as the bridge answers it.
+    async probe(id) {
+      const started = performance.now();
+      const result = await running().probeMount(String(id));
+      const ms = Math.round(performance.now() - started);
+      return result.ok ? { ok: true, ms } : { ok: false, ms, class: probeClass(result.message) };
+    },
+  };
+}
+
+module.exports = { createDatabases, probeClass };

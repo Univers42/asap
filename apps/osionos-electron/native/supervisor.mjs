@@ -20,18 +20,13 @@ import { firstRun, importDump, applyPostGoTrueMigrations, syncMountLinks } from 
 import { createDataFacade } from "./dataFacade.mjs";
 import { startRestProxy } from "./restProxy.mjs";
 import { assertSameMajor, backup, lastBackupAgeMs, serverMajor } from "./backup.mjs";
+import { childEnv } from "./routerChild.mjs";
+
+export { childEnv };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const LOOPBACK = "127.0.0.1";
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-// The only parent variables a child sees; every secret a child needs is passed explicitly.
-const INHERITED_ENV = ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR", "SYSTEMROOT", "WINDIR"];
-export function childEnv(own, parent = process.env) {
-  const env = {};
-  for (const name of INHERITED_ENV) if (parent[name] !== undefined) env[name] = parent[name];
-  return { ...env, ...own };
-}
 
 // Resolves when the port is free on loopback; rejects naming it when anything holds it.
 export function assertPortFree(name, port) {

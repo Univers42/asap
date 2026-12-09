@@ -10,3 +10,4 @@ dist-native/
 .native-cache/
 desktop-config.json
 native/.generated/
+router-runtime/

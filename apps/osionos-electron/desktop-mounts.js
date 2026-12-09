@@ -61,6 +61,30 @@ function validMount(input, suitePorts) {
   return { id, engine: String(input.engine), label, dsn: mountDsn(input, suitePorts) };
 }
 
+// The app's Settings → Databases sends one connection string; this splits it into the fields
+// validMount checks, so both attach paths share one set of rules. Options after "?" are refused
+// rather than dropped: a dropped sslmode=require would send the password in clear.
+const SCHEMES = Object.freeze({
+  postgresql: ["postgres:", "postgresql:"], mysql: ["mysql:", "mariadb:"], mariadb: ["mysql:", "mariadb:"],
+  mongodb: ["mongodb:"], mssql: ["mssql:", "sqlserver:"], redis: ["redis:"],
+});
+const DSN_MAX = 2048;
+
+function fieldsFromDsn(engine, dsn) {
+  const text = String(dsn ?? "").trim();
+  if (!text || text.length > DSN_MAX) fail(`A connection string is 1 to ${DSN_MAX} characters.`);
+  if (engine === "sqlite") return { engine, file: text.replace(/^sqlite:\/\//, "") };
+  if (!Object.hasOwn(SCHEMES, engine)) fail(`Engine must be one of ${Object.keys(ENGINES).join(", ")}.`);
+  // SQL Server's own form: sqlserver://user:pass@host:1433;database=db
+  const normalized = engine === "mssql" ? text.replace(/;database=([^;]*);?$/i, "/$1") : text;
+  let url;
+  try { url = new URL(normalized); } catch { fail("The connection string is not a URL (scheme://user:password@host:port/database)."); }
+  if (!SCHEMES[engine].includes(url.protocol)) fail(`A ${engine} connection string starts with ${SCHEMES[engine].map((s) => `${s}//`).join(" or ")}.`);
+  if (url.search || url.hash) fail("Options after ? are not supported on ASAP Local: give host, port, user, password and database only.");
+  const decode = (part) => { try { return decodeURIComponent(part); } catch { fail("The connection string has a broken %-escape."); } };
+  return { engine, host: url.hostname, port: url.port, user: decode(url.username), password: decode(url.password), database: decode(url.pathname.replace(/^\//, "")) };
+}
+
 // safeStorage is Electron's (main process). "basic_text" on Linux is not a keychain: plain file then.
 function sealer(safeStorage) {
   const usable = Boolean(safeStorage?.isEncryptionAvailable?.()) && safeStorage.getSelectedStorageBackend?.() !== "basic_text";
@@ -86,4 +110,4 @@ function saveMounts(file, mounts, safeStorage) {
   return s.sealed;
 }
 
-module.exports = { ENGINES, mountDsn, validMount, loadMounts, saveMounts };
+module.exports = { ENGINES, mountDsn, validMount, fieldsFromDsn, loadMounts, saveMounts };

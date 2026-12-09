@@ -141,6 +141,15 @@ fi
 # The smoke harness needs only the renderer; packaging is the slow, heavy part.
 if [ "$RENDERER_ONLY" = 1 ]; then echo "Renderer ready in $EL/renderer (--renderer-only)."; exit 0; fi
 
+# Attached databases (F14 D2): the Linux package carries the router; main.js finds it in resources.
+rm -rf "$EL/router-runtime"
+if [ "$EDITION" = "files" ] && [ "$PLATFORM" = "linux" ]; then
+  echo "[2c/4] The data-plane router for attached databases…"
+  # grobase main predates per-mount isolation in NANO_MOUNTS; build-router.sh refuses such a ref.
+  GROBASE_REF="${GROBASE_REF:-origin/develop}" bash "$EL/build-router.sh" "$EL/router-runtime/data-plane-router"
+  DIST_EXTRA="$DIST_EXTRA --config.extraResources.0.from=router-runtime --config.extraResources.0.to=router-runtime"
+fi
+
 echo "[3/4] Preparing icon…"
 cp -f apps/osionos-desktop/src-tauri/icons/128x128@2x.png "$EL/icon.png" 2>/dev/null \
   || cp -f apps/osionos-desktop/src-tauri/icons/icon.png "$EL/icon.png" 2>/dev/null || true

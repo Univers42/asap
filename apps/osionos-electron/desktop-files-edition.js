@@ -3,19 +3,36 @@
 // folders are the store, the local API answers app://osionos/api/* inside this process, and
 // the owner is signed in by a one-time handoff in the window URL's hash (F7). It is opt-in
 // (ASAP_LOCAL_STORE=files, or "localStore":"files" baked into desktop-config.json) until
-// ADR 0092's gates pass; the ADR 0091 path stays as it is (F14).
+// ADR 0092's gates pass. Attached databases (F14 D2) run through the data-plane router, a child
+// started only while one is attached, and only where the package ships its binary.
 const os = require("node:os");
 const path = require("node:path");
-const { readFileSync } = require("node:fs");
+const { existsSync, readFileSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
+const { createDatabases } = require("./desktop-databases");
 
 function wantsFilesEdition(env, configFile) {
   if (env.ASAP_LOCAL_STORE) return env.ASAP_LOCAL_STORE === "files";
   try { return JSON.parse(readFileSync(configFile, "utf8")).localStore === "files"; } catch { return false; }
 }
 
-// trash: (absolutePath) => Promise, Electron's shell.trashItem (F4).
-async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash }) {
+// The router's attach and probe work for the databases store, or null when no binary ships.
+async function startRouter({ load, routerBinary, userDataDir, safeStorage, confirmAttach }) {
+  if (!routerBinary || !existsSync(routerBinary)) return { databases: null, serve: null, stop: async () => {} };
+  const { createRouterChild } = await load("routerChild.mjs");
+  const { createFacadeCore } = await load("dataFacade.mjs");
+  const dataDir = path.join(userDataDir, "files-edition");
+  const router = createRouterChild({ binary: routerBinary, dataDir });
+  const databases = createDatabases({ file: path.join(dataDir, "mounts.json"), safeStorage, router: () => router, reservedPorts: () => [router.port()].filter(Boolean), confirm: confirmAttach });
+  const attached = databases.records();
+  // A router that will not start leaves the workspace usable; the databases answer 503 until an attach retries.
+  if (attached.length > 0) await router.setMounts(attached).catch((e) => console.error("[files] database router:", e.message));
+  return { databases, serve: createFacadeCore({ routerUrl: router.url, key: router.key, mounts: databases.records }), stop: router.stop };
+}
+
+// trash: (absolutePath) => Promise, Electron's shell.trashItem (F4). routerBinary, safeStorage and
+// confirmAttach({engine, name, where}) => Promise<boolean> serve the attached databases (F14 D2).
+async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, routerBinary = null, safeStorage = null, confirmAttach = async () => false }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const codec = await load(path.join(".generated", "omdCodec.mjs"));
   const { openRegistry } = await load("localWorkspaces.mjs");
@@ -24,8 +41,11 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash }
   const { guardFolders } = await load("folderLock.mjs");
   const registry = openRegistry({ configPath: path.join(userDataDir, "files-edition", "workspaces.json"), base: path.join(documentsDir, "ASAP"), codec, trash });
   const session = createLocalSession({ ownerId: registry.ownerId, ownerName: registry.ownerName, workspaces: registry.list });
+  const { databases, serve, stop } = await startRouter({ load, routerBinary, userDataDir, safeStorage, confirmAttach });
   return {
-    localApi: createLocalApi({ session, registry }),
+    localApi: createLocalApi({ session, registry, databases, serve }),
+    databases,
+    stop,
     // listener({workspaceId, changed, removed}): pages changed on disk by another program (F16).
     watchPages: (listener) => registry.watch(listener),
     // Each load of the app's home gets a fresh handoff; the app clears it from the URL.
