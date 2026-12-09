@@ -75,7 +75,7 @@ const IS_NATIVE = existsSync(path.join(NATIVE_DIR, "native", "supervisor.mjs"));
 // enforcement; its :4000 calls then rely on the bridge's CORS). Escape hatch: set the env.
 const IS_FILES = wantsFilesEdition(process.env, path.join(__dirname, "desktop-config.json"));
 const EDITION = editionOf({ isFiles: IS_FILES, isNative: IS_NATIVE, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
-let nativeHandle = null, filesEdition = null;
+let nativeHandle = null, filesEdition = null, stopFolderGuard = null;
 const appHome = () => (filesEdition ? filesEdition.homeUrl() : "app://osionos/index.html");
 // Local runs this build's own app; a remote profile loads that server's web app and starts
 // nothing here (ADR 0091 L14/L15). Ctrl/Cmd+Shift+S switches, by relaunch.
@@ -237,6 +237,11 @@ app.whenReady().then(async () => {
       filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p) });
     } catch (e) { dialog.showErrorBox("ASAP could not open its workspace folders", e && e.message ? e.message : String(e)); app.exit(1); return; }
     filesEdition.watchPages((change) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("asap:pages-changed", change); });
+    stopFolderGuard = filesEdition.guardFolders(({ dir, host, since }) => dialog.showMessageBox({
+      type: "warning", title: "Folder open on another computer",
+      message: `${path.basename(dir)} is also open on ${host}`,
+      detail: `${dir} was in use on ${host} at ${since}. Editing it on both computers at once can leave conflict copies from your sync client. Close it on ${host} first.`,
+    }));
   }
   protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.
@@ -280,6 +285,7 @@ app.whenReady().then(async () => {
 app.on("before-quit", () => {
   globalShortcut.unregisterAll();
   if (nativeHandle) { try { nativeHandle.stop(); } catch { /* */ } nativeHandle = null; }
+  if (stopFolderGuard) { stopFolderGuard(); stopFolderGuard = null; }
 });
 
 app.on("window-all-closed", () => {

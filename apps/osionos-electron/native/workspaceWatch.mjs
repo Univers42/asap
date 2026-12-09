@@ -7,6 +7,11 @@
 // period instead of within `debounceMs`. Where recursive watching is refused, only the
 // periodic rescan runs.
 import { watch } from "node:fs";
+import { basename } from "node:path";
+import { LOCK_FILE } from "./folderLock.mjs";
+
+// The app's own bookkeeping in the folder: the open-folder lock (F15) and atomic-write temps.
+const isBookkeeping = (name) => name === LOCK_FILE || name.endsWith(".asap-tmp");
 
 export function watchWorkspace({ root, store, onChange, debounceMs = 150, rescanMs = 60_000, onError = console.error }) {
   let timer = null;
@@ -19,7 +24,7 @@ export function watchWorkspace({ root, store, onChange, debounceMs = 150, rescan
   const poke = () => { timer ??= setTimeout(flush, debounceMs); };
   let watcher = null;
   try {
-    watcher = watch(root, { recursive: true }, poke);
+    watcher = watch(root, { recursive: true }, (_event, name) => { if (!name || !isBookkeeping(basename(String(name)))) poke(); });
     watcher.on("error", (e) => { onError("[workspace-watch] watcher stopped; periodic rescan only", root, e); watcher.close(); });
   } catch (e) { onError("[workspace-watch] no recursive watch; periodic rescan only", root, e); }
   const periodic = setInterval(poke, rescanMs);
