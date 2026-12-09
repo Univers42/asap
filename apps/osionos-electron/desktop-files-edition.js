@@ -48,6 +48,10 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
     stop,
     // listener({workspaceId, changed, removed}): pages changed on disk by another program (F16).
     watchPages: (listener) => registry.watch(listener),
+    // RW7: the first pass reads every file (about 2 s at 100 000 rows, rows bench 2026-12-09), so
+    // it runs before the window loads, once the watcher is up, and the store starts fresh.
+    // A folder that fails here fails again on the app's first request, where the error is shown.
+    openStores: () => registry.stores().forEach((store) => { try { store.reconcile(); } catch (e) { console.error("[files] first pass:", e.message); } }),
     // Each load of the app's home gets a fresh handoff; the app clears it from the URL.
     // onElsewhere({dir, host, since}): a folder is open on another computer too (F15). Returns stop().
     guardFolders: (onElsewhere) => guardFolders({ folders: () => registry.list().map((w) => w.settings.localFolder), host: os.hostname(), pid: process.pid, onElsewhere }),
