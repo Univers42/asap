@@ -12,14 +12,13 @@ const { existsSync, readFileSync } = require("node:fs");
 const crypto = require("node:crypto");
 const { createExternalOpenThrottle, isExternalHttpUrl, isAppPageUrl, isMachineWindowUrl, isAllowedSubframeUrl, senderAllowed, inlineScriptHashes, frameOriginsFrom, rendererCsp, editionOf, cspHeaderName, webSecurityFor, baasTargetOf, isLoopbackUrl } = require("./desktop-guards");
 const { applyTailnetBypass } = require("./desktop-proxy");
-const { bootSuite, startNative } = require("./desktop-backend");
+const { bootSuite } = require("./desktop-backend");
 const { ptyEnabledFor, createPtyBroker } = require("./desktop-pty");
 const { createAppHandler } = require("./desktop-app-protocol");
 const { wireWindowKeys } = require("./desktop-keys");
 const { activeProfile, customOrigin, partitionFor, isSameOrigin } = require("./desktop-profiles");
 const { startRemoteProfile, createServerChooser } = require("./desktop-server-window");
 const { createMountsWindow } = require("./desktop-mounts-window");
-const { createDatabases } = require("./desktop-databases");
 const { wantsFilesEdition, startFilesEdition } = require("./desktop-files-edition");
 
 // The renderer (secure app:// origin) calls the plain-HTTP query-router same-origin via
@@ -52,11 +51,7 @@ app.commandLine.appendSwitch("disable-smooth-scrolling");
 // The sandbox is chosen before this file runs: on Linux, linux-launcher.js (the packaged
 // executable) passes --no-sandbox where Chromium's sandbox cannot start.
 
-// NATIVE edition: a bundled `native-runtime/` (extraResources) means NO Docker —
-// supervise embedded postgres + postgrest + gateway + bridge as child processes.
-const NATIVE_DIR = path.join(process.resourcesPath || __dirname, "native-runtime");
-const IS_NATIVE = existsSync(path.join(NATIVE_DIR, "native", "supervisor.mjs"));
-// WHY: FULL and NATIVE enforce the CSP with webSecurity on after their clean C15 smokes; LOCAL waits for its own.
+// WHY: FULL and FILES enforce the CSP with webSecurity on after their clean C15 smokes; LOCAL waits for its own.
 // Ponytail: the edition is inferred, not declared — a LOCAL build launched without
 // OSIONOS_LOCAL_COMPOSE reads as FULL and gets the stricter settings (fails toward
 // enforcement; its :4000 calls then rely on the bridge's CORS). Escape hatch: set the env.
@@ -69,17 +64,17 @@ const confirmAttach = async ({ engine, name, where }) => (await dialog.showMessa
   type: "question", buttons: ["Attach", "Cancel"], defaultId: 1, cancelId: 1, title: "Attach a database",
   message: `Attach the ${engine} database "${name}"?`, detail: `ASAP will connect to ${where} with the credentials you entered.`,
 })).response === 0;
-const EDITION = editionOf({ isFiles: IS_FILES, isNative: IS_NATIVE, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
-let nativeHandle = null, filesEdition = null, stopFolderGuard = null;
+const EDITION = editionOf({ isFiles: IS_FILES, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
+let filesEdition = null, stopFolderGuard = null;
 const appHome = () => (filesEdition ? filesEdition.homeUrl() : "app://osionos/index.html");
 // Local runs this build's own app; a remote profile loads that server's web app and starts
 // nothing here (ADR 0091 L14/L15). Ctrl/Cmd+Shift+S switches, by relaunch.
 const PROFILES_FILE = path.join(app.getPath("userData"), "profiles.json");
 const PROFILE = activeProfile(PROFILES_FILE);
 const isRemoteContents = (contents) => PROFILE.origin !== null && contents.session === session.fromPartition(partitionFor(PROFILE.origin));
-// One native install, one process: a second launch would race this one for the data
-// directory and the loopback ports, so it focuses the running window instead (ADR 0091 L5).
-if ((IS_NATIVE || IS_FILES) && !app.requestSingleInstanceLock()) app.exit(0);
+// One files install, one process: a second launch would race this one for the workspace
+// folders and the router, so it focuses the running window instead.
+if (IS_FILES && !app.requestSingleInstanceLock()) app.exit(0);
 app.on("second-instance", () => {
   const win = BrowserWindow.getAllWindows()[0];
   if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
@@ -173,7 +168,7 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: true,
-      // WHY: on in FULL and NATIVE (their C15 smokes ran clean; the bridge allows
+      // WHY: on in FULL and FILES (their C15 smokes ran clean; the bridge allows
       // app://osionos by CORS), off in LOCAL until its smoke runs (C15). While off, the
       // navigation/window-open guards (web-contents-created) keep foreign pages out
       // of this window, and authz stays in the auth-gateway + Postgres RLS.
@@ -208,7 +203,7 @@ app.whenReady().then(async () => {
   // global-menu integration otherwise spams LIBDBUSMENU-GLIB-WARNING on Linux.
   Menu.setApplicationMenu(null);
   const rendererDir = path.join(__dirname, "renderer");
-  // WHY: the file responses carry this CSP (enforced in FULL and NATIVE, Report-Only in LOCAL); [] hashes on read failure keeps the header present.
+  // WHY: the file responses carry this CSP (enforced in FULL and FILES, Report-Only in LOCAL); [] hashes on read failure keeps the header present.
   const frameOrigins = frameOriginsFrom(process.env.OSIONOS_FRAME_ORIGINS);
   let rendererPolicy = rendererCsp({ scriptHashes: [], frameOrigins });
   try {
@@ -219,7 +214,7 @@ app.whenReady().then(async () => {
   }
   const openChooser = createServerChooser({
     profilesFile: PROFILES_FILE, active: PROFILE, customOrigin: customOrigin(PROFILES_FILE),
-    beforeRelaunch: async () => { if (nativeHandle) { await nativeHandle.stop(); nativeHandle = null; } },
+    beforeRelaunch: async () => { if (filesEdition) await filesEdition.stop(); },
   });
   globalShortcut.register("CommandOrControl+Shift+S", openChooser);
   if (PROFILE.origin) {
@@ -242,21 +237,7 @@ app.whenReady().then(async () => {
   }
   protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.
-  if (IS_FILES) { /* nothing to boot: the folders are the store */ } else if (IS_NATIVE) {
-    // The owner sees why the local backend is down, never a blank window (ADR 0091 L4).
-    // Ctrl/Cmd+Shift+D: the owner's own databases (ADR 0091 L17–L20).
-    const databases = createDatabases({ file: path.join(app.getPath("userData"), "native", "mounts.json"), safeStorage, router: () => nativeHandle, reservedPorts: () => (nativeHandle ? Object.values(nativeHandle.ports) : []) });
-    globalShortcut.register("CommandOrControl+Shift+D", createMountsWindow({ databases }).open);
-    try {
-      nativeHandle = await startNative({ nativeDir: NATIVE_DIR, userDataDir: app.getPath("userData"), mounts: databases.records() });
-      nativeHandle.onChildExit((reason) => dialog.showErrorBox("ASAP's local backend stopped", reason));
-    } catch (e) {
-      console.error("[native] backend failed to start:", e);
-      dialog.showErrorBox("ASAP could not start its local backend", e && e.message ? e.message : String(e));
-      app.exit(1);
-      return;
-    }
-  } else if (isLoopbackUrl(BAAS_TARGET)) {
+  if (!IS_FILES && isLoopbackUrl(BAAS_TARGET)) {
     bootSuite();
   }
   // Before the first request: the data center's tailnet goes direct, the rest keeps the system proxy.
@@ -278,10 +259,9 @@ app.whenReady().then(async () => {
   });
 });
 
-// Tear down the bundled native backend (postgres/postgrest/gateway/bridge) on exit.
+// Stop the files edition (watchers, folder locks, the router child) on exit.
 app.on("before-quit", () => {
   globalShortcut.unregisterAll();
-  if (nativeHandle) { try { nativeHandle.stop(); } catch { /* */ } nativeHandle = null; }
   if (stopFolderGuard) { stopFolderGuard(); stopFolderGuard = null; }
   if (filesEdition) filesEdition.stop().catch(() => {});
 });

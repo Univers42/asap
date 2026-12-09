@@ -12,8 +12,7 @@
     "start": "electron .",
     "dist": "electron-builder --linux deb AppImage",
     "dist:win": "electron-builder --win nsis",
-    "dist:all": "electron-builder --linux deb AppImage --win nsis",
-    "dist:native": "electron-builder --config electron-builder.native.json --linux deb AppImage"
+    "dist:all": "electron-builder --linux deb AppImage --win nsis"
   },
   "dependencies": {
     "node-pty": "1.1.0"

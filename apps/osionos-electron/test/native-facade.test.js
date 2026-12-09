@@ -1,6 +1,6 @@
 "use strict";
-// The /query/v1 facade (groot ADR 0091 L17–L20): the bridge's query-router calls map onto the
-// local router's /data/v1 API, the key is required, and the mount list never carries a DSN.
+// The facade core (groot F14 ruling D2/D3): the bridge's query-router paths map onto the local
+// router's /data/v1 API with the router's key, and the mount list never carries a DSN.
 const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
@@ -12,11 +12,7 @@ const ID = "0b6f1c2a-4c1e-4f7e-9a3b-111111111111";
 const MOUNTS = [{ id: ID, engine: "sqlite", label: "Notes", dsn: "/home/me/secret-path.db" }];
 const seen = [];
 let router;
-let facade;
-
-function listen(server) {
-  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
-}
+let serve;
 
 before(async () => {
   router = http.createServer((req, res) => {
@@ -27,41 +23,31 @@ before(async () => {
       res.writeHead(200, { "Content-Type": "application/json" }).end('{"rows":[],"affected_rows":0}');
     });
   });
-  const routerPort = await listen(router);
-  const { createDataFacade } = await import(pathToFileURL(path.join(__dirname, "..", "native", "dataFacade.mjs")).href);
-  const handle = createDataFacade({ routerUrl: `http://127.0.0.1:${routerPort}`, key: KEY, mounts: () => MOUNTS });
-  facade = http.createServer((req, res) => handle(req, res, req.url));
-  facade.port = await listen(facade);
+  const port = await new Promise((resolve) => router.listen(0, "127.0.0.1", () => resolve(router.address().port)));
+  const { createFacadeCore } = await import(pathToFileURL(path.join(__dirname, "..", "native", "dataFacade.mjs")).href);
+  serve = createFacadeCore({ routerUrl: `http://127.0.0.1:${port}`, key: KEY, mounts: () => MOUNTS });
 });
-after(() => { router.close(); facade.close(); });
+after(() => router.close());
 
-async function call(method, url, { key = KEY, body, bearer = false } = {}) {
-  const headers = { "Content-Type": "application/json", ...(bearer ? { Authorization: `Bearer ${key}` } : { "X-Baas-Api-Key": key }) };
-  const r = await fetch(`http://127.0.0.1:${facade.port}${url}`, { method, headers, body: body && JSON.stringify(body) });
+async function call(method, url, body) {
+  const r = await serve(method, url, async () => { if (body instanceof Error) throw body; return body ?? {}; });
   return { status: r.status, body: await r.json() };
 }
 
-describe("dataFacade", () => {
-  it("refuses a missing or wrong key before anything reaches the router", async () => {
-    seen.length = 0;
-    assert.equal((await call("GET", "/mounts", { key: "" })).status, 401);
-    assert.equal((await call("GET", `/${ID}/schema`, { key: "x".repeat(64) })).status, 401);
-    assert.equal(seen.length, 0);
-  });
-
-  it("lists mounts by id, name and engine only (a Bearer key, as the bridge sends it)", async () => {
-    const list = await call("GET", "/mounts", { bearer: true });
+describe("createFacadeCore", () => {
+  it("lists mounts by id, name and engine only", async () => {
+    const list = await call("GET", "/mounts");
     assert.deepEqual(list.body, [{ id: ID, name: "Notes", engine: "sqlite" }]);
     assert.ok(!JSON.stringify(list.body).includes("secret-path"));
-    assert.deepEqual((await call("GET", `/mounts/${ID}/descriptor`, { bearer: true })).body, { id: ID, name: "Notes", engine: "sqlite", location: "local" });
-    assert.equal((await call("GET", "/mounts/0b6f1c2a-4c1e-4f7e-9a3b-222222222222/descriptor", { bearer: true })).status, 404);
+    assert.deepEqual((await call("GET", `/mounts/${ID}/descriptor`)).body, { id: ID, name: "Notes", engine: "sqlite", location: "local" });
+    assert.equal((await call("GET", "/mounts/0b6f1c2a-4c1e-4f7e-9a3b-222222222222/descriptor")).status, 404);
   });
 
   it("maps rows, schema, DDL and capabilities onto /data/v1 with the db id in the body", async () => {
     seen.length = 0;
-    await call("POST", `/${ID}/tables/notes`, { body: { op: "insert", data: { title: "hi" }, resource: "other" } });
+    await call("POST", `/${ID}/tables/notes`, { op: "insert", data: { title: "hi" }, resource: "other" });
     await call("GET", `/${ID}/schema`);
-    await call("POST", `/${ID}/schema/ddl`, { body: { op: "add_column", table: "notes" } });
+    await call("POST", `/${ID}/schema/ddl`, { op: "add_column", table: "notes" });
     await call("GET", "/capabilities");
     assert.deepEqual(seen.map(({ method, url, body }) => [method, url, body]), [
       ["POST", "/data/v1/query", { dbId: ID, operation: { op: "insert", data: { title: "hi" }, resource: "notes" } }],
@@ -72,10 +58,14 @@ describe("dataFacade", () => {
     assert.ok(seen.every((s) => s.key === KEY));
   });
 
-  it("answers what it does not serve with 404, and a non-JSON body with 400", async () => {
-    assert.equal((await call("POST", "/txn", { body: {} })).status, 404);
+  it("answers what it does not serve with 404, and a body error with its status", async () => {
+    assert.equal((await call("POST", "/txn")).status, 404);
     assert.equal((await call("GET", "/not-a-uuid/schema")).status, 404);
-    const r = await fetch(`http://127.0.0.1:${facade.port}/${ID}/tables/notes`, { method: "POST", headers: { "X-Baas-Api-Key": KEY }, body: "{oops" });
-    assert.equal(r.status, 400);
+    assert.equal((await call("POST", `/${ID}/tables/notes`, Object.assign(new Error("bad"), { status: 400 }))).status, 400);
+  });
+
+  it("answers 503 while no router runs", async () => {
+    const idle = (await import(pathToFileURL(path.join(__dirname, "..", "native", "dataFacade.mjs")).href)).createFacadeCore({ routerUrl: () => null, key: KEY, mounts: () => MOUNTS });
+    assert.equal((await idle("GET", `/${ID}/schema`, async () => ({}))).status, 503);
   });
 });

@@ -31,7 +31,6 @@ const shipped = [...localModules("main.js"), ...localModules("pty-host.js"), "pr
 describe("packaged files", () => {
   const configs = {
     "package.json build.files": JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).build.files,
-    "electron-builder.native.json files": JSON.parse(fs.readFileSync(path.join(root, "electron-builder.native.json"), "utf8")).files,
   };
   for (const [name, files] of Object.entries(configs)) {
     it(`${name} ships every local module`, () => {

@@ -5,8 +5,6 @@ renderer/
 icon.png
 .electron-cache/
 .builder-home/
-native-runtime/
-dist-native/
 .native-cache/
 desktop-config.json
 native/.generated/

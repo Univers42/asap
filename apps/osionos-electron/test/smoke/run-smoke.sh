@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: run-smoke.sh full|local|native|machine|pty|terminal
+# Usage: run-smoke.sh full|local|files|machine|pty|terminal
 # machine: the C23 /machine run; needs a running osionos-node on 127.0.0.1:4100 and MACHINE_FOLDER,
 # and waits for the emailed step-up code in $SMOKE_OUT/code.txt.
 # Ponytail: the BaaS target is the grobase the build baked (desktop-config.json), else
@@ -26,8 +26,8 @@ local) echo "SKIP local — needs a lean backend on :4000 over plain HTTP; :4000
 pty) ENTRY=pty-entry.sh; TIMEOUT=600; IDLE=300 ;;
 # terminal: VS Code's terminal page in the panel's frame (ADR 0038, amendment A1-A6).
 terminal) ENTRY=pty-entry.sh; SMOKE_SCRIPT=terminal-page-smoke.mjs; TIMEOUT=600; IDLE=300 ;;
-native) echo "SKIP native — this Playwright smoke does not run it; use test/smoke/native-smoke.sh (own network namespace, RAM budget)"; exit 0 ;;
-*) echo "usage: $0 full|local|native|machine|pty|terminal" >&2; exit 2 ;;
+files) echo "SKIP files — this Playwright smoke does not run it; use test/smoke/native-smoke.sh (own network namespace, RAM budget)"; exit 0 ;;
+*) echo "usage: $0 full|local|files|machine|pty|terminal" >&2; exit 2 ;;
 esac
 
 [ -f "$E_DIR/renderer/index.html" ] || bash "$E_DIR/build.sh" --renderer-only

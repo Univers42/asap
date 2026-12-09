@@ -5,30 +5,25 @@ const assert = require("node:assert/strict");
 const { editionOf, cspHeaderName, webSecurityFor, baasTargetOf, isLoopbackUrl } = require("../desktop-guards");
 
 describe("edition hardening", () => {
-  it("editionOf: native wins over local", () => {
-    assert.equal(editionOf({ isNative: true, localCompose: "/x/docker-compose.local.yml" }), "native");
-  });
-  it("editionOf: files wins over native, and is hardened (ADR 0092 F13)", () => {
-    assert.equal(editionOf({ isFiles: true, isNative: true }), "files");
+  it("editionOf: files wins over local, and is hardened (ADR 0092 F13)", () => {
+    assert.equal(editionOf({ isFiles: true, localCompose: "/x/docker-compose.local.yml" }), "files");
     assert.equal(cspHeaderName("files"), "content-security-policy");
     assert.equal(webSecurityFor("files"), true);
   });
   it("editionOf: set localCompose is local", () => {
-    assert.equal(editionOf({ isNative: false, localCompose: "/x/docker-compose.local.yml" }), "local");
+    assert.equal(editionOf({ localCompose: "/x/docker-compose.local.yml" }), "local");
   });
   it("editionOf: empty string and undefined are full", () => {
-    assert.equal(editionOf({ isNative: false, localCompose: "" }), "full");
-    assert.equal(editionOf({ isNative: false, localCompose: undefined }), "full");
+    assert.equal(editionOf({ localCompose: "" }), "full");
+    assert.equal(editionOf({ localCompose: undefined }), "full");
   });
-  // native joined after its C15 smoke ran clean (groot ADR 0091 L9, 2026-12-09).
-  it("cspHeaderName: full and native enforce, local stays report-only", () => {
+  it("cspHeaderName: full enforces, local stays report-only", () => {
     assert.equal(cspHeaderName("full"), "content-security-policy");
-    assert.equal(cspHeaderName("native"), "content-security-policy");
+    assert.equal(cspHeaderName("native"), "content-security-policy-report-only");
     assert.equal(cspHeaderName("local"), "content-security-policy-report-only");
   });
-  it("webSecurityFor: full and native are true, local is false", () => {
+  it("webSecurityFor: full is true, local is false", () => {
     assert.equal(webSecurityFor("full"), true);
-    assert.equal(webSecurityFor("native"), true);
     assert.equal(webSecurityFor("local"), false);
   });
   it("unknown edition fails closed to report-only and false", () => {
