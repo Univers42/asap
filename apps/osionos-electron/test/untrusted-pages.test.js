@@ -44,6 +44,13 @@ function nested(depth) {
   return [block];
 }
 
+// The same shape as text: JSON.stringify recurses, and Node 24's stack ends before 10 000 levels.
+function nestedJson(depth) {
+  let open = "";
+  for (let i = depth - 1; i >= 0; i -= 1) open += `{"id":"n${i}","type":"toggle","content":"","children":[`;
+  return `[${open}{"id":"leaf","type":"to_do","content":"deep","checked":false}${"]}".repeat(depth)}]`;
+}
+
 describe("synced .omd files are untrusted (F13)", () => {
   it("skips a page over MAX_PAGE_BYTES and serves the rest", () => {
     const { root, open } = rig();
@@ -82,7 +89,7 @@ describe("synced .omd files are untrusted (F13)", () => {
     fs.writeFileSync(file, fs.readFileSync(path.join(root, "Shallow.omd"), "utf8")
       .replace(/^id: .*$/m, 'id: "deep-page"')
       .replace(/^title: .*$/m, 'title: "Deep"')
-      .replace(/^asap_content: .*$/m, `asap_content: ${JSON.stringify(nested(10_000))}`));
+      .replace(/^asap_content: .*$/m, `asap_content: ${nestedJson(10_000)}`));
     const reopened = open();
     assert.equal(reopened.get("deep-page").content[0].id, "n2", "served from the Markdown body");
     assert.deepEqual(reopened.tasks().map((t) => t.page_id).sort(), ["deep-page", reopened.list().find((p) => p.title === "Shallow")._id].sort());
