@@ -21,7 +21,7 @@ describe("native supervisor primitives", () => {
     // WHY: supervisor.mjs imports firstrun.mjs, which imports `pg` (native-runtime only).
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-supervisor-"));
     fs.mkdirSync(path.join(dir, "native"));
-    for (const file of ["supervisor.mjs", "firstrun.mjs", "restProxy.mjs", "backup.mjs"]) fs.copyFileSync(path.join(NATIVE, file), path.join(dir, "native", file));
+    for (const file of fs.readdirSync(NATIVE).filter((f) => f.endsWith(".mjs"))) fs.copyFileSync(path.join(NATIVE, file), path.join(dir, "native", file));
     fs.mkdirSync(path.join(dir, "node_modules", "pg"), { recursive: true });
     fs.writeFileSync(path.join(dir, "node_modules", "pg", "package.json"), '{"name":"pg","main":"index.js"}');
     fs.writeFileSync(path.join(dir, "node_modules", "pg", "index.js"), "module.exports = { Client: class {} }; module.exports.default = module.exports;");
