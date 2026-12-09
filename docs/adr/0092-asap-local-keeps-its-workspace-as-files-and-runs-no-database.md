@@ -63,5 +63,16 @@ Kill criteria:
 
 ## Open
 
-- Whether row-per-file holds for a database with 100 000 rows. Measured 2026-12-09 (`openWorkspace` on generated row pages with `database_id` and `properties`, one process, Node 24, ext4 on SSD): it does not. Each `list()`/`get()` rescans the tree (lstat, stat, read and hash every file); a warm `list()` takes 206–284 ms at 10 000 rows, 728–947 ms at 30 000 and 2.4–3.0 s at 100 000, and `get()` 705 ms at 100 000. The store alone holds 166, 284 and 616 MiB RSS, so 100 000 rows plus Electron breaks kill criterion 4. Until a ruling picks the remedy (a watcher-driven rescan with a metadata-only cache, or the one-file-per-database fallback), the files edition is sized for about 10 000 pages and rows per workspace.
+- Whether row-per-file holds for a database with 100 000 rows. Measured 2026-12-09 before any change (`openWorkspace` on generated row pages, one process, Node 24, ext4 on SSD): it did not. Each `list()`/`get()` rescanned the tree and read every file: a warm `list()` took 206–284 ms at 10 000 rows and 2.4–3.0 s at 100 000, `get()` 705 ms at 100 000, `tasks()` 4.1 s at 10 000, and the store held 616 MiB RSS at 100 000.
+
+  The ruling asap-local-rows-ruling-2026-12-09 (option A, RW1–RW12) made the store incremental: a pass stats every file and reads only those whose stat key changed, the cache keeps summaries and never content, a healthy watcher means no pass on the request path, and a patch over a change the watcher missed answers 409 (`test/store-incremental.test.js`). After, `node test/bench/rows-bench.mjs N` on the same machine:
+
+  | rows | cold open | stat pass | list p50 / p95 | get p95 | tasks | store RSS |
+  |---|---|---|---|---|---|---|
+  | 10 000 | 243 ms | 45 ms | 0 / 54 ms | < 1 ms | 2 ms | 178 MiB |
+  | 100 000 | 1 969 ms | 456 ms | 0 / 494 ms | < 1 ms | 33 ms | 552 MiB |
+
+  Every RW6 time target holds. The store RSS target (300 MiB at 100 000) does not: the live heap after a collection is 131–156 MiB, but V8 keeps what the cold pass and the stat passes allocated, about 400 MiB at rest. Cold open is over RW7's 500 ms, so it runs before the window loads (`openStores`, `desktop-files-edition.js`); the 60 s backstop pass stays under it at 456 ms. Windows' times are recorded by the desktop tour's rows-bench step and are not gated.
+
+  RW8, the whole package in the real app with the rows listed (`native-smoke.sh rows`, PSS): 730 MiB at 3 000 rows, 870 MiB at 5 000, 1 147 MiB at 10 000 and 6 319 MiB at 100 000. The renderer is most of it (393, 524 and 774 MiB at 3 000, 5 000 and 10 000) because the app fetches and holds every page (`hydratePages.ts`); the main process with the store stays at 138–177 MiB. So the files edition claims **3 000 pages and rows per workspace** within the 800 MiB budget. Past that, the remedy is in the renderer (load a database's rows when its view opens, not at boot), not in the store.
 - Filesystem access from other machines (ADR 0037 pairing) is a separate ruling.
