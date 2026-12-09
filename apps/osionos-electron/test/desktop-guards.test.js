@@ -57,6 +57,13 @@ describe("senderAllowed", () => {
     const { event, sender } = mainEvent({ senderFrame: { url: "app://osionos/index.html" } });
     assert.equal(senderAllowed(event, sender), false);
   });
+  it("names the host it accepts: the app's page is refused where the terminal window is expected", () => {
+    const { event, sender, frame } = mainEvent();
+    assert.equal(senderAllowed(event, sender, "terminal"), false);
+    frame.url = "app://terminal/index.html";
+    assert.equal(senderAllowed(event, sender, "terminal"), true);
+    assert.equal(senderAllowed(event, sender), false);
+  });
   it("false for a child window (sender !== mainContents)", () => {
     const { event } = mainEvent();
     assert.equal(senderAllowed(event, { mainFrame: {} }), false);

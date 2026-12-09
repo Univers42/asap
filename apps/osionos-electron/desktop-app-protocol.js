@@ -12,7 +12,10 @@ const { baasResponseHeaders } = require("./desktop-guards");
 
 // The page needs its own scripts and wasm, its styles, its fonts and images, and workers; it talks
 // to the shell over a port it is handed, so it has no network source and frames nothing.
-function terminalCsp() {
+// topLevel (files edition, F14 T2/T5): the page is its own window, so nothing may frame it and it
+// may fetch only its own origin: app://terminal serves static files alone, and VS Code's
+// terminal loads its theme and nls JSON from there (connect-src 'none' broke it, files smoke 2026-12-09).
+function terminalCsp({ topLevel = false } = {}) {
   return [
     "default-src 'self'",
     "script-src 'self' 'wasm-unsafe-eval'",
@@ -24,7 +27,7 @@ function terminalCsp() {
     "frame-src 'none'",
     "object-src 'none'",
     "base-uri 'none'",
-    "frame-ancestors app://osionos",
+    topLevel ? "frame-ancestors 'none'" : "frame-ancestors app://osionos",
   ].join("; ");
 }
 
@@ -114,10 +117,10 @@ function refuseForeignWrite(request) {
   return null;
 }
 
-function createAppHandler({ net, rendererDir, baasTarget, rendererPolicy, rendererCspHeader, localApi = null }) {
+function createAppHandler({ net, rendererDir, baasTarget, rendererPolicy, rendererCspHeader, localApi = null, terminalTopLevel = false }) {
   const policies = {
     renderer: [rendererCspHeader, rendererPolicy],
-    terminal: ["content-security-policy", terminalCsp()],
+    terminal: ["content-security-policy", terminalCsp({ topLevel: terminalTopLevel })],
   };
   return async (request) => {
     const url = new URL(request.url);

@@ -13,7 +13,8 @@ const crypto = require("node:crypto");
 const { createExternalOpenThrottle, isExternalHttpUrl, isAppPageUrl, isMachineWindowUrl, isAllowedSubframeUrl, senderAllowed, inlineScriptHashes, frameOriginsFrom, rendererCsp, editionOf, cspHeaderName, webSecurityFor, baasTargetOf, isLoopbackUrl } = require("./desktop-guards");
 const { applyTailnetBypass } = require("./desktop-proxy");
 const { bootSuite } = require("./desktop-backend");
-const { ptyEnabledFor, createPtyBroker } = require("./desktop-pty");
+const { ptyEnabledFor, terminalWindowFor, createPtyBroker } = require("./desktop-pty");
+const { createTerminalWindow } = require("./desktop-terminal-window");
 const { createAppHandler } = require("./desktop-app-protocol");
 const { wireWindowKeys } = require("./desktop-keys");
 const { activeProfile, customOrigin, partitionFor, isSameOrigin } = require("./desktop-profiles");
@@ -129,13 +130,17 @@ ipcMain.on("win:close", (event) => {
   if (mainWindow) mainWindow.close();
 });
 
-// The local terminal (devil verdict 2026-10-31): FULL only (C2). Shells live in a utilityProcess
-// started on the first create (C6); create and kill are re-checked by the broker (C5). Each pty's
-// I/O runs on its own MessageChannelMain, frame to host, never through main (ADR 0039).
+// The local terminal (devil verdict 2026-10-31): FULL in the app's panel (C2); FILES in its own
+// window on app://terminal (F14 T1-T4), so the app's page never holds a pty. Shells live in a
+// utilityProcess started on the first create (C6); create and kill are re-checked by the broker
+// against the one webContents allowed to drive them (C5, T4). Each pty's I/O runs on its own
+// MessageChannelMain, page to host, never through main (ADR 0039).
 const PTY_ENABLED = ptyEnabledFor(EDITION);
-const ptyBroker = PTY_ENABLED ? createPtyBroker({
-  senderAllowed,
-  mainContents: () => mainWindow && mainWindow.webContents,
+const TERMINAL_WINDOW = terminalWindowFor(EDITION) && !PROFILE.origin;
+const terminalWindow = TERMINAL_WINDOW ? createTerminalWindow({ endShells: (id) => ptyBroker.killOwnedBy(id) }) : null;
+const ptyBroker = PTY_ENABLED || TERMINAL_WINDOW ? createPtyBroker({
+  senderAllowed: TERMINAL_WINDOW ? (event, contents) => senderAllowed(event, contents, "terminal") : senderAllowed,
+  mainContents: TERMINAL_WINDOW ? terminalWindow.contents : () => mainWindow && mainWindow.webContents,
   startHost: startPtyHost,
   randomId: () => crypto.randomUUID(),
   createChannel: () => new MessageChannelMain(),
@@ -234,8 +239,10 @@ app.whenReady().then(async () => {
     }));
     // Ctrl/Cmd+Shift+D: the owner's own databases, where the package ships the router (F14 D2).
     if (filesEdition.databases) globalShortcut.register("CommandOrControl+Shift+D", createMountsWindow({ databases: filesEdition.databases }).open);
+    // Ctrl/Cmd+Shift+X: a shell on this computer, in its own window (F14 T3: a main-process key only).
+    if (terminalWindow && !globalShortcut.register("CommandOrControl+Shift+X", terminalWindow.open)) console.warn("[desktop] Ctrl+Shift+X is taken by another program: the terminal window has no key");
   }
-  protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi }));
+  protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi, terminalTopLevel: TERMINAL_WINDOW }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.
   if (!IS_FILES && isLoopbackUrl(BAAS_TARGET)) {
     bootSuite();

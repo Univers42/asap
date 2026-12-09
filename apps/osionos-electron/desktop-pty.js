@@ -14,10 +14,15 @@ const PTY_LIMITS = Object.freeze({
   lowWatermark: 5000,
 });
 
-// FULL only (ADR 0038). Not tied to hardening: the native edition hardens its window without
-// gaining a shell (groot ADR 0091 L16 needs its own ruling for that).
+// The in-app terminal panel: FULL only (ADR 0038).
 function ptyEnabledFor(edition) {
   return edition === "full";
+}
+
+// The files edition's shell lives in its own window on app://terminal, opened by a key the main
+// process holds, never in the app's page (F14 ruling T1-T4): app://osionos gets no pty at all.
+function terminalWindowFor(edition) {
+  return edition === "files";
 }
 
 // A shell started from the app must not inherit the app's runtime: ELECTRON_RUN_AS_NODE would turn
@@ -199,4 +204,4 @@ function createPtyBroker({ senderAllowed, mainContents, startHost, randomId, cre
   return { create, kill, onHostMessage, onHostExit, killOwnedBy };
 }
 
-module.exports = { PTY_LIMITS, ptyEnabledFor, cleanShellEnv, shellCommand, bindPtyPort, createPtySessions, createPtyBroker };
+module.exports = { PTY_LIMITS, ptyEnabledFor, terminalWindowFor, cleanShellEnv, shellCommand, bindPtyPort, createPtySessions, createPtyBroker };

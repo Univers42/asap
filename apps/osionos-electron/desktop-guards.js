@@ -108,7 +108,8 @@ function isAllowedSubframeUrl(url) {
   }
 }
 
-function senderAllowed(event, mainContents) {
+// host: "osionos" for the app's window; "terminal" for the files edition's terminal window (F14 T4).
+function senderAllowed(event, mainContents, host = "osionos") {
   // WHY: win:* IPC drives the frameless window, so only the main window top frame may send it.
   if (!event || event.sender !== mainContents) return false;
   const frame = event.senderFrame;
@@ -120,7 +121,7 @@ function senderAllowed(event, mainContents) {
   } catch {
     return false;
   }
-  if (u.protocol !== "app:" || u.host !== "osionos") return false;
+  if (u.protocol !== "app:" || u.host !== host) return false;
   return u.pathname === "/" || u.pathname === "/index.html";
 }
 
