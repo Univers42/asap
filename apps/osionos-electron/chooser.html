@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>Choose a server</title>
+<link rel="stylesheet" href="chooser.css">
+</head>
+<body>
+<main>
+  <h1>Where should ASAP run?</h1>
+  <p class="hint">ASAP restarts on the server you choose. Each server keeps its own data on this computer.</p>
+  <form id="servers">
+    <fieldset id="choices"><legend>Server</legend></fieldset>
+    <label class="custom" for="custom-url">Another server
+      <input id="custom-url" name="custom-url" type="url" placeholder="https://asap.example.org" autocomplete="url">
+    </label>
+    <p id="error" role="alert"></p>
+    <button type="submit">Switch and restart</button>
+  </form>
+</main>
+<script src="chooser.js"></script>
+</body>
+</html>

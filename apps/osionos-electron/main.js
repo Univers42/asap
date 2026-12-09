@@ -16,6 +16,8 @@ const { bootSuite, startNative } = require("./desktop-backend");
 const { ptyEnabledFor, createPtyBroker } = require("./desktop-pty");
 const { createAppHandler } = require("./desktop-app-protocol");
 const { appKeyAction } = require("./desktop-keys");
+const { activeProfile, customOrigin, partitionFor, isSameOrigin } = require("./desktop-profiles");
+const { startRemoteProfile, createServerChooser } = require("./desktop-server-window");
 
 // The local mini-baas query-router speaks plain HTTP. The renderer runs from the
 // secure `app://` origin, where a direct http://localhost:8002 fetch is upgraded
@@ -75,6 +77,11 @@ const IS_NATIVE = existsSync(path.join(NATIVE_DIR, "native", "supervisor.mjs"));
 // enforcement; its :4000 calls then rely on the bridge's CORS). Escape hatch: set the env.
 const EDITION = editionOf({ isNative: IS_NATIVE, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
 let nativeHandle = null;
+// Local runs this build's own app; a remote profile loads that server's web app and starts
+// nothing here (ADR 0091 L14/L15). Ctrl/Cmd+Shift+S switches, by relaunch.
+const PROFILES_FILE = path.join(app.getPath("userData"), "profiles.json");
+const PROFILE = activeProfile(PROFILES_FILE);
+const isRemoteContents = (contents) => PROFILE.origin !== null && contents.session === session.fromPartition(partitionFor(PROFILE.origin));
 // One native install, one process: a second launch would race this one for the data
 // directory and the loopback ports, so it focuses the running window instead (ADR 0091 L5).
 if (IS_NATIVE && !app.requestSingleInstanceLock()) app.exit(0);
@@ -95,9 +102,11 @@ let mainWindow = null;
 const MACHINE_WINDOW = { width: 1400, height: 900, frame: true, autoHideMenuBar: true, backgroundColor: "#ffffff" };
 app.on("web-contents-created", (_e, contents) => {
   const openThrottle = createExternalOpenThrottle();
-  const isMachinePage = (url) => contents.opener != null && isMachineWindowUrl(url);
+  const remote = isRemoteContents(contents);
+  const isMachinePage = (url) => !remote && contents.opener != null && isMachineWindowUrl(url);
+  const isOwnPage = (url) => (remote ? isSameOrigin(url, PROFILE.origin) : isAppPageUrl(url) || isMachinePage(url));
   contents.setWindowOpenHandler(({ url }) => {
-    if (isMachineWindowUrl(url)) return { action: "allow", overrideBrowserWindowOptions: MACHINE_WINDOW };
+    if (!remote && isMachineWindowUrl(url)) return { action: "allow", overrideBrowserWindowOptions: MACHINE_WINDOW };
     if (isExternalHttpUrl(url)) {
       if (openThrottle.allow()) shell.openExternal(url);
       else console.warn("window.open throttled for host " + new URL(url).host);
@@ -106,12 +115,12 @@ app.on("web-contents-created", (_e, contents) => {
   });
   contents.on("will-attach-webview", (e) => e.preventDefault());
   contents.on("will-navigate", (e, url) => {
-    if (isAppPageUrl(url) || isMachinePage(url)) return;
+    if (isOwnPage(url)) return;
     e.preventDefault();
     if (isExternalHttpUrl(url)) shell.openExternal(url);
   });
   contents.on("will-frame-navigate", (d) => {
-    const allowed = d.isMainFrame ? isAppPageUrl(d.url) || isMachinePage(d.url) : isAllowedSubframeUrl(d.url);
+    const allowed = d.isMainFrame ? isOwnPage(d.url) : isAllowedSubframeUrl(d.url) || (remote && isSameOrigin(d.url, PROFILE.origin));
     if (!allowed) d.preventDefault();
   });
 });
@@ -234,6 +243,16 @@ app.whenReady().then(async () => {
     rendererPolicy = rendererCsp({ scriptHashes: inlineScriptHashes(html), frameOrigins });
   } catch (err) {
     console.error("[desktop] renderer CSP fallback without hashes:", err && err.message ? err.message : err);
+  }
+  const openChooser = createServerChooser({
+    profilesFile: PROFILES_FILE, active: PROFILE, customOrigin: customOrigin(PROFILES_FILE),
+    beforeRelaunch: async () => { if (nativeHandle) { await nativeHandle.stop(); nativeHandle = null; } },
+  });
+  globalShortcut.register("CommandOrControl+Shift+S", openChooser);
+  if (PROFILE.origin) {
+    mainWindow = await startRemoteProfile(PROFILE.origin);
+    mainWindow.on("closed", () => { mainWindow = null; });
+    return;
   }
   protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION) }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.

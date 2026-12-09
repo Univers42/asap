@@ -126,3 +126,13 @@ describe("account plane", () => {
     assert.ok(bridgeEnv.includes("JWT_SECRET: secrets.jwtSecret"));
   });
 });
+
+describe("stop", () => {
+  it("resolves only after every child exited, so a relaunch finds the ports free", () => {
+    const source = fs.readFileSync(path.join(NATIVE, "supervisor.mjs"), "utf8");
+    assert.match(source, /child\.once\("exit", \(\) => \{ clearTimeout\(hard\); resolve\(\); \}\)/);
+    assert.match(source, /return Promise\.all\(exits\);/);
+    const main = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
+    assert.ok(main.includes("await nativeHandle.stop()"));
+  });
+});

@@ -77,3 +77,22 @@ once after sign-in, so a peak between samples is not seen.
 
 Does NOT check: a restore across two different majors (only one is bundled), power loss (the
 kernel's page cache survives a SIGKILL), or a backup taken while Electron is being killed.
+
+## Server profiles (`native-smoke.sh profile`, groot ADR 0091 L14/L15)
+
+    bash apps/osionos-electron/test/smoke/native-smoke.sh profile
+
+This mode presets a custom server profile (a stand-in page on `127.0.0.1:8099`) and checks from
+inside that page:
+- `no-desktop-bridge`: `window.osionosDesktop` is undefined, so there are no window controls, no
+  terminal and no IPC.
+- `no-app-relay`: `app://osionos/__baas` is unreachable from the profile's partition.
+- `no-local-backend`: the bridge does not answer and no postgres process runs.
+- `navigation-pinned`: asking for another origin leaves the page on the server's own.
+
+A mutation (the remote window given the local preload) turns `no-desktop-bridge` to FAIL and the run
+exits 1. Switching servers is `Ctrl/Cmd+Shift+S`. The choice is saved and the app relaunches, so a
+process only ever serves one profile.
+
+Does NOT check: the real beta or production servers (they need the tailnet), or an https
+custom server (it takes the same code path as this http loopback one).

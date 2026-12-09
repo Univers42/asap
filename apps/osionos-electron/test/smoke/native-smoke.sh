@@ -5,7 +5,9 @@
 # its own network namespace, so a local stack already holding 127.0.0.1:4000 cannot collide.
 # Prerequisites: build-native.sh (native-runtime/) and its frontend image
 # osionos-electron-frontend:native (build-native.sh --dist builds it).
-# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh   (exit 1 if any check FAILs)
+# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh [app|profile]   (exit 1 if any check FAILs)
+#   app (default): the local app, signed in, CSP/CORS/errors and the RAM budget (L9/L22).
+#   profile: a custom server profile cannot reach local powers or start the backend (L14/L15).
 set -euo pipefail
 EL="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="${NATIVE_SMOKE_WORK:-${TMPDIR:-/tmp}/asap-native-smoke}"
@@ -28,5 +30,12 @@ if [ ! -x "$WORK/app/node_modules/electron/dist/electron" ]; then
   # npm holds back install scripts it was not told to allow, electron's binary download included.
   run -v "$WORK/app":/app -w /app/node_modules/electron asap-native-smoke node install.js >/dev/null
 fi
-run -e SMOKE_OUT=/out -e NATIVE_SMOKE_BUDGET_MIB="${NATIVE_SMOKE_BUDGET_MIB:-800}" \
+MODE="${1:-app}"
+case "$MODE" in
+app) set -- -e SMOKE_SCRIPT=native-smoke.mjs ;;
+profile) set -- -e SMOKE_SCRIPT=native-profile-smoke.mjs -e SMOKE_SERVE_PORT=8099 \
+  -e SMOKE_PROFILE='{"active":"custom","custom":"http://127.0.0.1:8099"}' ;;
+*) echo "usage: $0 [app|profile]" >&2; exit 2 ;;
+esac
+run "$@" -e SMOKE_OUT=/out -e NATIVE_SMOKE_BUDGET_MIB="${NATIVE_SMOKE_BUDGET_MIB:-800}" \
   -v "$WORK/app":/app -v "$EL/test/smoke":/smoke:ro -v "$OUT":/out asap-native-smoke bash /smoke/native-entry.sh

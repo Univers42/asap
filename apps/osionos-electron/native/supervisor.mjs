@@ -106,9 +106,17 @@ function ensurePgData({ bin, dataDir, superPass }) {
 export async function startSuite(opts) {
   const { bin, dataDir, ports, superPass, migrationsDir, appUrl } = opts;
   const run = { dataDir, children: [], exitListeners: [], stopping: false, failure: null };
-  const stop = () => {
+  // Resolves once every child has exited (SIGKILL after the grace), so a relaunch never finds
+  // the old postgres still holding its port or its data directory.
+  const stop = ({ graceMs = 10000 } = {}) => {
     run.stopping = true;
-    for (const { child } of run.children.reverse()) { try { child.kill("SIGTERM"); } catch { /* gone */ } }
+    const exits = run.children.reverse().map(({ child }) => new Promise((resolve) => {
+      if (typeof child.once !== "function" || child.exitCode !== null || child.signalCode) { try { child.kill("SIGTERM"); } catch { /* gone */ } resolve(); return; }
+      const hard = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }, graceMs);
+      child.once("exit", () => { clearTimeout(hard); resolve(); });
+      try { child.kill("SIGTERM"); } catch { clearTimeout(hard); resolve(); }
+    }));
+    return Promise.all(exits);
   };
   const db = { host: LOOPBACK, port: ports.pg, db: "postgres", superUser: "postgres", superPass, migrationsDir, dataDir };
   try {
