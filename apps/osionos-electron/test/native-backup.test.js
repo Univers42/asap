@@ -10,6 +10,9 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
 const NATIVE = path.join(__dirname, "..", "native");
+// The fake postgres is a shell script, which Windows cannot run; the ADR 0091 edition bundles
+// Linux binaries only (build-native.sh).
+const FAKE_BIN = { skip: process.platform === "win32" && "the fake postgres is a POSIX shell script" };
 
 describe("native backup primitives", () => {
   let dir;
@@ -30,11 +33,11 @@ describe("native backup primitives", () => {
 
   after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  it("reads the bundled server's major", () => {
+  it("reads the bundled server's major", FAKE_BIN, () => {
     assert.equal(backup.serverMajor(fakePostgres), "16");
   });
 
-  it("accepts no cluster yet and a cluster of the same major", () => {
+  it("accepts no cluster yet and a cluster of the same major", FAKE_BIN, () => {
     const pgdata = path.join(dir, "same", "pgdata");
     backup.assertSameMajor(pgdata, fakePostgres);
     fs.mkdirSync(pgdata, { recursive: true });
@@ -42,7 +45,7 @@ describe("native backup primitives", () => {
     backup.assertSameMajor(pgdata, fakePostgres);
   });
 
-  it("refuses a cluster written by another major, naming both and the backups", () => {
+  it("refuses a cluster written by another major, naming both and the backups", FAKE_BIN, () => {
     const pgdata = path.join(dir, "older", "pgdata");
     fs.mkdirSync(pgdata, { recursive: true });
     fs.writeFileSync(path.join(pgdata, "PG_VERSION"), "15\n");
