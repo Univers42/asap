@@ -3,6 +3,7 @@
 - Status: accepted with conditions (devil: PROCEED-WITH-CONDITIONS, 2026-11-01; osionos `docs/ide/vscode-backend/devil-verdict-2026-10-31-desktop-local-terminal.md`, Amendment 2). T1–T11 are open
 - Date: 2026-11-01
 - Deciders: owner (VS Code's terminal at about 20 ms per keystroke), devil (ruling); the builder carries T1–T11
+- Amended by the F14 ruling T2/T5 (2026-12-09, `apps/grobase/.claude/agent-memory/devil/asap-local-f14-terminal-ruling-2026-12-09.md`): in the files edition (ADR 0092) the page is not framed. It is its own top-level window on `app://terminal` with its own preload (`terminal-preload.js`), and its policy is `frame-ancestors 'none'` with `connect-src 'self'`: VS Code's terminal loads its theme and nls JSON from its own origin, which serves static files only, so the ruling's `connect-src 'none'` broke it (files smoke 2026-12-09); the app's API stays unreachable (`terminal-cannot-fetch`). The broker accepts create and kill only from that window's top frame. FULL keeps the frame below
 - Amends: [0038](0038-the-desktop-terminal-is-a-local-shell-in-a-utility-process-on-a-supported-electron.md) A2, A4, A5 and C5 (for port traffic)
 
 ## Context

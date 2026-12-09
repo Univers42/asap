@@ -23,7 +23,7 @@ ASAP Local is the same app against a small local server whose store is a workspa
 | `databases` 15, `connections` 7 | **Router** for the owner's attached databases (the existing `/query/v1` facade) |
 | `auth` 3, `profile` 8, `preferences` 4, `account/settings`, `account/profile` | **Local session.** One owner, no password: the main process holds the session. Preferences and profile are a file in the app's own data folder |
 | `media` 8, `app-connections` 5, `connector` 6, `imports` 3, `issues` 3, `whiteboard` 2, `tasks`, `automations`, `agent` 3, `personalization` 4, `embed` 2, `geocode` 2, `join-requests`/`access-requests` 5, `users` 2, `directory`, `settings` 2, `events`, `rtc`, `public`, `realtime` | **Undecided.** Each is classified in the F10 manifest before product code; the default is Not served |
-| `ide` 15, `pty`, `fs` | **Local terminal and filesystem**, from the main process (a later ruling; it changes L16) |
+| `ide` 15, `pty`, `fs` | **Local terminal** in its own window on `app://terminal`, opened only by Ctrl/Cmd+Shift+X (F14 ruling T1–T7, 2026-12-09; it amends L16). The app's page holds no pty. The shell has the owner's full rights and starts in the home folder: it is not a sandbox. Filesystem access from other machines stays a later ruling |
 | `chat` 23, `feed` 9, `social` 8, `communities` 5, `invites` 5, `people` 3, `collaboration` 8, `perms` 9, `marketplace` 9, `recs` 2, `push` 3, `notifications` 10, `machines`/`machine`/`node` 12, `admin` 4, the rest of `account` (2FA, keys, passkeys, sessions, emails, deletion, export) | **Not served.** They exist because the web has many users. Today the app does not hide them: capabilities know only `recs`, `publish`, `mediaSign` (`shared/api/bridgeCapabilities.ts:15`). F8 adds names, additively (a missing name means served, so the web is unchanged) |
 
 The hosted bridge is not changed and not forked. The local server is new code in `apps/osionos-electron/native/` that answers the same request and response shapes for the rows marked Files and Local session.
@@ -64,4 +64,4 @@ Kill criteria:
 ## Open
 
 - Whether row-per-file holds for a database with 100 000 rows. Measured in the spike; the fallback is one file per database.
-- The local terminal and filesystem access from other machines (ADR 0037 pairing) are separate rulings.
+- Filesystem access from other machines (ADR 0037 pairing) is a separate ruling.
