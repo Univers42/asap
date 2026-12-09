@@ -4,11 +4,12 @@
 const crypto = require("node:crypto");
 
 // WHY: only editions whose C15 Electron smoke ran clean enforce; add one when its smoke passes.
-const HARDENED_EDITIONS = new Set(["full", "native"]);
+const HARDENED_EDITIONS = new Set(["full", "native", "files"]);
 
 function editionOf(opts) {
   // WHY: NATIVE bundles its backend so it wins over LOCAL; empty compose means FULL.
   const o = opts || {};
+  if (o.isFiles) return "files";
   if (o.isNative) return "native";
   if (typeof o.localCompose === "string" && o.localCompose !== "") return "local";
   return "full";

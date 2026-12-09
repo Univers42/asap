@@ -2,7 +2,7 @@
 // and Ctrl+_ readline's undo; main's reload and zoom shortcuts act only outside the terminal.
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { appKeyAction } = require("../desktop-keys");
+const { appKeyAction, wireWindowKeys } = require("../desktop-keys");
 
 const key = (k, mods = {}) => ({ type: "keyDown", key: k, code: "", control: false, meta: false, shift: false, ...mods });
 const APP = "app://osionos/index.html";
@@ -36,5 +36,19 @@ describe("appKeyAction (T9)", () => {
     for (const url of ["app://osionos/terminal/index.html", "https://terminal/", "app://terminal.evil/index.html"]) {
       assert.equal(appKeyAction(key("F5"), url), "reload", url);
     }
+  });
+});
+
+describe("wireWindowKeys", () => {
+  it("loads the current home URL on Ctrl+Shift+H and leaves the terminal's keys alone", () => {
+    const handlers = {}; const loaded = []; let prevented = 0;
+    const wc = { on: (name, fn) => { handlers[name] = fn; }, loadURL: (u) => loaded.push(u), focusedFrame: { url: APP } };
+    let n = 0;
+    wireWindowKeys(wc, () => `${APP}#bridge_token=t${++n}`);
+    handlers["before-input-event"]({ preventDefault: () => prevented++ }, key("H", { control: true, shift: true }));
+    wc.focusedFrame.url = TERMINAL;
+    handlers["before-input-event"]({ preventDefault: () => prevented++ }, key("H", { control: true, shift: true }));
+    assert.deepEqual(loaded, [`${APP}#bridge_token=t1`]);
+    assert.equal(prevented, 1);
   });
 });

@@ -95,13 +95,20 @@ async function relayToBaas(net, baasTarget, request, url) {
 // LOCAL, whose C15 smoke is pending). The terminal's policy is always enforced: it is
 // narrower than the app's, and frame-ancestors has no effect in Report-Only.
 // localApi(request): the files-only Local edition's API (groot ADR 0092), answered in-process on
-// the app's own origin: there is no port for another process or a browser tab to reach. A write
-// must come from app://osionos itself (app://terminal is another origin) and carry JSON.
+// the app's own origin: there is no port for another process or a browser tab to reach.
+// Measured in Electron 44 (files smoke, 2026-12-09): a same-origin fetch reaches this handler
+// with no Origin and no Sec-Fetch-* header, so "Origin must be app://osionos" refused the app
+// itself. What holds instead: a write must be JSON, which makes any cross-origin write (e.g. from
+// app://terminal) a CORS request with a preflight; the preflight carries that foreign Origin and
+// is refused here with no Access-Control-Allow-* header, so the browser never sends the write.
+// Caveat: a same-origin caller cannot be told apart from the app; that is the app itself, and
+// signed-in routes still need its bearer token.
 const SAFE_METHODS = new Set(["GET", "HEAD"]);
 function refuseForeignWrite(request) {
   if (SAFE_METHODS.has(request.method)) return null;
   const json = { "content-type": "application/json" };
-  if (request.headers.get("origin") !== "app://osionos") return new Response('{"error":"forbidden_origin"}', { status: 403, headers: json });
+  const origin = request.headers.get("origin");
+  if (request.method === "OPTIONS" || (origin !== null && origin !== "app://osionos")) return new Response('{"error":"forbidden_origin"}', { status: 403, headers: json });
   const type = String(request.headers.get("content-type") || "");
   if (request.method !== "DELETE" && !/^application\/json\b/i.test(type)) return new Response('{"error":"json_only"}', { status: 415, headers: json });
   return null;

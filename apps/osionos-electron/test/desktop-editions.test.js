@@ -8,6 +8,11 @@ describe("edition hardening", () => {
   it("editionOf: native wins over local", () => {
     assert.equal(editionOf({ isNative: true, localCompose: "/x/docker-compose.local.yml" }), "native");
   });
+  it("editionOf: files wins over native, and is hardened (ADR 0092 F13)", () => {
+    assert.equal(editionOf({ isFiles: true, isNative: true }), "files");
+    assert.equal(cspHeaderName("files"), "content-security-policy");
+    assert.equal(webSecurityFor("files"), true);
+  });
   it("editionOf: set localCompose is local", () => {
     assert.equal(editionOf({ isNative: false, localCompose: "/x/docker-compose.local.yml" }), "local");
   });

@@ -99,8 +99,8 @@ describe("supervisor wiring", () => {
 describe("main.js native wiring", () => {
   const main = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
 
-  it("takes the single-instance lock for the native edition before the app is ready", () => {
-    const lock = main.indexOf("IS_NATIVE && !app.requestSingleInstanceLock()");
+  it("takes the single-instance lock for the native and files editions before the app is ready", () => {
+    const lock = main.indexOf("(IS_NATIVE || IS_FILES) && !app.requestSingleInstanceLock()");
     assert.ok(lock > 0 && lock < main.indexOf("app.whenReady()"));
   });
 

@@ -25,4 +25,30 @@ function appKeyAction(input, focusedFrameUrl) {
   return null;
 }
 
-module.exports = { appKeyAction };
+// Wires the app keys and Ctrl + wheel zoom on one window; home() is the URL Ctrl/Cmd+Shift+H loads.
+function wireWindowKeys(wc, home) {
+  // Zoom — wired explicitly (Tauri's zoomHotkeysEnabled has no Electron equivalent).
+  const clamp = (z) => Math.max(-3, Math.min(6, z));
+  // Reload (F5, Ctrl/Cmd+R), back to home (Ctrl/Cmd+Shift+H) and zoom (Ctrl/Cmd + = - 0), except
+  // while the terminal frame has focus: those keys are the shell's (ADR 0039, T9).
+  const keyActions = {
+    reload: () => wc.reload(),
+    home: () => wc.loadURL(home()),
+    zoomIn: () => wc.setZoomLevel(clamp(wc.getZoomLevel() + 0.5)),
+    zoomOut: () => wc.setZoomLevel(clamp(wc.getZoomLevel() - 0.5)),
+    zoomReset: () => wc.setZoomLevel(0),
+  };
+  wc.on("before-input-event", (event, input) => {
+    const action = appKeyAction(input, wc.focusedFrame && wc.focusedFrame.url);
+    if (!action) return;
+    keyActions[action]();
+    event.preventDefault();
+  });
+  // Ctrl + mouse-wheel: Chromium emits zoom-changed (no custom wheel listener,
+  // so this can't slow scrolling back down).
+  wc.on("zoom-changed", (_event, dir) => {
+    wc.setZoomLevel(clamp(wc.getZoomLevel() + (dir === "in" ? 0.5 : -0.5)));
+  });
+}
+
+module.exports = { appKeyAction, wireWindowKeys };

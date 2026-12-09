@@ -110,15 +110,21 @@ describe("createAppHandler — the Local edition's in-process /api (ADR 0092 F6)
     seen.length = 0;
     assert.equal((await call("app://osionos/api/pages/all?workspaceId=w")).status, 200);
     assert.equal((await call("app://osionos/api/pages/p1", { method: "PATCH", headers: { ...json, origin: "app://osionos" }, body: "{}" })).status, 200);
-    assert.deepEqual(seen, ["GET /api/pages/all", "PATCH /api/pages/p1"]);
+    // Electron 44 sends a same-origin fetch with no Origin header at all (files smoke, 2026-12-09).
+    assert.equal((await call("app://osionos/api/pages/p1", { method: "PATCH", headers: json, body: "{}" })).status, 200);
+    assert.deepEqual(seen, ["GET /api/pages/all", "PATCH /api/pages/p1", "PATCH /api/pages/p1"]);
   });
-  it("refuses a write from another origin or without JSON", async () => {
+  it("refuses a write from another origin, any preflight, and a write without JSON", async () => {
     seen.length = 0;
-    for (const origin of [undefined, "app://terminal", "http://127.0.0.1:4000", "null"]) {
-      const headers = origin ? { ...json, origin } : json;
-      assert.equal((await call("app://osionos/api/pages", { method: "POST", headers, body: "{}" })).status, 403);
+    for (const origin of ["app://terminal", "http://127.0.0.1:4000", "null"]) {
+      assert.equal((await call("app://osionos/api/pages", { method: "POST", headers: { ...json, origin }, body: "{}" })).status, 403);
     }
-    assert.equal((await call("app://osionos/api/pages", { method: "POST", headers: { origin: "app://osionos", "content-type": "text/plain" }, body: "{}" })).status, 415);
+    const preflight = await call("app://osionos/api/pages", { method: "OPTIONS", headers: { origin: "app://terminal", "access-control-request-method": "POST" } });
+    assert.equal(preflight.status, 403);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), null);
+    for (const headers of [{ "content-type": "text/plain" }, { origin: "app://osionos", "content-type": "text/plain" }, {}]) {
+      assert.equal((await call("app://osionos/api/pages", { method: "POST", headers, body: "{}" })).status, 415);
+    }
     assert.deepEqual(seen, []);
   });
 });

@@ -15,10 +15,11 @@ const { applyTailnetBypass } = require("./desktop-proxy");
 const { bootSuite, startNative } = require("./desktop-backend");
 const { ptyEnabledFor, createPtyBroker } = require("./desktop-pty");
 const { createAppHandler } = require("./desktop-app-protocol");
-const { appKeyAction } = require("./desktop-keys");
+const { wireWindowKeys } = require("./desktop-keys");
 const { activeProfile, customOrigin, partitionFor, isSameOrigin } = require("./desktop-profiles");
 const { startRemoteProfile, createServerChooser } = require("./desktop-server-window");
 const { createMountsWindow } = require("./desktop-mounts-window");
+const { wantsFilesEdition, startFilesEdition } = require("./desktop-files-edition");
 
 // The renderer (secure app:// origin) calls the plain-HTTP query-router same-origin via
 // app://osionos/__baas/*, relayed here in main: a direct http:// fetch is upgraded to https
@@ -72,8 +73,10 @@ const IS_NATIVE = existsSync(path.join(NATIVE_DIR, "native", "supervisor.mjs"));
 // Ponytail: the edition is inferred, not declared — a LOCAL build launched without
 // OSIONOS_LOCAL_COMPOSE reads as FULL and gets the stricter settings (fails toward
 // enforcement; its :4000 calls then rely on the bridge's CORS). Escape hatch: set the env.
-const EDITION = editionOf({ isNative: IS_NATIVE, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
-let nativeHandle = null;
+const IS_FILES = wantsFilesEdition(process.env, path.join(__dirname, "desktop-config.json"));
+const EDITION = editionOf({ isFiles: IS_FILES, isNative: IS_NATIVE, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
+let nativeHandle = null, filesEdition = null;
+const appHome = () => (filesEdition ? filesEdition.homeUrl() : "app://osionos/index.html");
 // Local runs this build's own app; a remote profile loads that server's web app and starts
 // nothing here (ADR 0091 L14/L15). Ctrl/Cmd+Shift+S switches, by relaunch.
 const PROFILES_FILE = path.join(app.getPath("userData"), "profiles.json");
@@ -81,7 +84,7 @@ const PROFILE = activeProfile(PROFILES_FILE);
 const isRemoteContents = (contents) => PROFILE.origin !== null && contents.session === session.fromPartition(partitionFor(PROFILE.origin));
 // One native install, one process: a second launch would race this one for the data
 // directory and the loopback ports, so it focuses the running window instead (ADR 0091 L5).
-if (IS_NATIVE && !app.requestSingleInstanceLock()) app.exit(0);
+if ((IS_NATIVE || IS_FILES) && !app.requestSingleInstanceLock()) app.exit(0);
 app.on("second-instance", () => {
   const win = BrowserWindow.getAllWindows()[0];
   if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
@@ -194,37 +197,15 @@ function createWindow() {
   win.on("closed", () => { if (mainWindow === win) mainWindow = null; });
 
   win.once("ready-to-show", () => win.show());
-  win.loadURL("app://osionos/index.html");
+  win.loadURL(appHome());
 
   // Black-screen recovery: the titlebar + UI live in the renderer, so a crashed or
   // hung renderer leaves you with no window controls. Reload back to the app home
   // automatically; Ctrl/Cmd+Shift+R (global, below) is the manual escape hatch.
-  win.webContents.on("render-process-gone", () => { try { win.loadURL("app://osionos/index.html"); } catch { /* */ } });
+  win.webContents.on("render-process-gone", () => { try { win.loadURL(appHome()); } catch { /* */ } });
   win.webContents.on("unresponsive", () => { try { win.webContents.reload(); } catch { /* */ } });
 
-  // Zoom — wired explicitly (Tauri's zoomHotkeysEnabled has no Electron equivalent).
-  const wc = win.webContents;
-  const clamp = (z) => Math.max(-3, Math.min(6, z));
-  // Reload (F5, Ctrl/Cmd+R), back to home (Ctrl/Cmd+Shift+H) and zoom (Ctrl/Cmd + = - 0), except
-  // while the terminal frame has focus: those keys are the shell's (ADR 0039, T9).
-  const keyActions = {
-    reload: () => wc.reload(),
-    home: () => wc.loadURL("app://osionos/index.html"),
-    zoomIn: () => wc.setZoomLevel(clamp(wc.getZoomLevel() + 0.5)),
-    zoomOut: () => wc.setZoomLevel(clamp(wc.getZoomLevel() - 0.5)),
-    zoomReset: () => wc.setZoomLevel(0),
-  };
-  wc.on("before-input-event", (event, input) => {
-    const action = appKeyAction(input, wc.focusedFrame && wc.focusedFrame.url);
-    if (!action) return;
-    keyActions[action]();
-    event.preventDefault();
-  });
-  // Ctrl + mouse-wheel: Chromium emits zoom-changed (no custom wheel listener,
-  // so this can't slow scrolling back down).
-  wc.on("zoom-changed", (_event, dir) => {
-    wc.setZoomLevel(clamp(wc.getZoomLevel() + (dir === "in" ? 0.5 : -0.5)));
-  });
+  wireWindowKeys(win.webContents, appHome);
 }
 
 app.whenReady().then(async () => {
@@ -251,9 +232,14 @@ app.whenReady().then(async () => {
     mainWindow.on("closed", () => { mainWindow = null; });
     return;
   }
-  protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION) }));
+  if (IS_FILES) {
+    try {
+      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p) });
+    } catch (e) { dialog.showErrorBox("ASAP could not open its workspace folders", e && e.message ? e.message : String(e)); app.exit(1); return; }
+  }
+  protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.
-  if (IS_NATIVE) {
+  if (IS_FILES) { /* nothing to boot: the folders are the store */ } else if (IS_NATIVE) {
     // The owner sees why the local backend is down, never a blank window (ADR 0091 L4).
     // Ctrl/Cmd+Shift+D: the owner's own databases (ADR 0091 L17–L20).
     const mountsWindow = createMountsWindow({ file: path.join(app.getPath("userData"), "native", "mounts.json"), handle: () => nativeHandle });
@@ -282,7 +268,7 @@ app.whenReady().then(async () => {
   // screen can't receive in-page keystrokes): Ctrl/Cmd+Shift+R reloads to the app home.
   globalShortcut.register("CommandOrControl+Shift+R", () => {
     const w = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
-    if (w) w.loadURL("app://osionos/index.html");
+    if (w) w.loadURL(appHome());
   });
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
