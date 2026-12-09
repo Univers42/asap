@@ -119,6 +119,18 @@ describe("incremental store", () => {
     assert.equal(titleOf(store, "p16"), "Evented");
   });
 
+  it("list() is one array until a write or an outside change", () => {
+    const { store, file } = rig();
+    const first = store.list();
+    assert.equal(store.list(), first, "an unchanged pass keeps the array");
+    store.patch("p10", { title: "Renamed" });
+    const second = store.list();
+    assert.notEqual(second, first);
+    assert.equal(second.find((p) => p._id === "p10").title, "Renamed");
+    fs.writeFileSync(file(18), retitle(fs.readFileSync(file(18), "utf8"), "Page 18", "Outside"));
+    assert.equal(titleOf(store, "p18"), "Outside");
+  });
+
   it("RW5: a patch over an edit the watcher missed answers 409 and keeps the edit", () => {
     const { store, file } = rig();
     store.setWatched(true);

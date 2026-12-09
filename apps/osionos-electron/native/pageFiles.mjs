@@ -45,6 +45,9 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
   // Caveat: an event the OS drops (inotify limits, network shares) leaves the store fresh but
   // wrong until the periodic pass; a write on that page answers 409 (RW5), never overwrites.
   let watched = false, fresh = false;
+  // The last list(), shared until a pass or a write changes a page (callers must not mutate it):
+  // a fresh array per request held 648 MiB RSS at 100 000 rows (rows bench, 2026-12-09).
+  let listed = null;
   const ensureFresh = () => { if (!fresh) reconcile(); };
   const derive = (text) => summaryOf(parsePage(codec, text));
 
@@ -52,6 +55,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
   // own ids so both stay visible, and their own file keeps the id it was written with.
   function reconcile() {
     const scan = scanWorkspace(root, { derive, reuse: (rel, key) => { const f = files.get(rel); return f?.key === key ? f : null; } });
+    const unchanged = scan.files.size === files.size && [...scan.files].every(([rel, f]) => files.get(rel) === f);
     files = scan.files;
     const next = new Map();
     for (const [fileId, files] of scan.byId) {
@@ -69,6 +73,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
     entries = next;
     byRel = new Map([...entries.values()].map((e) => [e.rel, e.id]));
     fresh = watched;
+    if (!unchanged) listed = null;
     return { pages: entries.size, duplicates: scan.duplicates };
   }
 
@@ -96,6 +101,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
   // The app's own write: the store learns it here, without a pass. key null makes the next pass
   // read the file once more, so the stat key it keeps is the one after this write.
   function absorb(entry, text, hash) {
+    listed = null;
     entry.hash = hash;
     entries.set(entry.id, entry);
     byRel.set(entry.rel, entry.id);
@@ -165,9 +171,8 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
 
   // Moves the file and its children's folder together; a title change is a move in place.
   function relocate(entry, dir, title) {
-    const current = posix.basename(entry.rel);
     const sameDir = posix.dirname(entry.rel) === (dir || ".");
-    const name = uniqueName(portableName(title), ".omd", siblingsIn(dir, sameDir ? current : undefined));
+    const name = uniqueName(portableName(title), ".omd", siblingsIn(dir, sameDir ? posix.basename(entry.rel) : undefined));
     const rel = joinRel(dir, name);
     if (rel === entry.rel) return;
     renameSync(resolveInside(root, entry.rel), resolveInside(root, rel));
@@ -186,12 +191,8 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
     // The folder watcher's half of RW3 (workspaceWatch.mjs).
     setWatched(on) { watched = on; if (!on) fresh = false; },
     invalidate() { fresh = false; },
-    takeChanges() {
-      const out = { changed: [...changed], removed: [...removed] };
-      changed.clear(); removed.clear();
-      return out;
-    },
-    list() { ensureFresh(); return [...entries.values()].map((e) => pageOf(e)); },
+    takeChanges() { const out = { changed: [...changed], removed: [...removed] }; changed.clear(); removed.clear(); return out; },
+    list() { ensureFresh(); return (listed ??= [...entries.values()].map((e) => pageOf(e))); },
     get(id) { ensureFresh(); return getPage(id); },
 
     create(body = {}) {
@@ -270,8 +271,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       const rows = [];
       for (const entry of entries.values()) {
         const { todos } = files.get(entry.rel);
-        if (!todos.length) continue;
-        const { updatedAt } = pageOf(entry);
+        const updatedAt = todos.length ? pageOf(entry).updatedAt : null;
         for (const t of todos) rows.push({ page_id: entry.id, block_id: t.block_id, workspace_id: workspaceId, content: t.content, checked: t.checked, due_at: t.due_at, updated_at: updatedAt });
       }
       return rows;
