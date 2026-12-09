@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Native-edition C15 smoke and RAM budget (groot ADR 0091 L9/L22). Builds a work copy outside the
+# repo (NATIVE_SMOKE_WORK, default ${TMPDIR:-/tmp}/asap-native-smoke): the app files, the native
+# renderer, native-runtime/ and Electron. Then it runs Electron under Xvfb in a container with
+# its own network namespace, so a local stack already holding 127.0.0.1:4000 cannot collide.
+# Prerequisites: build-native.sh (native-runtime/) and its frontend image
+# osionos-electron-frontend:native (build-native.sh --dist builds it).
+# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh   (exit 1 if any check FAILs)
+set -euo pipefail
+EL="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+WORK="${NATIVE_SMOKE_WORK:-${TMPDIR:-/tmp}/asap-native-smoke}"
+OUT="${SMOKE_OUT:-$WORK/out}"
+[ -f "$EL/native-runtime/native/supervisor.mjs" ] || { echo "FAIL prerequisites — no native-runtime/: run build-native.sh first"; exit 1; }
+docker image inspect osionos-electron-frontend:native >/dev/null 2>&1 \
+  || { echo "FAIL prerequisites — no osionos-electron-frontend:native image: run build-native.sh --dist"; exit 1; }
+docker build -q -t asap-native-smoke -f "$EL/test/smoke/native.Dockerfile" "$EL/test/smoke" >/dev/null
+mkdir -p "$WORK/app" "$OUT"
+rsync -a --delete --exclude node_modules --exclude 'dist*' --exclude renderer --exclude native-runtime \
+  --exclude .builder-home --exclude .native-cache --exclude .electron-cache "$EL/" "$WORK/app/"
+rm -rf "$WORK/app/native-runtime" && cp -r "$EL/native-runtime" "$WORK/app/"
+cid="$(docker create osionos-electron-frontend:native)"
+rm -rf "$WORK/app/renderer" && mkdir -p "$WORK/app/renderer"
+docker cp "$cid:/usr/share/nginx/html/." "$WORK/app/renderer/" >/dev/null
+docker rm -f "$cid" >/dev/null
+run() { docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/tmp/.npm --shm-size=1g "$@"; }
+if [ ! -x "$WORK/app/node_modules/electron/dist/electron" ]; then
+  run -v "$WORK/app":/app -w /app asap-native-smoke npm ci --no-audit --no-fund >/dev/null
+  # npm holds back install scripts it was not told to allow, electron's binary download included.
+  run -v "$WORK/app":/app -w /app/node_modules/electron asap-native-smoke node install.js >/dev/null
+fi
+run -e SMOKE_OUT=/out -e NATIVE_SMOKE_BUDGET_MIB="${NATIVE_SMOKE_BUDGET_MIB:-800}" \
+  -v "$WORK/app":/app -v "$EL/test/smoke":/smoke:ro -v "$OUT":/out asap-native-smoke bash /smoke/native-entry.sh

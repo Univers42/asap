@@ -5,7 +5,7 @@ socket, `--network host`). The demo password goes host -> fifo -> container stdi
 
     sh apps/osionos-electron/test/smoke/run-smoke.sh full     # runs
     sh apps/osionos-electron/test/smoke/run-smoke.sh local    # prints SKIP (reason inline)
-    sh apps/osionos-electron/test/smoke/run-smoke.sh native   # prints SKIP (reason inline)
+    sh apps/osionos-electron/test/smoke/run-smoke.sh native   # prints SKIP: see native-smoke.sh below
     MACHINE_FOLDER=$HOME/proj sh apps/osionos-electron/test/smoke/run-smoke.sh machine  # C23
 
 `machine` opens `/machine` on this laptop's osionos-node (`127.0.0.1:4100`, started with
@@ -40,3 +40,26 @@ playwright-core 1.49.1 into the `osionos-electron-smoke-cache` volume. Screensho
 
 Ponytail: selectors are copied from `apps/osionos/app/tests`; a renamed label reads FAIL (noisy, safe).
 The 30 s waits are for a cold app + live bridge; a slow host reads FAIL, never a false PASS.
+
+## Native edition (`native-smoke.sh`, groot ADR 0091 L9/L22)
+
+    bash apps/osionos-electron/build-native.sh --dist      # native-runtime/ + the native frontend image
+    bash apps/osionos-electron/test/smoke/native-smoke.sh  # exit 1 if any check FAILs
+
+It runs the unpacked app with its bundled backend (postgres, gotrue, PostgREST, gateway, bridge)
+under Xvfb in a container with its own network namespace, so a local stack already on
+127.0.0.1:4000 cannot collide. It signs an owner up from inside the page, logs in through the
+form and drives it over CDP. The work copy lives in `NATIVE_SMOKE_WORK` (default
+`${TMPDIR:-/tmp}/asap-native-smoke`, about 850 MB), and output lands in `$NATIVE_SMOKE_WORK/out`.
+
+- `owner-signup`, `workspace-opens`: the real `app://osionos` to bridge path, under the edition's
+  own webSecurity and CSP.
+- `csp-violations`, `cors-blocked`, `errors`: counted from the console, the log and every HTTP
+  response >= 400.
+- `ram-budget`: PSS of every process (Electron and backend) after sign-in, against
+  `NATIVE_SMOKE_BUDGET_MIB` (default 800). Measured 2026-12-09: 638 MiB. With the budget at
+  100 the check reports FAIL and the run exits 1, which shows the gate can fail.
+
+Does NOT check: pages created or edited, the AI, the terminal (not in this edition), Windows or
+macOS, a packaged `.deb`/AppImage (it runs unpacked), or memory after long use. PSS is sampled
+once after sign-in, so a peak between samples is not seen.

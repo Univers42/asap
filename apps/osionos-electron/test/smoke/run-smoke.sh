@@ -16,17 +16,17 @@ OUT="${SMOKE_OUT:-/tmp/osionos-electron-smoke-out}"
 
 ENTRY=container-entry.sh
 SMOKE_SCRIPT=pty-smoke.mjs
-LIMITS="--timeout 900 --idle 300"
+TIMEOUT=900; IDLE=300
 case "$EDITION" in
 full) ;;
 # Caveat: the run is silent while it waits for the owner's code, so its idle limit covers that wait.
-machine) ENTRY=machine-entry.sh; LIMITS="--timeout 2400 --idle 1800"; : "${MACHINE_FOLDER:?MACHINE_FOLDER must name a folder on this machine}" ;;
+machine) ENTRY=machine-entry.sh; TIMEOUT=2400; IDLE=1800; : "${MACHINE_FOLDER:?MACHINE_FOLDER must name a folder on this machine}" ;;
 local) echo "SKIP local — needs a lean backend on :4000 over plain HTTP; :4000 is the live HTTPS bridge (a second one would touch the live stack)"; exit 0 ;;
 # pty: the local terminal (devil verdict 2026-10-31, C1-C8); the API exists before sign-in.
-pty) ENTRY=pty-entry.sh; LIMITS="--timeout 600 --idle 300" ;;
+pty) ENTRY=pty-entry.sh; TIMEOUT=600; IDLE=300 ;;
 # terminal: VS Code's terminal page in the panel's frame (ADR 0038, amendment A1-A6).
-terminal) ENTRY=pty-entry.sh; SMOKE_SCRIPT=terminal-page-smoke.mjs; LIMITS="--timeout 600 --idle 300" ;;
-native) echo "SKIP native — needs native-runtime/ from build-native.sh (embedded postgres+gotrue, heavy); not built here"; exit 0 ;;
+terminal) ENTRY=pty-entry.sh; SMOKE_SCRIPT=terminal-page-smoke.mjs; TIMEOUT=600; IDLE=300 ;;
+native) echo "SKIP native — this Playwright smoke does not run it; use test/smoke/native-smoke.sh (own network namespace, RAM budget)"; exit 0 ;;
 *) echo "usage: $0 full|local|native|machine|pty|terminal" >&2; exit 2 ;;
 esac
 
@@ -35,7 +35,7 @@ if [ "$EDITION" = pty ] || [ "$EDITION" = terminal ]; then
 	mkdir -p "$OUT"
 	docker build -q -t "$IMG" "$HERE" >/dev/null
 	export E_DIR HERE REPO IMG OUT ENTRY SMOKE_SCRIPT
-	exec "$REPO/.claude/tools/watch.sh" $LIMITS -- sh "$HERE/docker-run.sh" 3</dev/null
+	exec "$REPO/.claude/tools/watch.sh" --timeout "$TIMEOUT" --idle "$IDLE" -- sh "$HERE/docker-run.sh" 3</dev/null
 fi
 # shellcheck source=/dev/null
 . "$REPO/scripts/lib/demo-login.sh"
@@ -58,7 +58,7 @@ export E_DIR HERE REPO IMG OUT DEMO_LOGIN_EMAIL ENTRY MACHINE_FOLDER
 # keeps only the owner's devices. Unset, the sign-in stays until it expires.
 started="$(date -u +%Y-%m-%dT%H:%M)"
 rc=0
-"$REPO/.claude/tools/watch.sh" $LIMITS -- sh "$HERE/docker-run.sh" || rc=$?
+"$REPO/.claude/tools/watch.sh" --timeout "$TIMEOUT" --idle "$IDLE" -- sh "$HERE/docker-run.sh" || rc=$?
 if [ -n "${SMOKE_API_URL:-}" ]; then
 	bash "$REPO/scripts/revoke-automation-sessions.sh" --api "$SMOKE_API_URL" \
 		--env-file "${SMOKE_ENV_FILE:-$REPO/.env.local}" --since "$started" --apply || rc=${rc:-1}
