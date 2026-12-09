@@ -1,0 +1,87 @@
+// The files-only Local edition, in the real Electron app (groot ADR 0092), run by
+// `native-smoke.sh files`: the owner is signed in by the handoff with no form, a page made
+// through the app's own origin becomes a .omd file, a hand edit of that file is what the app
+// reads back, nothing listens on TCP, and the whole package stays in the RAM budget.
+// Caveat: the page is created through the app's /api from inside the page (the real origin
+// and headers), not by clicking the sidebar; the UI check is that the sidebar then lists it.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { cdp, pageTarget, pick, report, sleep } from "./smoke-cdp.mjs";
+
+const OUT = process.env.SMOKE_OUT || "/out";
+const TITLE = "Smoke page";
+const verdicts = [];
+const verdict = (ok, name, evidence) => verdicts.push(`${ok ? "PASS" : "FAIL"} ${name} — ${evidence}`);
+
+const target = await pageTarget();
+const c = cdp(target.webSocketDebuggerUrl);
+await c.ready;
+await c.send("Runtime.enable"); await c.send("Log.enable"); await c.send("Network.enable"); await c.send("Page.enable");
+await sleep(8000);
+const evaluate = async (expression) => (await c.send("Runtime.evaluate", { awaitPromise: true, returnByValue: true, expression })).result?.result?.value;
+
+// The handoff was spent on the first load, before this driver attached: the page must hold a session.
+const api = await evaluate(`(async () => {
+  const token = Object.values(localStorage).join(" ").match(/osionos_v1\\.[\\w-]+\\.[\\w-]+/)?.[0];
+  if (!token) {
+    const probe = await fetch("/api/auth/bridge/consume", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    return { error: "no session in the page; consume probe " + probe.status + " " + (await probe.text()) };
+  }
+  const h = { authorization: "Bearer " + token, "content-type": "application/json" };
+  const call = async (method, path, body) => {
+    const r = await fetch(path, { method, headers: h, body: body && JSON.stringify(body) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  };
+  const ws = await call("GET", "/api/workspaces");
+  const workspaceId = ws.body?.[0]?._id;
+  const localFolder = ws.body?.[0]?.settings?.localFolder;
+  const made = await call("POST", "/api/pages", { workspaceId, title: ${JSON.stringify(TITLE)}, content: [{ id: "b1", type: "paragraph", content: "written by the app" }] });
+  const noOrigin = await fetch("/api/pages", { method: "POST", headers: { ...h, "content-type": "text/plain" }, body: "{}" });
+  return { workspaces: ws.status, workspaceId, localFolder, created: made.status, pageId: made.body?._id, textPlain: noOrigin.status, token };
+})()`);
+verdict(api?.workspaces === 200 && Boolean(api?.workspaceId), "signed-in-by-handoff", `workspaces ${api?.workspaces} ${api?.error || ""}`);
+verdict(api?.created === 201, "page-created-from-the-app", `POST /api/pages ${api?.created}`);
+verdict(api?.textPlain === 415, "json-only-writes", `text/plain POST ${api?.textPlain}`);
+
+const workspaceDir = String(api?.localFolder || "");
+const file = join(workspaceDir, `${TITLE}.omd`);
+const onDisk = existsSync(file) ? readFileSync(file, "utf8") : "";
+verdict(onDisk.includes(`id: ${JSON.stringify(api?.pageId)}`) && onDisk.includes("written by the app"), "page-is-a-file", `${file} exists=${existsSync(file)} folder=${workspaceDir}`);
+
+writeFileSync(file, onDisk.replace("written by the app", "edited in another editor"));
+const reread = await evaluate(`(async () => {
+  const r = await fetch("/api/pages/${api?.pageId}", { headers: { authorization: "Bearer ${api?.token}" } });
+  return (await r.json()).content?.[0]?.content;
+})()`);
+verdict(reread === "edited in another editor", "outside-edit-read-back", String(reread));
+
+await c.send("Page.reload", { ignoreCache: true });
+await sleep(10000);
+const listed = await evaluate(`document.body.innerText.includes(${JSON.stringify(TITLE)})`);
+verdict(listed === true, "sidebar-lists-the-file", `after reload: ${listed}`);
+const shot = await c.send("Page.captureScreenshot", { format: "png" });
+writeFileSync(`${OUT}/files-screen.png`, Buffer.from(shot.result.data, "base64"));
+const mem = report("files edition, signed in, one page");
+
+// Every TCP listener in this container, except the debugging port this driver uses.
+const listeners = ["tcp", "tcp6"].flatMap((f) => { try { return readFileSync(`/proc/net/${f}`, "utf8").trim().split("\n").slice(1); } catch { return []; } })
+  .map((l) => l.trim().split(/\s+/)).filter((col) => col[3] === "0A").map((col) => col[1]).filter((a) => !a.endsWith(":2406"));
+verdict(listeners.length === 0, "no-tcp-listener", `${listeners.length} ${listeners.join(" ")}`);
+
+const lines = c.events.map(pick).filter(Boolean);
+// The text/plain probe above is refused on purpose; it is the one expected non-2xx.
+const errors = lines.filter((l) => /^(exception|console\.error|network failed|http )/.test(l) && l !== "http 415: app://osionos/api/pages");
+const csp = lines.filter((l) => /Content Security Policy|Content-Security-Policy/i.test(l));
+verdict(errors.length === 0, "errors", `${errors.length}`);
+verdict(csp.length === 0, "csp-violations", `${csp.length}`);
+const total = Number(/PACKAGE TOTAL\s+PSS\s+([\d.]+)/.exec(mem)?.[1] || Infinity);
+verdict(total <= Number(process.env.NATIVE_SMOKE_BUDGET_MIB || 800), "ram-budget", `${total} MiB`);
+
+const summary = [...verdicts, `errors:`, ...errors.slice(0, 40).map((l) => `  ${l}`), `csp:`, ...csp.slice(0, 20).map((l) => `  ${l}`), mem].join("\n");
+writeFileSync(`${OUT}/files-summary.txt`, summary);
+writeFileSync(`${OUT}/files-events.txt`, lines.join("\n"));
+console.log(summary);
+c.close();
+execFileSync("sh", ["-c", "kill -TERM $(pgrep -f 'electron/dist/electron' | head -1) 2>/dev/null || true"]);
+process.exit(verdicts.some((v) => v.startsWith("FAIL")) ? 1 : 0);

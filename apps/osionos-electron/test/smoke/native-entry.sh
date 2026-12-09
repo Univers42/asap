@@ -5,7 +5,7 @@
 # SMOKE_SERVE_PORT serves a stand-in remote server on loopback for the profile smoke.
 set -euo pipefail
 cd /app
-ln -sfn /app/native-runtime /app/node_modules/electron/dist/resources/native-runtime
+[ -d /app/native-runtime ] && ln -sfn /app/native-runtime /app/node_modules/electron/dist/resources/native-runtime
 export HOME=/tmp/home && mkdir -p "$HOME/.config/osionos"
 if [ -n "${SMOKE_PROFILE:-}" ]; then printf '%s' "$SMOKE_PROFILE" >"$HOME/.config/osionos/profiles.json"; fi
 if [ -n "${SMOKE_SERVE_PORT:-}" ]; then node /smoke/native-profile-server.mjs "$SMOKE_SERVE_PORT" & fi
