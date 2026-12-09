@@ -3,7 +3,7 @@
 // store; the store's change log, not the event, says what changed, so the app's own writes
 // (already absorbed by the store) are never reported back, and a burst of events is one scan.
 // Caveat: fs.watch can drop events (network shares, some FUSE mounts, inotify watch limits on
-// Linux), so a full rescan also runs every `rescanMs`; a change there shows up within that
+// Linux), so a pass also runs every `rescanMs` (a stat pass: only changed files are read); a change there shows up within that
 // period instead of within `debounceMs`. Where recursive watching is refused, only the
 // periodic rescan runs.
 import { watch } from "node:fs";
@@ -22,14 +22,18 @@ export function watchWorkspace({ root, store, onChange, debounceMs = 150, rescan
     if (change.changed.length || change.removed.length) onChange(change);
   }
   const poke = () => { timer ??= setTimeout(flush, debounceMs); };
+  // RW3: an event marks the store stale at once, so a request before the debounced flush runs
+  // its own pass instead of answering from the cache.
+  const onEvent = () => { store.invalidate?.(); poke(); };
   let watcher = null;
   try {
-    watcher = watch(root, { recursive: true }, (_event, name) => { if (!name || !isBookkeeping(basename(String(name)))) poke(); });
-    watcher.on("error", (e) => { onError("[workspace-watch] watcher stopped; periodic rescan only", root, e); watcher.close(); });
+    watcher = watch(root, { recursive: true }, (_event, name) => { if (!name || !isBookkeeping(basename(String(name)))) onEvent(); });
+    watcher.on("error", (e) => { store.setWatched?.(false); onError("[workspace-watch] watcher stopped; periodic rescan only", root, e); watcher.close(); });
+    store.setWatched?.(true);
   } catch (e) { onError("[workspace-watch] no recursive watch; periodic rescan only", root, e); }
   const periodic = setInterval(poke, rescanMs);
   periodic.unref?.();
   return {
-    close() { watcher?.close(); clearInterval(periodic); clearTimeout(timer); },
+    close() { store.setWatched?.(false); watcher?.close(); clearInterval(periodic); clearTimeout(timer); },
   };
 }

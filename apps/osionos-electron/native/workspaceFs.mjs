@@ -127,11 +127,41 @@ export function pageIdOf(text) {
   } catch { return null; }
 }
 
+// A file's identity on disk for the incremental scan (ruling asap-local-rows RW2): any write,
+// rename-over, restored mtime or reused inode changes at least one of these fields.
+// Caveat: a filesystem that keeps no ctime and a 2 s mtime (FAT, exFAT, some network shares) can
+// hide a same-size edit made within the racy window; such a file is re-read on every pass until
+// its mtime is RACY_NS old, and an edit that also restores size and mtime is missed until the
+// file changes again or the app restarts.
+const RACY_NS = 2_000_000_000n;
+const keyOf = (st) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+
 // Every .omd under root (no dot-folders, no links followed). A page id found in several files
 // keeps them all (F3): a copied file or a sync "conflicted copy" is shown, never merged away.
-export function scanWorkspace(root) {
+// reuse(rel, key) returns the record a previous pass kept for an unchanged file, so only new or
+// changed files are read; derive(text) adds what the caller keeps of a file it did read. A file
+// modified within RACY_NS of the pass start gets key null, so the next pass reads it again.
+export function scanWorkspace(root, { reuse = () => null, derive = () => ({}) } = {}) {
   const byId = new Map();
   const withoutId = [];
+  const files = new Map();
+  const passStart = BigInt(Date.now()) * 1_000_000n;
+  const fileOf = (abs, rel) => {
+    let st;
+    try { st = statSync(abs, { bigint: true }); } catch (e) { if (e.code === "ENOENT") return null; throw e; }
+    const key = keyOf(st);
+    const kept = reuse(rel, key);
+    if (kept) return kept;
+    let page;
+    try { page = readPage(abs); } catch (e) {
+      if (e.code === "ENOENT") return null;
+      if (e.code !== "EPAGETOOBIG") throw e;
+      if (!warnedTooLarge.has(abs)) { warnedTooLarge.add(abs); console.warn(`[files] skipped: ${e.message}`); }
+      return null;
+    }
+    return { key: st.mtimeNs > passStart - RACY_NS ? null : key, hash: page.hash, id: pageIdOf(page.text),
+      mtime: new Date(Number(st.mtimeMs)).toISOString(), ...derive(page.text) };
+  };
   const walk = (dir, depth = 0) => {
     if (depth > MAX_DEPTH) return;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -140,23 +170,18 @@ export function scanWorkspace(root) {
       if (entry.isDirectory()) walk(abs, depth + 1);
       else if (entry.isFile() && entry.name.toLowerCase().endsWith(".omd")) {
         const rel = relative(root, abs).split(sep).join("/");
-        let page;
-        try { page = readPage(abs); } catch (e) {
-          if (e.code !== "EPAGETOOBIG") throw e;
-          if (!warnedTooLarge.has(abs)) { warnedTooLarge.add(abs); console.warn(`[files] skipped: ${e.message}`); }
-          continue;
-        }
-        const { text, hash } = page;
-        const id = pageIdOf(text);
-        if (!id) { withoutId.push(rel); continue; }
-        if (!byId.has(id)) byId.set(id, []);
-        byId.get(id).push({ rel, hash });
+        const file = fileOf(abs, rel);
+        if (!file) continue;
+        files.set(rel, file);
+        if (!file.id) { withoutId.push(rel); continue; }
+        if (!byId.has(file.id)) byId.set(file.id, []);
+        byId.get(file.id).push({ rel, hash: file.hash });
       }
     }
   };
   walk(resolve(root));
-  for (const files of byId.values()) files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
-  return { byId, withoutId, duplicates: [...byId].filter(([, files]) => files.length > 1).map(([id]) => id) };
+  for (const list of byId.values()) list.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  return { byId, withoutId, files, duplicates: [...byId].filter(([, list]) => list.length > 1).map(([id]) => id) };
 }
 
 // Temp files a killed write left behind (F1 keeps the target whole, not the folder clean).

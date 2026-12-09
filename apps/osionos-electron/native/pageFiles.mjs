@@ -1,14 +1,18 @@
 // One workspace folder answered as the bridge's page store (groot ADR 0092): every page is a
 // `.omd` file written by the app's own codec, a child page lives in `<Parent>/` beside
-// `<Parent>.omd`, and the folder is re-read (by content hash) before any answer is trusted.
+// `<Parent>.omd`. Between requests the store keeps each file's stat key, hash and summary
+// (pageSummary.mjs); a pass re-reads only files whose key changed, and while the folder watcher
+// is healthy with no event pending, no pass runs on the request path at all (ruling
+// asap-local-rows-ruling-2026-12-09, RW1-RW4).
 // Server-owned keys ride in the front matter next to the codec's: sort_order, archived_at,
 // updated_at, version. When Markdown cannot carry a page's blocks exactly, the blocks are kept
 // as `asap_content` with the hash of the body they belong to; an outside edit of that body
 // changes the hash and the edited Markdown wins.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { posix } from "node:path";
-import { ConflictError, MAX_DEPTH, hashOf, portableName, readPage, resolveInside, scanWorkspace, sweepTemps, uniqueName, writePage } from "./workspaceFs.mjs";
+import { ConflictError, hashOf, portableName, readPage, resolveInside, scanWorkspace, sweepTemps, uniqueName, writePage } from "./workspaceFs.mjs";
+import { parsePage, summaryOf } from "./pageSummary.mjs";
 
 export class ApiError extends Error {
   constructor(status, body) { super(body?.error || body?.code || `http ${status}`); this.status = status; this.body = body; }
@@ -28,39 +32,27 @@ function canonical(value) {
 const childDirOf = (rel) => rel.slice(0, -".omd".length);
 const parentRelOf = (rel) => (posix.dirname(rel) === "." ? null : `${posix.dirname(rel)}.omd`);
 
-// The exact block list a page was saved with, kept in its front matter: served only when it is a
-// well-formed block tree no deeper than MAX_DEPTH, with link fields cleaned as the Markdown path
-// cleans them (F13: a synced file is untrusted). Anything else falls back to the body.
-function isBlockList(list, depth = 0) {
-  return Array.isArray(list) && depth < MAX_DEPTH && list.every((b) => b !== null && typeof b === "object" && !Array.isArray(b)
-    && typeof b.id === "string" && typeof b.type === "string" && (b.children === undefined || isBlockList(b.children, depth + 1)));
-}
-
 export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = () => new Date().toISOString() }) {
   sweepTemps(root);
-  const parsedByHash = new Map(); // hash → {meta, page, content, body}: a re-scan re-parses only what changed
-  let entries = new Map();        // served id → {id, fileId, rel, hash}
+  let files = new Map();   // rel → {key, hash, id, mtime, meta, patch, todos}, from the last pass
+  let entries = new Map(); // served id → {id, fileId, rel, hash}
+  let byRel = new Map();   // rel → served id
   // F16: ids whose file changed or vanished since the last takeChanges(), whoever rescanned.
   // The app's own writes are absorbed where they happen (create, patch, remove), never reported.
   const changed = new Set(), removed = new Set();
   let primed = false;
-
-  function parse(text, hash) {
-    const cached = parsedByHash.get(hash);
-    if (cached) return cached;
-    const split = codec.splitFrontMatter(text);
-    const meta = split.meta || {};
-    const parsed = codec.fileToPage(text);
-    const keep = meta.asap_body_hash === hashOf(split.body) && isBlockList(meta.asap_content);
-    const value = { meta, patch: parsed.patch || {}, content: keep ? codec.sanitizeLinkBlockFields(meta.asap_content) : parsed.content, body: split.body };
-    parsedByHash.set(hash, value);
-    return value;
-  }
+  // RW3: watched = the folder watcher is running; fresh = no event arrived since the last pass.
+  // Caveat: an event the OS drops (inotify limits, network shares) leaves the store fresh but
+  // wrong until the periodic pass; a write on that page answers 409 (RW5), never overwrites.
+  let watched = false, fresh = false;
+  const ensureFresh = () => { if (!fresh) reconcile(); };
+  const derive = (text) => summaryOf(parsePage(codec, text));
 
   // F3: a page id found in several files keeps every file; the extras are served under their
   // own ids so both stay visible, and their own file keeps the id it was written with.
   function reconcile() {
-    const scan = scanWorkspace(root);
+    const scan = scanWorkspace(root, { derive, reuse: (rel, key) => { const f = files.get(rel); return f?.key === key ? f : null; } });
+    files = scan.files;
     const next = new Map();
     for (const [fileId, files] of scan.byId) {
       files.forEach((file, i) => {
@@ -75,6 +67,8 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
     }
     primed = true;
     entries = next;
+    byRel = new Map([...entries.values()].map((e) => [e.rel, e.id]));
+    fresh = watched;
     return { pages: entries.size, duplicates: scan.duplicates };
   }
 
@@ -86,8 +80,10 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
     const id = randomUUID();
     const title = split.meta?.title ?? posix.basename(childDirOf(rel));
     try {
-      const written = writePage(abs, codec.joinFrontMatter({ ...(split.meta || {}), id, title }, split.body), { expectHash: hash });
+      const adopted = codec.joinFrontMatter({ ...(split.meta || {}), id, title }, split.body);
+      const written = writePage(abs, adopted, { expectHash: hash });
       into.set(id, { id, fileId: id, rel, hash: written });
+      files.set(rel, { ...files.get(rel), key: null, hash: written, id, ...derive(adopted) });
     } catch (e) { if (!(e instanceof ConflictError)) throw e; }
   }
 
@@ -97,12 +93,31 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
     return entry;
   }
 
-  function relToId() { return new Map([...entries.values()].map((e) => [e.rel, e.id])); }
+  // The app's own write: the store learns it here, without a pass. key null makes the next pass
+  // read the file once more, so the stat key it keeps is the one after this write.
+  function absorb(entry, text, hash) {
+    entry.hash = hash;
+    entries.set(entry.id, entry);
+    byRel.set(entry.rel, entry.id);
+    files.set(entry.rel, { key: null, hash, id: entry.fileId, mtime: now(), ...derive(text) });
+  }
 
-  function pageOf(entry, withContent, byRel = relToId()) {
+  // The file as it is on disk now, parsed whole (get, patch, search).
+  function readFull(entry) {
     const { text, hash } = readPage(resolveInside(root, entry.rel));
-    if (hash !== entry.hash) entry.hash = hash;
-    const { meta, patch, content } = parse(text, hash);
+    return { text, hash, ...parsePage(codec, text) };
+  }
+
+  // A change no pass has seen (a dropped event): serve it, report it, stop trusting the cache.
+  function missed(entry, full) {
+    absorb(entry, full.text, full.hash);
+    changed.add(entry.id);
+    fresh = false;
+  }
+
+  function pageOf(entry, full = null) {
+    const file = files.get(entry.rel);
+    const { meta, patch } = full ?? file;
     const parentRel = parentRelOf(entry.rel);
     const page = {
       _id: entry.id, title: "Untitled", workspaceId, ownerId, visibility: "private", collaborators: [],
@@ -110,11 +125,18 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       sortOrder: Number.isFinite(meta.sort_order) ? meta.sort_order : 0, databaseId: null,
       archivedAt: typeof meta.archived_at === "string" ? meta.archived_at : null,
       properties: [], isTemplate: false, isDefaultTemplate: false, recurrence: null, ...patch,
-      updatedAt: typeof meta.updated_at === "string" ? meta.updated_at : statSync(resolveInside(root, entry.rel)).mtime.toISOString(),
+      updatedAt: typeof meta.updated_at === "string" ? meta.updated_at : file?.mtime ?? now(),
       contentVersion: Number.isInteger(meta.version) ? meta.version : 0,
     };
-    if (withContent) page.content = content ?? [];
+    if (full) page.content = full.content ?? [];
     return page;
+  }
+
+  function getPage(id) {
+    const entry = entryOf(id);
+    const full = readFull(entry);
+    if (full.hash !== entry.hash) missed(entry, full);
+    return pageOf(entry, full);
   }
 
   // The codec writes what Markdown can hold; asap_content keeps the rest (see the header).
@@ -155,26 +177,28 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
   }
 
   function isUnder(id, ancestorId) {
-    const byRel = relToId();
     for (let rel = entryOf(id).rel; rel; rel = parentRelOf(rel)) if (byRel.get(rel) === ancestorId) return true;
     return false;
   }
 
   return {
     reconcile,
+    // The folder watcher's half of RW3 (workspaceWatch.mjs).
+    setWatched(on) { watched = on; if (!on) fresh = false; },
+    invalidate() { fresh = false; },
     takeChanges() {
       const out = { changed: [...changed], removed: [...removed] };
       changed.clear(); removed.clear();
       return out;
     },
-    list() { reconcile(); const byRel = relToId(); return [...entries.values()].map((e) => pageOf(e, false, byRel)); },
-    get(id) { reconcile(); return pageOf(entryOf(id), true); },
+    list() { ensureFresh(); return [...entries.values()].map((e) => pageOf(e)); },
+    get(id) { ensureFresh(); return getPage(id); },
 
     create(body = {}) {
-      reconcile();
+      ensureFresh();
       const id = typeof body.id === "string" && body.id ? body.id : randomUUID();
       if (entries.has(id)) {
-        const existing = pageOf(entryOf(id), true);
+        const existing = getPage(id);
         if (existing.title === (body.title ?? existing.title) && existing.parentPageId === (body.parentPageId ?? null)) return { status: 200, page: existing };
         throw new ApiError(409, { error: "id_conflict" });
       }
@@ -183,16 +207,23 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
         sortOrder: 0, updatedAt: now(), contentVersion: 0 };
       for (const key of PAGE_FIELDS) if (body[key] !== undefined && key !== "title") page[key] = body[key];
       const rel = joinRel(dir, uniqueName(portableName(page.title), ".omd", siblingsIn(dir)));
-      writePage(resolveInside(root, rel), fileTextOf(page, id), { expectHash: null });
-      reconcile();
-      changed.delete(id);
-      return { status: 201, page: pageOf(entryOf(id), true) };
+      const text = fileTextOf(page, id);
+      absorb({ id, fileId: id, rel }, text, writePage(resolveInside(root, rel), text, { expectHash: null }));
+      return { status: 201, page: getPage(id) };
     },
 
+    // RW5: the write's compare-and-swap is against the file on disk; a file that differs from what
+    // the store last served is a conflict even before the write, so a missed event never lets a
+    // patch replace an outside edit.
     patch(id, body = {}) {
-      reconcile();
+      ensureFresh();
       const entry = entryOf(id);
-      const page = pageOf(entry, true);
+      const full = readFull(entry);
+      if (full.hash !== entry.hash) {
+        missed(entry, full);
+        throw new ApiError(409, { code: "version_conflict", details: { version: pageOf(entry, full).contentVersion, content: full.content ?? [] } });
+      }
+      const page = pageOf(entry, full);
       if (body.content !== undefined) {
         if (!Array.isArray(body.content)) throw new ApiError(400, { error: "content_not_array" });
         if (body.baseVersion !== undefined && body.baseVersion !== page.contentVersion) {
@@ -208,20 +239,21 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       } else if (body.title !== undefined) relocate(entry, posix.dirname(entry.rel) === "." ? "" : posix.dirname(entry.rel), page.title);
       page.updatedAt = now();
       const moved = entries.get(entry.id) ?? entry;
+      const text = fileTextOf(page, moved.fileId);
       try {
-        moved.hash = writePage(resolveInside(root, moved.rel), fileTextOf(page, moved.fileId), { expectHash: moved.hash });
+        absorb(moved, text, writePage(resolveInside(root, moved.rel), text, { expectHash: moved.hash }));
       } catch (e) {
         if (!(e instanceof ConflictError)) throw e;
         reconcile();
-        const fresh = pageOf(entryOf(id), true);
-        throw new ApiError(409, { code: "version_conflict", details: { version: fresh.contentVersion, content: fresh.content } });
+        const current = getPage(id);
+        throw new ApiError(409, { code: "version_conflict", details: { version: current.contentVersion, content: current.content } });
       }
       return { ok: true, updatedAt: page.updatedAt, version: page.contentVersion };
     },
 
     // F4: the OS trash, never a hidden folder: the owner restores from where they always do.
     async remove(id) {
-      reconcile();
+      ensureFresh();
       const entry = entryOf(id);
       const deletedIds = [...entries.values()].filter((e) => e.id === entry.id || isUnder(e.id, entry.id)).map((e) => e.id);
       const kids = resolveInside(root, childDirOf(entry.rel));
@@ -232,22 +264,16 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       return { ok: true, deletedIds };
     },
 
-    // The owner's to_do blocks, nested ones included, as the bridge's osionos_tasks rows
-    // (models/osionos-tasks-migration.sql): a non-boolean `checked` is false, a bad dueAt null.
+    // The owner's to_do blocks as the bridge's osionos_tasks rows, from the summaries (RW11).
     tasks() {
-      reconcile();
+      ensureFresh();
       const rows = [];
-      const walk = (blocks, page, depth = 0) => {
-        if (depth > MAX_DEPTH) return;
-        for (const b of Array.isArray(blocks) ? blocks : []) {
-          if (b?.type === "to_do" && b.id) {
-            const due = typeof b.dueAt === "string" && !Number.isNaN(Date.parse(b.dueAt)) ? new Date(b.dueAt).toISOString() : null;
-            rows.push({ page_id: page._id, block_id: b.id, workspace_id: workspaceId, content: typeof b.content === "string" ? b.content : "", checked: b.checked === true, due_at: due, updated_at: page.updatedAt });
-          }
-          walk(b?.children, page, depth + 1);
-        }
-      };
-      for (const entry of entries.values()) { const page = pageOf(entry, true); walk(page.content, page); }
+      for (const entry of entries.values()) {
+        const { todos } = files.get(entry.rel);
+        if (!todos.length) continue;
+        const { updatedAt } = pageOf(entry);
+        for (const t of todos) rows.push({ page_id: entry.id, block_id: t.block_id, workspace_id: workspaceId, content: t.content, checked: t.checked, due_at: t.due_at, updated_at: updatedAt });
+      }
       return rows;
     },
 
@@ -256,12 +282,12 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
     search(q, limit = 12) {
       const needle = String(q ?? "").trim().toLowerCase();
       if (!needle) return [];
-      reconcile();
-      const byRel = relToId();
+      ensureFresh();
       const hits = [];
       for (const entry of entries.values()) {
-        const page = pageOf(entry, true, byRel);
-        const body = parsedByHash.get(entry.hash)?.body ?? "";
+        const full = readFull(entry);
+        const page = pageOf(entry, full);
+        const body = full.body ?? "";
         const at = body.toLowerCase().indexOf(needle);
         if (!String(page.title).toLowerCase().includes(needle) && at === -1) continue;
         hits.push(at === -1 ? page : { ...page, snippet: body.slice(Math.max(0, at - 40), at + needle.length + 40).replace(/\s+/g, " ").trim() });
