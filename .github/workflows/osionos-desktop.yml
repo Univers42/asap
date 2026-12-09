@@ -1,0 +1,71 @@
+name: osionos desktop
+
+# The desktop shell's node:test suite (apps/osionos-electron/test) on Linux, macOS and Windows:
+# the files-only Local edition (ADR 0092) reads and writes the owner's folder, so path, watcher
+# and permission behaviour is per OS. The suite needs the app's own .omd codec, bundled from the
+# pinned app source and its two nested packages the codec imports; nothing else is checked out.
+# Caveat: unit and contract tests only. The Electron smoke (test/smoke) runs in Docker on Linux;
+# a window on macOS or Windows is not driven here.
+
+on:
+  push:
+    branches: [develop, main]
+    paths:
+      - ".github/workflows/osionos-desktop.yml"
+      - "apps/osionos-electron/**"
+      - "apps/osionos/app"
+  pull_request:
+    paths:
+      - ".github/workflows/osionos-desktop.yml"
+      - "apps/osionos-electron/**"
+      - "apps/osionos/app"
+  workflow_dispatch:
+
+concurrency:
+  group: osionos-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Submodules over anonymous HTTPS
+        run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+
+      - name: The app at its pin, and the two packages the codec imports
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 apps/osionos/app
+          git -C apps/osionos/app submodule update --init --depth 1 packages/markdown-engine packages/osionos-ui
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: Bundle the .omd codec
+        working-directory: apps/osionos-electron
+        run: |
+          set -euo pipefail
+          deps="$RUNNER_TEMP/codec-deps"
+          npm i --prefix "$deps" --no-save --no-audit --no-fund esbuild@0.25.10 zod@4
+          CODEC_DEPS="$deps" node native/build-codec.mjs
+
+      - name: node --test
+        working-directory: apps/osionos-electron
+        run: node --test test/*.test.js
