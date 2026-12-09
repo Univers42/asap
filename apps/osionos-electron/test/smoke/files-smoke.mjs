@@ -81,6 +81,40 @@ const shot = await c.send("Page.captureScreenshot", { format: "png" });
 writeFileSync(`${OUT}/files-screen.png`, Buffer.from(shot.result.data, "base64"));
 const mem = TOUR ? "[mem] not measured on a host tour" : report("files edition, signed in, one page");
 
+// The terminal (F14 T1-T5): the app's page holds no pty and cannot open the terminal's origin;
+// Ctrl+Shift+X opens its own window, whose shell answers.
+// Caveat: the command is typed with CDP Input.insertText into the focused terminal, then one CDP Enter key.
+const appSide = await evaluate(`({ pty: typeof window.osionosDesktop?.pty, terminal: typeof window.osionosTerminal, opened: window.open("app://terminal/index.html") === null })`);
+verdict(appSide?.pty === "undefined" && appSide?.terminal === "undefined", "app-has-no-pty", JSON.stringify(appSide));
+verdict(appSide?.opened === true, "app-cannot-open-terminal", JSON.stringify(appSide));
+let termEvents = [];
+if (TOUR) verdicts.push("SKIP terminal-window — needs xdotool, Linux container only");
+else {
+  execFileSync("xdotool", ["key", "ctrl+shift+x"]);
+  let tt = null;
+  for (let i = 0; i < 40 && !tt; i++, await sleep(500)) tt = (await (await fetch("http://127.0.0.1:9222/json")).json()).find((x) => x.type === "page" && x.url.startsWith("app://terminal/"));
+  verdict(Boolean(tt), "shortcut-opens-terminal", tt ? tt.url : "no app://terminal window in 20 s");
+  if (tt) {
+    const t = cdp(tt.webSocketDebuggerUrl);
+    await t.ready;
+    await t.send("Runtime.enable"); await t.send("Log.enable"); await t.send("Network.enable");
+    const inTerm = async (expression) => (await t.send("Runtime.evaluate", { awaitPromise: true, returnByValue: true, expression })).result?.result?.value;
+    const rows = () => inTerm(`[...document.querySelectorAll(".xterm-rows")].map((r) => r.innerText).join("\\n")`);
+    for (let i = 0; i < 30 && !(await inTerm(`Boolean(document.querySelector(".xterm-helper-textarea"))`)); i++) await sleep(500);
+    await inTerm(`document.querySelector(".xterm-helper-textarea")?.focus()`);
+    await sleep(1500);
+    await t.send("Input.insertText", { text: "echo smoke-$((6*7))" });
+    for (const type of ["keyDown", "keyUp"]) await t.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : undefined });
+    let out = "";
+    for (let i = 0; i < 20 && !out.includes("smoke-42"); i++, await sleep(500)) out = String(await rows());
+    verdict(out.includes("smoke-42"), "terminal-shell-answers", out.includes("smoke-42") ? "smoke-42 echoed" : `rows: ${out.slice(-200)}`);
+    const fetched = await inTerm(`fetch("app://osionos/api/workspaces").then(() => "fetched", (e) => "refused")`);
+    verdict(fetched === "refused", "terminal-cannot-fetch", String(fetched));
+    termEvents = t.events.map(pick).filter(Boolean);
+    t.close();
+  }
+}
+
 // Every TCP listener in this container, except the debugging port this driver uses.
 const listeners = ["tcp", "tcp6"].flatMap((f) => { try { return readFileSync(`/proc/net/${f}`, "utf8").trim().split("\n").slice(1); } catch { return []; } })
   .map((l) => l.trim().split(/\s+/)).filter((col) => col[3] === "0A").map((col) => col[1]).filter((a) => !a.endsWith(":2406"));
@@ -89,6 +123,10 @@ if (TOUR) verdicts.push("SKIP no-tcp-listener — host tour, not a container"); 
 const lines = c.events.map(pick).filter(Boolean);
 // The text/plain probe above is refused on purpose; it is the one expected non-2xx.
 const errors = lines.filter((l) => /^(exception|console\.error|network failed|http )/.test(l) && l !== "http 415: app://osionos/api/pages");
+// The terminal's one deliberate fetch is refused by its CSP (connect-src 'none'): that line is expected.
+const termCsp = termEvents.filter((l) => /Content Security Policy|Content-Security-Policy/i.test(l) && !l.includes("app://osionos/api/workspaces"));
+const termErrors = termEvents.filter((l) => /^(exception|console\.error)/.test(l) && !l.includes("app://osionos/api/workspaces"));
+verdict(termErrors.length === 0 && termCsp.length === 0, "terminal-errors-and-csp", `${termErrors.length} errors, ${termCsp.length} csp: ${[...termErrors, ...termCsp].slice(0, 5).join(" | ")}`);
 const csp = lines.filter((l) => /Content Security Policy|Content-Security-Policy/i.test(l));
 verdict(errors.length === 0, "errors", `${errors.length}`);
 verdict(csp.length === 0, "csp-violations", `${csp.length}`);
