@@ -177,7 +177,37 @@ describe("pages as files", () => {
     assert.equal(hits.length, 1);
     assert.match(hits[0].snippet, /tomato/);
     assert.deepEqual(await call("GET", "/api/chat/rooms"), { status: 404, body: { error: "not_served" } });
-    assert.deepEqual((await call("GET", "/api/capabilities")).body, { capabilities: { recs: false, publish: false, mediaSign: false } });
+    assert.deepEqual((await call("GET", "/api/capabilities")).body, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: false } });
+  });
+
+  it("answers the owner's pages and to-dos as the bridge's self-data rows", async () => {
+    const { call, signIn, registry } = rig();
+    await signIn();
+    const workspaceId = registry.list()[0]._id;
+    const todo = (id, content, extra = {}) => ({ id, type: "to_do", content, ...extra });
+    const made = (await call("POST", "/api/pages", { workspaceId, title: "Errands", content: [
+      todo("t1", "buy bread", { checked: true, dueAt: "2026-12-10" }),
+      para("p1", "notes", { children: [todo("t2", "call the bank", { dueAt: "not a date" })] }),
+    ] })).body;
+    const tasks = (await call("GET", "/api/account/self-data/my-tasks")).body;
+    assert.deepEqual([tasks.ok, tasks.source, tasks.truncated], [true, "my-tasks", false]);
+    assert.deepEqual(tasks.columns, ["page_id", "block_id", "workspace_id", "content", "checked", "due_at", "updated_at"]);
+    assert.deepEqual(tasks.rows.map((r) => [r.page_id, r.block_id, r.workspace_id, r.content, r.checked, r.due_at]), [
+      [made._id, "t1", workspaceId, "buy bread", true, "2026-12-10T00:00:00.000Z"],
+      [made._id, "t2", workspaceId, "call the bank", false, null],
+    ]);
+    const pages = (await call("GET", "/api/account/self-data/my-pages")).body;
+    assert.equal(pages.rows.length, 1);
+    assert.deepEqual(Object.keys(pages.rows[0]), pages.columns);
+    assert.equal(pages.rows[0].id, made._id);
+    const open = (await call("GET", "/api/tasks?due=all")).body;
+    assert.deepEqual(open, { ok: true, tasks: [{ pageId: made._id, blockId: "t2", workspaceId, content: "call the bank", checked: false, dueAt: null }] });
+    assert.deepEqual((await call("GET", "/api/tasks?due=week")).body.tasks, []);
+    const workspaces = (await call("GET", "/api/account/self-data/my-workspaces")).body;
+    assert.deepEqual(workspaces.rows.map((r) => [Object.keys(r), r.role]), [[workspaces.columns, "owner"]]);
+    assert.deepEqual((await call("GET", "/api/account/self-data/my-connections")).body.rows, []);
+    assert.deepEqual(await call("GET", "/api/account/self-data/my-followers"), { status: 404, body: { error: "unknown_self_source", message: "This data source does not exist." } });
+    assert.equal((await call("GET", "/api/account/self-data/__proto__")).status, 404);
   });
 });
 

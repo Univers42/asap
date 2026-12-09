@@ -25,7 +25,7 @@ export function openRegistry({ configPath, base, ownerId, codec, trash }) {
 
   function asWorkspace(w) {
     return { _id: w.id, id: w.id, name: w.name, slug: w.slug, ownerId: config.ownerId, plan: "local",
-      settings: { localFolder: w.dir }, role: "owner", permissions: ["*"], createdAt: w.createdAt, updatedAt: w.createdAt };
+      settings: { localFolder: w.dir, plan: "local" }, role: "owner", permissions: ["*"], createdAt: w.createdAt, updatedAt: w.createdAt };
   }
 
   const registry = {

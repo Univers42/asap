@@ -61,6 +61,11 @@ await sleep(10000);
 const listed = await evaluate(`document.body.innerText.includes(${JSON.stringify(TITLE)})`);
 verdict(listed === true, "sidebar-lists-the-file", `after reload: ${listed}`);
 
+// F8: one owner, no server: nothing offers sharing, people or a cloud sign-in.
+const CLOUD_ONLY = ["Invite members", "Nothing shared yet", "Connect to see your tasks", "Ask an agent"];
+const shown = await evaluate(`[...${JSON.stringify(CLOUD_ONLY)}.filter((t) => document.body.innerText.includes(t)), ...['[data-testid="machine-chip"]', "[data-osio-dock]"].filter((sel) => document.querySelector(sel))]`);
+verdict(Array.isArray(shown) && shown.length === 0, "single-owner-ui", `shown: ${JSON.stringify(shown)}`);
+
 // F16: a file dropped in by another program shows up in the open window, no reload.
 const DROPPED = "Dropped in by another program";
 writeFileSync(join(workspaceDir, `${DROPPED}.omd`), `# ${DROPPED}\n\nfrom outside\n`);

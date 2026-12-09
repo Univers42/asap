@@ -101,7 +101,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       parentPageId: parentRel ? byRel.get(parentRel) ?? null : null,
       sortOrder: Number.isFinite(meta.sort_order) ? meta.sort_order : 0, databaseId: null,
       archivedAt: typeof meta.archived_at === "string" ? meta.archived_at : null,
-      properties: [], isTemplate: false, isDefaultTemplate: false, ...patch,
+      properties: [], isTemplate: false, isDefaultTemplate: false, recurrence: null, ...patch,
       updatedAt: typeof meta.updated_at === "string" ? meta.updated_at : statSync(resolveInside(root, entry.rel)).mtime.toISOString(),
       contentVersion: Number.isInteger(meta.version) ? meta.version : 0,
     };
@@ -224,6 +224,24 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       return { ok: true, deletedIds };
     },
 
+    // The owner's to_do blocks, nested ones included, as the bridge's osionos_tasks rows
+    // (models/osionos-tasks-migration.sql): a non-boolean `checked` is false, a bad dueAt null.
+    tasks() {
+      reconcile();
+      const rows = [];
+      const walk = (blocks, page) => {
+        for (const b of Array.isArray(blocks) ? blocks : []) {
+          if (b?.type === "to_do" && b.id) {
+            const due = typeof b.dueAt === "string" && !Number.isNaN(Date.parse(b.dueAt)) ? new Date(b.dueAt).toISOString() : null;
+            rows.push({ page_id: page._id, block_id: b.id, workspace_id: workspaceId, content: typeof b.content === "string" ? b.content : "", checked: b.checked === true, due_at: due, updated_at: page.updatedAt });
+          }
+          walk(b?.children, page);
+        }
+      };
+      for (const entry of entries.values()) { const page = pageOf(entry, true); walk(page.content, page); }
+      return rows;
+    },
+
     // Caveat: a linear scan of every page's title and Markdown body: fine for thousands of
     // pages, not for 100 000 (the `.asap/` index is the upgrade, ADR 0092 Open).
     search(q, limit = 12) {
@@ -233,7 +251,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       const byRel = relToId();
       const hits = [];
       for (const entry of entries.values()) {
-        const page = pageOf(entry, false, byRel);
+        const page = pageOf(entry, true, byRel);
         const body = parsedByHash.get(entry.hash)?.body ?? "";
         const at = body.toLowerCase().indexOf(needle);
         if (!String(page.title).toLowerCase().includes(needle) && at === -1) continue;

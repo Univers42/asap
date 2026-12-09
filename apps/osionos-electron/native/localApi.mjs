@@ -15,6 +15,44 @@ async function bodyOf(request) {
   try { return JSON.parse(text); } catch { throw new ApiError(400, { error: "invalid_json" }); }
 }
 
+// The bridge's self-data answer (scripts/bridge-self-data.mjs): the allowlisted columns, newest
+// first, at most ROW_LIMIT rows with `truncated` when more exist. Only the sources an owner has
+// without a server exist here: their pages, to-dos and workspaces, and an empty list of the people
+// they are connected with (one owner, nobody else). Any other answers as the bridge's unknown one.
+const ROW_LIMIT = 200;
+const pageRow = (p) => ({ id: p._id, title: p.title ?? "", icon: p.icon ?? null, cover: p.cover ?? null, surface: p.surface ?? null, visibility: p.visibility, database_id: p.databaseId ?? null, parent_page_id: p.parentPageId ?? null, created_at: p.createdAt ?? null, updated_at: p.updatedAt, archived_at: p.archivedAt ?? null });
+const workspaceRow = (w) => ({ workspace_id: w._id, role: w.role, permissions: w.permissions, id: w._id, name: w.name, slug: w.slug, created_at: w.createdAt, updated_at: w.updatedAt });
+const SELF_SOURCES = {
+  "my-pages": { columns: ["id", "title", "icon", "cover", "surface", "visibility", "database_id", "parent_page_id", "created_at", "updated_at", "archived_at"], rows: (r) => r.stores().flatMap((s) => s.list().map(pageRow)) },
+  "my-tasks": { columns: ["page_id", "block_id", "workspace_id", "content", "checked", "due_at", "updated_at"], rows: (r) => r.stores().flatMap((s) => s.tasks()) },
+  "my-workspaces": { columns: ["workspace_id", "role", "permissions", "id", "name", "slug", "created_at", "updated_at"], rows: (r) => r.list().map(workspaceRow) },
+  "my-connections": { columns: ["id", "requester_id", "addressee_id", "status", "source", "created_at", "responded_at", "direction", "peer"], rows: () => [] },
+};
+
+function selfData(source, registry) {
+  const known = Object.hasOwn(SELF_SOURCES, source) ? SELF_SOURCES[source] : null;
+  if (!known) throw new ApiError(404, { error: "unknown_self_source", message: "This data source does not exist." });
+  const rows = known.rows(registry).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+  return { ok: true, source, columns: known.columns, rows: rows.slice(0, ROW_LIMIT), truncated: rows.length > ROW_LIMIT };
+}
+
+// The bridge's GET /api/tasks (scripts/bridge-tasks.mjs): open tasks, soonest due first,
+// undated last, at most 500, narrowed by ?due=overdue|today|week.
+const HOUR = 3600 * 1000;
+function openTasks(stores, due, now = Date.now()) {
+  const before = { overdue: now, today: now + 24 * HOUR, week: now + 7 * 24 * HOUR }[due];
+  const dueMs = (t) => (t.due_at ? Date.parse(t.due_at) : Infinity);
+  return stores.flatMap((s) => s.tasks())
+    .filter((t) => !t.checked && (before === undefined || (t.due_at !== null && (due === "overdue" ? dueMs(t) < before : dueMs(t) <= before))))
+    .sort((a, b) => dueMs(a) - dueMs(b)).slice(0, 500)
+    .map((t) => ({ pageId: t.page_id, blockId: t.block_id, workspaceId: t.workspace_id, content: t.content, checked: t.checked, dueAt: t.due_at }));
+}
+
+const PATTERNS = [
+  ["/api/pages/:id", /^\/api\/pages\/([^/]+)$/],
+  ["/api/account/self-data/:source", /^\/api\/account\/self-data\/([^/]+)$/],
+];
+
 export function createLocalApi({ session, registry }) {
   function storeOf(workspaceId) {
     const store = registry.store(String(workspaceId ?? ""));
@@ -42,14 +80,14 @@ export function createLocalApi({ session, registry }) {
     "POST /api/auth/bridge/logout": (req) => { session.logout(req.headers.get("authorization")); return new Response(null, { status: 204 }); },
     "POST /api/auth/login": () => json(403, { error: "local_owner_only" }),
     "POST /api/auth/register": () => json(403, { error: "local_owner_only" }),
-    "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false } }),
+    "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: false } }),
   };
 
   const signedIn = {
     "GET /api/workspaces": () => json(200, registry.list()),
     "POST /api/workspaces": async (req) => json(200, registry.create(await bodyOf(req))),
-    "GET /api/favorites": () => json(200, { pageIds: [] }),
-    "GET /api/chat/unread": () => json(200, { counts: {} }),
+    "GET /api/favorites": () => json(200, { ok: true, pageIds: [] }),
+    "GET /api/chat/unread": () => json(200, { ok: true, counts: {}, total: 0 }),
     "GET /api/pages/all": (req, url) => json(200, storeOf(url.searchParams.get("workspaceId")).list()),
     "GET /api/pages/search": (req, url) => {
       const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 12, 1), 50);
@@ -60,6 +98,8 @@ export function createLocalApi({ session, registry }) {
       const { status, page } = storeOf(body.workspaceId).create(body);
       return json(status, page);
     },
+    "GET /api/tasks": (req, url) => json(200, { ok: true, tasks: openTasks(registry.stores(), url.searchParams.get("due") || "all") }),
+    "GET /api/account/self-data/:source": (req, url, source) => json(200, selfData(source, registry)),
     "GET /api/pages/:id": (req, url, id) => json(200, withPage(id, (s) => s.get(id))),
     "PATCH /api/pages/:id": async (req, url, id) => { const body = await bodyOf(req); return json(200, withPage(id, (s) => s.patch(id, body))); },
     "DELETE /api/pages/:id": async (req, url, id) => {
@@ -74,8 +114,10 @@ export function createLocalApi({ session, registry }) {
     const exact = `${method} ${pathname}`;
     if (open[exact]) return { handler: open[exact], needsSession: false };
     if (signedIn[exact]) return { handler: signedIn[exact], needsSession: true };
-    const page = /^\/api\/pages\/([^/]+)$/.exec(pathname);
-    if (page && signedIn[`${method} /api/pages/:id`]) return { handler: signedIn[`${method} /api/pages/:id`], needsSession: true, id: decodeURIComponent(page[1]) };
+    for (const [pattern, regex] of PATTERNS) {
+      const hit = regex.exec(pathname);
+      if (hit && signedIn[`${method} ${pattern}`]) return { handler: signedIn[`${method} ${pattern}`], needsSession: true, id: decodeURIComponent(hit[1]) };
+    }
     return null;
   }
 
