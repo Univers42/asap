@@ -109,3 +109,20 @@ describe("main.js native wiring", () => {
     assert.match(main, /nativeHandle\.onChildExit\(\(reason\) => dialog\.showErrorBox\(/);
   });
 });
+
+describe("node children start from real paths", () => {
+  it("resolves the bridge and gateway scripts before spawning them", () => {
+    const source = fs.readFileSync(path.join(NATIVE, "supervisor.mjs"), "utf8");
+    assert.ok(source.includes("[realpathSync(bin.bridgeScript)]"));
+    assert.ok(source.includes("[realpathSync(bin.gatewayScript)]"));
+  });
+});
+
+describe("account plane", () => {
+  it("gives the bridge the JWT secret PostgREST verifies its per-user tokens with", () => {
+    const source = fs.readFileSync(path.join(NATIVE, "supervisor.mjs"), "utf8");
+    assert.ok(source.includes("PGRST_JWT_SECRET: secrets.jwtSecret"));
+    const bridgeEnv = source.slice(source.indexOf('spawnChild(run, "bridge"'));
+    assert.ok(bridgeEnv.includes("JWT_SECRET: secrets.jwtSecret"));
+  });
+});

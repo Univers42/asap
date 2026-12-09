@@ -107,6 +107,32 @@ describe("native model runner", () => {
     assert.deepEqual(db.__pg.events, ["connect", "end"]);
   });
 
+  it("ensureSecrets: a fresh install gets every secret, mode 0600", () => {
+    const data = fs.mkdtempSync(path.join(dir, "secrets-"));
+    const secrets = runner.ensureSecrets(data);
+    for (const key of ["jwtSecret", "authenticatorPassword", "appSessionSecret", "bridgeSharedSecret", "serviceRoleKey", "anonKey", "machineSigningKey"]) assert.ok(secrets[key], key);
+    assert.equal(Buffer.from(secrets.machineSigningKey, "base64url").length, 32);
+    assert.equal(fs.statSync(path.join(data, "secrets.json")).mode & 0o777, 0o600);
+  });
+
+  it("ensureSecrets: an older file gains only the missing secret and keeps every value", () => {
+    const data = fs.mkdtempSync(path.join(dir, "secrets-"));
+    const old = { jwtSecret: "j", authenticatorPassword: "a", appSessionSecret: "s", bridgeSharedSecret: "b", serviceRoleKey: "sr", anonKey: "an" };
+    fs.writeFileSync(path.join(data, "secrets.json"), JSON.stringify(old), { mode: 0o600 });
+    const secrets = runner.ensureSecrets(data);
+    assert.deepEqual({ ...secrets, machineSigningKey: undefined }, { ...old, machineSigningKey: undefined });
+    assert.ok(secrets.machineSigningKey);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, "secrets.json"), "utf8")), secrets);
+  });
+
+  it("ensureSecrets: a complete file is read, never rewritten", () => {
+    const data = fs.mkdtempSync(path.join(dir, "secrets-"));
+    const first = runner.ensureSecrets(data);
+    const before = fs.statSync(path.join(data, "secrets.json")).mtimeMs;
+    assert.deepEqual(runner.ensureSecrets(data), first);
+    assert.equal(fs.statSync(path.join(data, "secrets.json")).mtimeMs, before);
+  });
+
   it("strips CONCURRENTLY so an index file can run in its transaction", async () => {
     const applied = await runner.applyUntilStable(
       { query: async (sql) => { db.__pg.log.push(sql); return { rows: [] }; } },

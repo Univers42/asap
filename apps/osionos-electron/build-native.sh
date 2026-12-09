@@ -106,7 +106,8 @@ if [ "$MODE" = "--dist" ]; then
     --build-arg VITE_ALLOW_OFFLINE_MODE=false --build-arg VITE_REQUIRE_BRIDGE_SESSION=false \
     --build-arg VITE_AUTH_MODE=portal --build-arg VITE_BAAS_URL="" \
     --build-arg VITE_API_URL="http://127.0.0.1:4000" --build-arg VITE_APP_VERSION="desktop-native" \
-    --build-arg VITE_BASE=./ -t osionos-electron-frontend:native apps/osionos/app
+    --build-arg VITE_BASE=./ --build-arg GRAPH_RENDER_SHA="$(git ls-tree HEAD apps/graph_render | awk '{print $3}')" \
+    -t osionos-electron-frontend:native apps/osionos/app
   cid2="$(docker create osionos-electron-frontend:native)"; rm -rf "$EL/renderer"; mkdir -p "$EL/renderer"
   docker cp "$cid2:/usr/share/nginx/html/." "$EL/renderer/"; docker rm -f "$cid2" >/dev/null
   cp -f apps/osionos-desktop/src-tauri/icons/128x128@2x.png "$EL/icon.png" 2>/dev/null || true

@@ -47,10 +47,12 @@ function signJwt(payload, secret) {
 }
 
 // Load the persisted secrets, or generate + write them (mode 600) on first run.
-function ensureSecrets(dataDir) {
+// A secret added in a later release is generated into an existing secrets.json; one that is
+// already there is never rotated (the database and every child depend on the old values).
+export function ensureSecrets(dataDir) {
   const file = join(dataDir, "secrets.json");
-  if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
-  const jwtSecret = randomBytes(48).toString("hex");
+  const stored = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  const jwtSecret = stored.jwtSecret ?? randomBytes(48).toString("hex");
   const secrets = {
     jwtSecret,
     authenticatorPassword: randomBytes(24).toString("hex"),
@@ -58,9 +60,13 @@ function ensureSecrets(dataDir) {
     bridgeSharedSecret: randomBytes(32).toString("hex"),
     serviceRoleKey: signJwt({ role: "service_role" }, jwtSecret),
     anonKey: signJwt({ role: "anon" }, jwtSecret),
+    machineSigningKey: randomBytes(32).toString("base64url"),
+    ...stored,
   };
-  mkdirSync(dataDir, { recursive: true });
-  writeFileSync(file, JSON.stringify(secrets, null, 2), { mode: 0o600 });
+  if (Object.keys(secrets).length !== Object.keys(stored).length) {
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(file, JSON.stringify(secrets, null, 2), { mode: 0o600 });
+  }
   return secrets;
 }
 

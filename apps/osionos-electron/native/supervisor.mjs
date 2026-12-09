@@ -12,7 +12,7 @@
 // on the bridge port would otherwise receive the owner's password). Pure Node.
 // ===========================================================================
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { firstRun, importDump, applyPostGoTrueMigrations } from "./firstrun.mjs";
@@ -153,7 +153,7 @@ export async function startSuite(opts) {
 
     // 7. auth-gateway: no Redis (bounded in-memory store). Once the owner exists the
     //    signup allowlist is exactly the owner, which also stops admin-API account creation.
-    spawnChild(run, "auth-gateway", bin.node, [bin.gatewayScript], { cwd: bin.gatewayDir, env: { ...(bin.nodeEnv || {}),
+    spawnChild(run, "auth-gateway", bin.node, [realpathSync(bin.gatewayScript)], { cwd: bin.gatewayDir, env: { ...(bin.nodeEnv || {}),
       AUTH_GATEWAY_HOST: LOOPBACK, AUTH_GATEWAY_PORT: String(ports.gateway),
       PUBLIC_BAAS_URL: `http://${LOOPBACK}:${ports.restProxy}`,
       PUBLIC_BAAS_ANON_KEY: secrets.anonKey, SERVICE_ROLE_KEY: secrets.serviceRoleKey,
@@ -166,12 +166,18 @@ export async function startSuite(opts) {
     await waitUntil(run, "auth-gateway", () => httpOk(`http://${LOOPBACK}:${ports.gateway}/`));
 
     // 8. bridge: what the renderer talks to. Strict origin = only appUrl, loopback Host only.
-    spawnChild(run, "bridge", bin.node, [bin.bridgeScript], { env: { ...(bin.nodeEnv || {}),
+    //    Real paths: the bridge starts only when argv[1] equals its resolved module URL, so a
+    //    script reached through a symlinked install would import, do nothing and exit 0.
+    spawnChild(run, "bridge", bin.node, [realpathSync(bin.bridgeScript)], { env: { ...(bin.nodeEnv || {}),
       OSIONOS_BRIDGE_HOST: LOOPBACK, OSIONOS_BRIDGE_PORT: String(ports.bridge), OSIONOS_BRIDGE_STRICT_ORIGIN: "1",
       OSIONOS_BAAS_URL: `http://${LOOPBACK}:${ports.restProxy}`,
       AUTH_GATEWAY_URL: `http://${LOOPBACK}:${ports.gateway}`,
       OSIONOS_BRIDGE_PERSISTENCE: "baas",
       SERVICE_ROLE_KEY: secrets.serviceRoleKey, PUBLIC_BAAS_ANON_KEY: secrets.anonKey,
+      // Signs the per-request account-plane token PostgREST verifies (bridge-pg.mjs asUser).
+      JWT_SECRET: secrets.jwtSecret,
+      // The owner's computers pair with this bridge (ADR 0037); its loopback origin is the issuer.
+      OSIONOS_MACHINE_SIGNING_KEY: secrets.machineSigningKey, OSIONOS_BRIDGE_PUBLIC_ORIGIN: `http://${LOOPBACK}:${ports.bridge}`,
       OSIONOS_APP_SESSION_SECRET: secrets.appSessionSecret, OSIONOS_BRIDGE_SHARED_SECRET: secrets.bridgeSharedSecret,
       OSIONOS_APP_URL: appUrl, OSIONOS_ALLOWED_ORIGIN: appUrl } });
     await waitUntil(run, "bridge", () => httpOk(`http://${LOOPBACK}:${ports.bridge}/api/auth/bridge/health`));
