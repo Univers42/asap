@@ -1,6 +1,9 @@
 // A module main.js or pty-host.js requires but the builder's "files" leaves out is missing from the
 // installed app, which then fails at launch. Both builder configs must ship every local module.
-// Caveat: reads require("./x") calls by regex; a require built from a variable is not seen.
+// The files edition loads native/*.mjs by load("x.mjs") (desktop-files-edition.js), and those
+// import each other by `from "./x.mjs"`: both are followed too.
+// Caveat: reads require("./x"), load("x.mjs") and from "./x.mjs" by regex; a path built from a
+// variable, or the codec's ".generated" join, is not seen (the codec is listed by hand).
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -14,7 +17,16 @@ function localModules(entry, seen = new Set()) {
   for (const [, name] of source.matchAll(/require\("\.\/([\w.-]+)"\)/g)) localModules(name.endsWith(".js") ? name : name + ".js", seen);
   return seen;
 }
-const shipped = [...localModules("main.js"), ...localModules("pty-host.js"), "preload.js"];
+function nativeModules(file, seen = new Set()) {
+  if (seen.has(file)) return seen;
+  seen.add(file);
+  const source = fs.readFileSync(path.join(root, file), "utf8");
+  const names = [...source.matchAll(/load\("([\w.-]+\.mjs)"\)|from "\.\/([\w.-]+\.mjs)"/g)].map((m) => m[1] || m[2]);
+  for (const name of names) nativeModules(path.posix.join("native", name), seen);
+  return seen;
+}
+const nativeShipped = [...nativeModules("desktop-files-edition.js")].filter((f) => f.startsWith("native/"));
+const shipped = [...localModules("main.js"), ...localModules("pty-host.js"), "preload.js", ...nativeShipped];
 
 describe("packaged files", () => {
   const configs = {
