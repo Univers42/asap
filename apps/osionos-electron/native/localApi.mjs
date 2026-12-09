@@ -79,7 +79,7 @@ export function createLocalApi({ session, registry }) {
     return null;
   }
 
-  return async function localApi(request) {
+  async function localApi(request) {
     const url = new URL(request.url);
     const found = route(request.method, url.pathname.replace(/\/+$/, "") || "/");
     if (!found) return json(404, { error: "not_served" });
@@ -92,5 +92,8 @@ export function createLocalApi({ session, registry }) {
       console.error("[local-api]", request.method, url.pathname, e);
       return json(500, { error: "local_api_failed" });
     }
-  };
+  }
+  // The app holds the same list (osionos src/shared/api/localFilesRoutes.json); a test keeps them equal.
+  localApi.routes = [...Object.keys(open), ...Object.keys(signedIn)];
+  return localApi;
 }

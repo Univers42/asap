@@ -180,3 +180,12 @@ describe("pages as files", () => {
     assert.deepEqual((await call("GET", "/api/capabilities")).body, { capabilities: { recs: false, publish: false, mediaSign: false } });
   });
 });
+
+describe("the app's route table (F10)", () => {
+  it("lists exactly the routes this API serves", () => {
+    const table = path.join(__dirname, "..", "..", "osionos", "app", "src", "shared", "api", "localFilesRoutes.json");
+    const { registry, session } = rig();
+    const routes = createLocalApi({ session, registry }).routes;
+    assert.deepEqual([...routes].sort(), JSON.parse(fs.readFileSync(table, "utf8")).sort());
+  });
+});
