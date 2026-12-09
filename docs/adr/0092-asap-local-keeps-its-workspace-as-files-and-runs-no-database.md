@@ -63,5 +63,5 @@ Kill criteria:
 
 ## Open
 
-- Whether row-per-file holds for a database with 100 000 rows. Measured in the spike; the fallback is one file per database.
+- Whether row-per-file holds for a database with 100 000 rows. Measured 2026-12-09 (`openWorkspace` on generated row pages with `database_id` and `properties`, one process, Node 24, ext4 on SSD): it does not. Each `list()`/`get()` rescans the tree (lstat, stat, read and hash every file); a warm `list()` takes 206–284 ms at 10 000 rows, 728–947 ms at 30 000 and 2.4–3.0 s at 100 000, and `get()` 705 ms at 100 000. The store alone holds 166, 284 and 616 MiB RSS, so 100 000 rows plus Electron breaks kill criterion 4. Until a ruling picks the remedy (a watcher-driven rescan with a metadata-only cache, or the one-file-per-database fallback), the files edition is sized for about 10 000 pages and rows per workspace.
 - Filesystem access from other machines (ADR 0037 pairing) is a separate ruling.
