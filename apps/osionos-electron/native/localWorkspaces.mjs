@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { openWorkspace } from "./pageFiles.mjs";
+import { watchWorkspace } from "./workspaceWatch.mjs";
 import { portableName, uniqueName, writePage } from "./workspaceFs.mjs";
 
 export function openRegistry({ configPath, base, ownerId, codec, trash }) {
@@ -15,6 +16,12 @@ export function openRegistry({ configPath, base, ownerId, codec, trash }) {
   }
   const save = () => { mkdirSync(join(configPath, ".."), { recursive: true }); writePage(configPath, `${JSON.stringify(config, null, 2)}\n`); };
   const stores = new Map();
+  const watchers = new Map();
+  let onPagesChanged = null;
+  function startWatch(w) {
+    if (!onPagesChanged || watchers.has(w.id)) return;
+    watchers.set(w.id, watchWorkspace({ root: w.dir, store: registry.store(w.id), onChange: (c) => onPagesChanged({ workspaceId: w.id, ...c }) }));
+  }
 
   function asWorkspace(w) {
     return { _id: w.id, id: w.id, name: w.name, slug: w.slug, ownerId: config.ownerId, plan: "local",
@@ -34,6 +41,7 @@ export function openRegistry({ configPath, base, ownerId, codec, trash }) {
       const w = { id: randomUUID(), name: label, slug: slug || portableName(label).toLowerCase().replace(/\s+/g, "-"), dir, createdAt: new Date().toISOString() };
       config.workspaces.push(w);
       save();
+      startWatch(w);
       return asWorkspace(w);
     },
 
@@ -45,6 +53,13 @@ export function openRegistry({ configPath, base, ownerId, codec, trash }) {
     },
 
     stores: () => config.workspaces.map((w) => registry.store(w.id)),
+
+    // listener({workspaceId, changed, removed}) for pages changed on disk by anything but the app.
+    watch(listener) {
+      onPagesChanged = listener;
+      config.workspaces.forEach(startWatch);
+      return () => { for (const w of watchers.values()) w.close(); watchers.clear(); onPagesChanged = null; };
+    },
   };
   if (config.workspaces.length === 0) registry.create({ name: "My workspace" });
   return registry;

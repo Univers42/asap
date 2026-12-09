@@ -41,9 +41,21 @@ function localPtyApi() {
   };
 }
 
+// The files-only edition (groot ADR 0092 F16) names pages another program changed on disk.
+const filesEdition = process.argv.includes("--osionos-files") && location.origin === "app://osionos";
+const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
+function onPagesChanged(listener) {
+  const relay = (_event, c) => {
+    if (c && typeof c.workspaceId === "string") listener({ workspaceId: c.workspaceId, changed: ids(c.changed), removed: ids(c.removed) });
+  };
+  ipcRenderer.on("asap:pages-changed", relay);
+  return () => ipcRenderer.removeListener("asap:pages-changed", relay);
+}
+
 contextBridge.exposeInMainWorld("osionosDesktop", {
   minimize: () => ipcRenderer.send("win:minimize"),
   toggleMaximize: () => ipcRenderer.send("win:toggle-maximize"),
   close: () => ipcRenderer.send("win:close"),
   ...(ptyAllowed ? { pty: localPtyApi() } : {}),
+  ...(filesEdition ? { onPagesChanged } : {}),
 });

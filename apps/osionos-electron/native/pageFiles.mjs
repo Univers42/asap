@@ -32,6 +32,10 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
   sweepTemps(root);
   const parsedByHash = new Map(); // hash → {meta, page, content, body}: a re-scan re-parses only what changed
   let entries = new Map();        // served id → {id, fileId, rel, hash}
+  // F16: ids whose file changed or vanished since the last takeChanges(), whoever rescanned.
+  // The app's own writes are absorbed where they happen (create, patch, remove), never reported.
+  const changed = new Set(), removed = new Set();
+  let primed = false;
 
   function parse(text, hash) {
     const cached = parsedByHash.get(hash);
@@ -57,6 +61,11 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       });
     }
     for (const rel of scan.withoutId) adopt(rel, next);
+    if (primed) {
+      for (const [id, e] of next) if (entries.get(id)?.hash !== e.hash) { changed.add(id); removed.delete(id); }
+      for (const id of entries.keys()) if (!next.has(id)) { removed.add(id); changed.delete(id); }
+    }
+    primed = true;
     entries = next;
     return { pages: entries.size, duplicates: scan.duplicates };
   }
@@ -145,6 +154,11 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
 
   return {
     reconcile,
+    takeChanges() {
+      const out = { changed: [...changed], removed: [...removed] };
+      changed.clear(); removed.clear();
+      return out;
+    },
     list() { reconcile(); const byRel = relToId(); return [...entries.values()].map((e) => pageOf(e, false, byRel)); },
     get(id) { reconcile(); return pageOf(entryOf(id), true); },
 
@@ -163,6 +177,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       const rel = joinRel(dir, uniqueName(portableName(page.title), ".omd", siblingsIn(dir)));
       writePage(resolveInside(root, rel), fileTextOf(page, id), { expectHash: null });
       reconcile();
+      changed.delete(id);
       return { status: 201, page: pageOf(entryOf(id), true) };
     },
 
@@ -205,6 +220,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       await trash(resolveInside(root, entry.rel));
       if (existsSync(kids)) await trash(kids);
       reconcile();
+      for (const gone of deletedIds) removed.delete(gone);
       return { ok: true, deletedIds };
     },
 

@@ -24,6 +24,8 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash }
   const session = createLocalSession({ ownerId: registry.ownerId, ownerName: registry.ownerName, workspaces: registry.list });
   return {
     localApi: createLocalApi({ session, registry }),
+    // listener({workspaceId, changed, removed}): pages changed on disk by another program (F16).
+    watchPages: (listener) => registry.watch(listener),
     // Each load of the app's home gets a fresh handoff; the app clears it from the URL.
     homeUrl: () => `app://osionos/index.html#bridge_token=${session.rearm()}`,
   };

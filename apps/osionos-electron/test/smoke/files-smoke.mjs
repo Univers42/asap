@@ -60,6 +60,14 @@ await c.send("Page.reload", { ignoreCache: true });
 await sleep(10000);
 const listed = await evaluate(`document.body.innerText.includes(${JSON.stringify(TITLE)})`);
 verdict(listed === true, "sidebar-lists-the-file", `after reload: ${listed}`);
+
+// F16: a file dropped in by another program shows up in the open window, no reload.
+const DROPPED = "Dropped in by another program";
+writeFileSync(join(workspaceDir, `${DROPPED}.omd`), `# ${DROPPED}\n\nfrom outside\n`);
+const droppedAt = Date.now();
+let seen = false;
+while (!seen && Date.now() - droppedAt < 5000) { await sleep(100); seen = await evaluate(`document.body.innerText.includes(${JSON.stringify(DROPPED)})`); }
+verdict(seen === true && Date.now() - droppedAt <= 2000, "outside-file-appears-live", `${seen ? `${Date.now() - droppedAt} ms` : "not shown in 5 s"}`);
 const shot = await c.send("Page.captureScreenshot", { format: "png" });
 writeFileSync(`${OUT}/files-screen.png`, Buffer.from(shot.result.data, "base64"));
 const mem = report("files edition, signed in, one page");
