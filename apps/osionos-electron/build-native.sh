@@ -41,6 +41,11 @@ git -C apps/osionos/app archive "$OSIONOS_REF" scripts | tar -x -C "$BRIDGE_SRC"
 find "$BRIDGE_SRC/scripts" -maxdepth 1 \( -name 'bridge-*.mjs' -o -name 'ide-*.mjs' \) \
   ! -name '*.test.mjs' -exec cp {} "$RT/bridge/" \;
 cp -r "$BRIDGE_SRC/scripts/moderation-lists" "$RT/bridge/"
+# The supervisor sets these, and a source that predates them ignores them silently: refuse it.
+grep -q "strictOriginRefusal" "$RT/bridge/bridge-cors-origin.mjs" 2>/dev/null \
+  || { echo "osionos $OSIONOS_REF predates OSIONOS_BRIDGE_STRICT_ORIGIN (osionos ce15492ca); set OSIONOS_REF=origin/develop" >&2; exit 1; }
+grep -q "AUTH_GATEWAY_HOST" "$RT/gateway/scripts/auth-gateway.mjs" \
+  || { echo "prismatica $PRISMATICA_REF predates AUTH_GATEWAY_HOST (prismatica bbb1d56); set PRISMATICA_REF=origin/main" >&2; exit 1; }
 cp "$EL"/native/firstrun.mjs "$EL"/native/restProxy.mjs "$EL"/native/supervisor.mjs \
    "$EL"/native/supervisor-run.mjs "$EL"/native/backup.mjs "$EL"/native/bootstrap.sql "$RT/native/"
 cp models/*.sql "$RT/models/"
