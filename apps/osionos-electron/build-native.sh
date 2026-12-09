@@ -42,7 +42,7 @@ find "$BRIDGE_SRC/scripts" -maxdepth 1 \( -name 'bridge-*.mjs' -o -name 'ide-*.m
   ! -name '*.test.mjs' -exec cp {} "$RT/bridge/" \;
 cp -r "$BRIDGE_SRC/scripts/moderation-lists" "$RT/bridge/"
 cp "$EL"/native/firstrun.mjs "$EL"/native/restProxy.mjs "$EL"/native/supervisor.mjs \
-   "$EL"/native/supervisor-run.mjs "$EL"/native/bootstrap.sql "$RT/native/"
+   "$EL"/native/supervisor-run.mjs "$EL"/native/backup.mjs "$EL"/native/bootstrap.sql "$RT/native/"
 cp models/*.sql "$RT/models/"
 # The schema hosted runs: every grobase migration in pg-migrate's glob order, then the groot
 # models in the shared order (scripts/apply-models.sh).
@@ -68,6 +68,21 @@ if [ ! -f "$CACHE/pgvector-$PGVECTOR_VER/vector.so" ]; then
     git clone -q --depth 1 --branch $PGVECTOR_VER https://github.com/pgvector/pgvector.git /src && cd /src && make -s OPTFLAGS='' >/dev/null
     cp vector.so vector.control sql/vector--*.sql /out/ && chown -R $(id -u):$(id -g) /out"
 fi
+# pg_dump/pg_restore for logical backups (ADR 0091 L10): zonky ships only the server. Built on
+# bullseye (glibc 2.31) without OpenSSL (socket only), libpq beside them via an $ORIGIN run-path.
+if [ ! -x "$CACHE/pgclient-$PG_VER/bin/pg_dump" ]; then
+  mkdir -p "$CACHE/pgclient-$PG_VER"
+  docker run --rm -v "$REPO/$CACHE/pgclient-$PG_VER":/out public.ecr.aws/docker/library/debian:bullseye-slim bash -ec "
+    printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' > /etc/apt/sources.list
+    apt-get update -qq && apt-get install -y -qq --no-install-recommends build-essential curl ca-certificates zlib1g-dev bison flex patchelf >/dev/null
+    curl -fsSL --proto '=https' https://ftp.postgresql.org/pub/source/v${PG_VER%.0}/postgresql-${PG_VER%.0}.tar.bz2 | tar -xj -C /tmp
+    cd /tmp/postgresql-${PG_VER%.0} && ./configure -q --prefix=/opt/pg --without-readline --without-icu --without-openssl --with-zlib >/dev/null
+    make -s -C src/interfaces/libpq install >/dev/null && make -s -C src/bin/pg_dump install >/dev/null
+    mkdir -p /out/bin /out/lib && cp /opt/pg/bin/pg_dump /opt/pg/bin/pg_restore /out/bin/ && cp -P /opt/pg/lib/libpq.so* /out/lib/
+    for b in /out/bin/pg_dump /out/bin/pg_restore; do patchelf --set-rpath '\$ORIGIN/../lib' \$b; done
+    chown -R $(id -u):$(id -g) /out"
+fi
+cp -r "$CACHE/pgclient-$PG_VER" "$RT/pgclient"
 cp "$CACHE/pgvector-$PGVECTOR_VER/vector.so" "$RT/pgsql/lib/postgresql/"
 cp "$CACHE/pgvector-$PGVECTOR_VER"/vector.control "$CACHE/pgvector-$PGVECTOR_VER"/vector--*.sql "$RT/pgsql/share/postgresql/extension/"
 if [ ! -f "$CACHE/postgrest-$PGRST_VER" ]; then

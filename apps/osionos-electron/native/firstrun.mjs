@@ -162,6 +162,8 @@ export async function applyPostGoTrueMigrations(cfg) {
     const { rows } = await client.query("SELECT filename, sha256 FROM public.osionos_model_migrations");
     const recorded = new Map(rows.map((r) => [r.filename, r.sha256]));
     const pending = order.filter((name) => recorded.get(name) !== sha256(readSql(name)));
+    // An existing database is backed up before any migration touches it (ADR 0091 L12).
+    if (pending.length > 0 && recorded.size > 0 && cfg.beforeMigrate) await cfg.beforeMigrate(pending);
     const applied = await applyUntilStable(client, pending, readSql);
     // A file retried in a later pass ran after the grants files; re-assert both last.
     const grantsAt = applied.indexOf(GRANTS_LAST);

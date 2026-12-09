@@ -63,3 +63,17 @@ form and drives it over CDP. The work copy lives in `NATIVE_SMOKE_WORK` (default
 Does NOT check: pages created or edited, the AI, the terminal (not in this edition), Windows or
 macOS, a packaged `.deb`/AppImage (it runs unpacked), or memory after long use. PSS is sampled
 once after sign-in, so a peak between samples is not seen.
+
+## Native data safety (`native-backup.mjs`, groot ADR 0091 L10/L13)
+
+    node apps/osionos-electron/test/smoke/native-backup.mjs   # after build-native.sh; exit 1 on FAIL
+
+- `restore-identical`: boots the suite, signs an owner up, adds 20 000 rows (one `vector` column).
+  It then backs up with the bundled `pg_dump`, restores into a FRESH cluster (roles from the backup's
+  sidecar, then `pg_restore`) and compares the row count and content hash of every table.
+  Measured 2026-12-09: 253 tables, 0 differ.
+- `sigkill-x20`: kills the postmaster 20 times under insert load. Every restart must be clean and
+  every acknowledged insert present. Measured 2026-12-09: 20/20, 18 599 acknowledged, 0 lost.
+
+Does NOT check: a restore across two different majors (only one is bundled), power loss (the
+kernel's page cache survives a SIGKILL), or a backup taken while Electron is being killed.

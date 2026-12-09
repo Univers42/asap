@@ -45,7 +45,7 @@ async function startNative({ nativeDir, userDataDir }) {
   const pgBin = path.join(nativeDir, "pgsql", "bin");
   const bin = {
     node: process.execPath, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" },
-    initdb: path.join(pgBin, "initdb"), postgres: path.join(pgBin, "postgres"),
+    initdb: path.join(pgBin, "initdb"), postgres: path.join(pgBin, "postgres"), pgClient: path.join(nativeDir, "pgclient", "bin"),
     postgrest: path.join(nativeDir, "bin", "postgrest"),
     gotrue: path.join(nativeDir, "bin", "gotrue"), gotrueMigrations: path.join(nativeDir, "gotrue-migrations"),
     gatewayDir: path.join(nativeDir, "gateway"), gatewayScript: path.join(nativeDir, "gateway", "scripts", "auth-gateway.mjs"),

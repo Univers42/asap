@@ -17,9 +17,11 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { firstRun, importDump, applyPostGoTrueMigrations } from "./firstrun.mjs";
 import { startRestProxy } from "./restProxy.mjs";
+import { assertSameMajor, backup, lastBackupAgeMs, serverMajor } from "./backup.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const LOOPBACK = "127.0.0.1";
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 // The only parent variables a child sees; every secret a child needs is passed explicitly.
 const INHERITED_ENV = ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR", "SYSTEMROOT", "WINDIR"];
@@ -113,7 +115,10 @@ export async function startSuite(opts) {
     for (const [name, port] of Object.entries(ports)) await assertPortFree(name, port);
     ensureOwnerOnlyDir(dataDir);
 
-    // 1. Postgres: loopback only; its unix socket lives in pgdata (0700).
+    // 1. Postgres: loopback only; its unix socket lives in pgdata (0700). A cluster from another
+    //    major is refused before anything touches it (ADR 0091 L11).
+    assertSameMajor(join(dataDir, "pgdata"), bin.postgres);
+    const pgMajor = serverMajor(bin.postgres);
     const pgdata = ensurePgData({ bin, dataDir, superPass });
     spawnChild(run, "postgres", bin.postgres, ["-D", pgdata, "-p", String(ports.pg), "-c", `listen_addresses=${LOOPBACK}`, "-k", pgdata]);
 
@@ -134,7 +139,10 @@ export async function startSuite(opts) {
     await waitUntil(run, "gotrue", () => httpOk(`http://${LOOPBACK}:${ports.gotrue}/health`), { tries: 90 });
 
     // 4. auth.users now exists: grobase migrations + groot models, then a one-time import.
-    await applyPostGoTrueMigrations(db);
+    //    Backups (ADR 0091 L10/L12): before migrating an existing database, and daily.
+    const takeBackup = (reason) => backup({ clientBin: bin.pgClient, socketDir: pgdata, port: ports.pg, dataDir, pgMajor, reason });
+    await applyPostGoTrueMigrations({ ...db, beforeMigrate: () => takeBackup("pre-migration") });
+    if (lastBackupAgeMs(dataDir) > DAY_MS) await takeBackup("daily");
     if (await importDump(db)) console.log("[supervisor] imported account + data dump");
 
     // 5. PostgREST (connects as authenticator; JWT-gated).

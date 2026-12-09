@@ -133,6 +133,20 @@ describe("native model runner", () => {
     assert.equal(fs.statSync(path.join(data, "secrets.json")).mtimeMs, before);
   });
 
+  it("backs up an existing database before migrating it, never a fresh one or an idle one", async () => {
+    writeModels(["new.sql", "osionos-service-role-only-migration.sql"]);
+    const calls = [];
+    const beforeMigrate = async (pending) => calls.push(pending);
+    await runner.applyPostGoTrueMigrations({ ...cfg(), beforeMigrate });
+    assert.deepEqual(calls, [], "fresh database: empty ledger");
+    db.__pg.ledger = [{ filename: "old.sql", sha256: "x" }];
+    await runner.applyPostGoTrueMigrations({ ...cfg(), beforeMigrate });
+    assert.deepEqual(calls, [["new.sql", "osionos-service-role-only-migration.sql"]]);
+    db.__pg.ledger = ["new.sql", "osionos-service-role-only-migration.sql"].map((f) => ({ filename: f, sha256: sha(`-- ${f}`) }));
+    await runner.applyPostGoTrueMigrations({ ...cfg(), beforeMigrate });
+    assert.equal(calls.length, 1, "nothing pending: no backup");
+  });
+
   it("strips CONCURRENTLY so an index file can run in its transaction", async () => {
     const applied = await runner.applyUntilStable(
       { query: async (sql) => { db.__pg.log.push(sql); return { rows: [] }; } },
