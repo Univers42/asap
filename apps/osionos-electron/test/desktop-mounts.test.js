@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { mountDsn, validMount, nanoMountsJson, loadMounts, saveMounts } = require("../desktop-mounts");
+const { mountDsn, validMount, loadMounts, saveMounts } = require("../desktop-mounts");
 
 const SUITE = [54329, 9998, 33001, 4010, 8788, 4000, 4011];
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mounts-"));
@@ -40,12 +40,17 @@ describe("mountDsn", () => {
   });
 });
 
-describe("validMount / nanoMountsJson", () => {
-  it("names a mount safely and renders what the router reads", () => {
-    const m = validMount({ id: "shop", label: "Shop DB", engine: "postgresql", host: "localhost", database: "shop" }, SUITE);
-    assert.deepEqual(JSON.parse(nanoMountsJson([m])), { shop: { engine: "postgresql", dsn: "postgres://localhost:5432/shop" } });
-    for (const id of ["", "1abc", "Shop", "a b", "a".repeat(33), "__proto__"]) {
-      assert.throws(() => validMount({ id, engine: "sqlite", file: "/x.db" }, SUITE), /Name must start with a letter/, id);
+describe("validMount", () => {
+  it("keeps a UUID id, a trimmed name and the DSN", () => {
+    const id = "0b6f1c2a-4c1e-4f7e-9a3b-111111111111";
+    const m = validMount({ id, label: " Shop DB ", engine: "postgresql", host: "localhost", database: "shop" }, SUITE);
+    assert.equal(m.label, "Shop DB");
+    assert.deepEqual(m, { id, engine: "postgresql", label: "Shop DB", dsn: "postgres://localhost:5432/shop" });
+    for (const bad of ["", "shop", "0B6F1C2A-4C1E-4F7E-9A3B-111111111111", "__proto__", `${id}x`]) {
+      assert.throws(() => validMount({ id: bad, label: "x", engine: "sqlite", file: "/x.db" }, SUITE), /lowercase UUID/, bad);
+    }
+    for (const label of ["", "   ", "a".repeat(81), "a\nb"]) {
+      assert.throws(() => validMount({ id, label, engine: "sqlite", file: "/x.db" }, SUITE), /Give the database a name/, label);
     }
   });
 });

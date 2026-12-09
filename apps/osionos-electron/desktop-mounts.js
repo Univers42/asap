@@ -14,7 +14,7 @@ const ENGINES = Object.freeze({
   redis: { scheme: "redis", port: 6379 },
   sqlite: { scheme: null, port: null },
 });
-const MOUNT_ID = /^[a-z][a-z0-9_-]{0,31}$/;
+const MOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HOST = /^[A-Za-z0-9.-]{1,253}$|^\[[0-9A-Fa-f:.]+\]$/;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const SEALED = "safeStorage:v1:";
@@ -51,17 +51,14 @@ function mountDsn(input, suitePorts) {
   return `${spec.scheme}://${auth}${host}:${port}/${encodeURIComponent(database)}`;
 }
 
-// A validated mount record (what is stored): id, engine, label and its DSN.
+// A validated mount record (what is stored): id (a UUID: the bridge's database routes take
+// only UUIDs), engine, the name the owner gave it, and its DSN.
 function validMount(input, suitePorts) {
   const id = String(input?.id ?? "");
-  if (!MOUNT_ID.test(id)) fail("Name must start with a letter: lowercase letters, digits, - and _, at most 32.");
-  const label = String(input?.label ?? id).slice(0, 80);
+  if (!MOUNT_ID.test(id)) fail("A database id is a lowercase UUID.");
+  const label = String(input?.label ?? "").trim();
+  if (!label || label.length > 80 || /[\0-\x1f]/.test(label)) fail("Give the database a name of 1 to 80 characters.");
   return { id, engine: String(input.engine), label, dsn: mountDsn(input, suitePorts) };
-}
-
-// What the router reads: NANO_MOUNTS = {"<id>":{"engine":"…","dsn":"…"}}.
-function nanoMountsJson(mounts) {
-  return JSON.stringify(Object.fromEntries(mounts.map((m) => [m.id, { engine: m.engine, dsn: m.dsn }])));
 }
 
 // safeStorage is Electron's (main process). "basic_text" on Linux is not a keychain: plain file then.
@@ -89,4 +86,4 @@ function saveMounts(file, mounts, safeStorage) {
   return s.sealed;
 }
 
-module.exports = { ENGINES, mountDsn, validMount, nanoMountsJson, loadMounts, saveMounts };
+module.exports = { ENGINES, mountDsn, validMount, loadMounts, saveMounts };

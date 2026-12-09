@@ -18,15 +18,12 @@ const { createAppHandler } = require("./desktop-app-protocol");
 const { appKeyAction } = require("./desktop-keys");
 const { activeProfile, customOrigin, partitionFor, isSameOrigin } = require("./desktop-profiles");
 const { startRemoteProfile, createServerChooser } = require("./desktop-server-window");
+const { createMountsWindow } = require("./desktop-mounts-window");
 
-// The local mini-baas query-router speaks plain HTTP. The renderer runs from the
-// secure `app://` origin, where a direct http://localhost:8002 fetch is upgraded
-// to https and fails (ERR_SSL_PROTOCOL_ERROR — the router has no TLS). So the
-// renderer calls it same-origin via app://osionos/__baas/* and the app:// handler
-// relays to this target in the main process, where no mixed-content/upgrade rules
-// apply. OSIONOS_BAAS_URL at launch overrides it; a build for a grobase elsewhere
-// (build.sh with OSIONOS_DESKTOP_BAAS_URL) bakes it into desktop-config.json, so the
-// app launched from the menu reaches it with no environment.
+// The renderer (secure app:// origin) calls the plain-HTTP query-router same-origin via
+// app://osionos/__baas/*, relayed here in main: a direct http:// fetch is upgraded to https
+// and fails. OSIONOS_BAAS_URL overrides the target; build.sh with OSIONOS_DESKTOP_BAAS_URL
+// bakes one into desktop-config.json, so a menu launch reaches it with no environment.
 function bakedBaasUrl() {
   try { return JSON.parse(readFileSync(path.join(__dirname, "desktop-config.json"), "utf8")).baasUrl || ""; }
   catch { return ""; }
@@ -258,8 +255,11 @@ app.whenReady().then(async () => {
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.
   if (IS_NATIVE) {
     // The owner sees why the local backend is down, never a blank window (ADR 0091 L4).
+    // Ctrl/Cmd+Shift+D: the owner's own databases (ADR 0091 L17–L20).
+    const mountsWindow = createMountsWindow({ file: path.join(app.getPath("userData"), "native", "mounts.json"), handle: () => nativeHandle });
+    globalShortcut.register("CommandOrControl+Shift+D", mountsWindow.open);
     try {
-      nativeHandle = await startNative({ nativeDir: NATIVE_DIR, userDataDir: app.getPath("userData") });
+      nativeHandle = await startNative({ nativeDir: NATIVE_DIR, userDataDir: app.getPath("userData"), mounts: mountsWindow.load() });
       nativeHandle.onChildExit((reason) => dialog.showErrorBox("ASAP's local backend stopped", reason));
     } catch (e) {
       console.error("[native] backend failed to start:", e);

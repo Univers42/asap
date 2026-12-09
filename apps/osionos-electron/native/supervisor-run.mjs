@@ -21,7 +21,7 @@ const bin = {
   postgrest: process.env.POSTGREST_BIN || `${RT}/bin/postgrest`,
   gotrue: `${RT}/bin/gotrue`, gotrueMigrations: `${RT}/gotrue-migrations`,
   gatewayDir: join(RT, "gateway"), gatewayScript: join(RT, "gateway/scripts/auth-gateway.mjs"),
-  bridgeScript: join(RT, "bridge/bridge-api.mjs"),
+  bridgeScript: join(RT, "bridge/bridge-api.mjs"), router: `${RT}/bin/data-plane-router`,
 };
 const opts = { bin, dataDir, ports: DEFAULT_PORTS, superPass: "supitest123ABC", migrationsDir: join(RT, "models"), appUrl: "http://localhost" };
 const ok = (label, cond, extra = "") => console.log(`${cond ? "  ✅" : "  ❌"} ${label}${extra ? " — " + extra : ""}`);

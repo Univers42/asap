@@ -5,7 +5,8 @@
 // a health gate between each, then hands the bridge URL to the Electron window:
 //
 //   embedded postgres ──▶ firstRun (roles + secrets) ──▶ gotrue ──▶ models
-//     ──▶ PostgREST ──▶ restProxy (/rest/v1, /auth/v1) ──▶ auth-gateway ──▶ bridge
+//     ──▶ PostgREST ──▶ data-plane router ──▶ restProxy (/rest/v1, /auth/v1, /query/v1)
+//     ──▶ auth-gateway ──▶ bridge
 //
 // One owner per install: every listener binds 127.0.0.1, signup closes once the
 // owner exists, and a port someone else already holds stops the boot (a squatter
@@ -15,7 +16,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { firstRun, importDump, applyPostGoTrueMigrations } from "./firstrun.mjs";
+import { firstRun, importDump, applyPostGoTrueMigrations, syncMountLinks } from "./firstrun.mjs";
+import { createDataFacade } from "./dataFacade.mjs";
 import { startRestProxy } from "./restProxy.mjs";
 import { assertSameMajor, backup, lastBackupAgeMs, serverMajor } from "./backup.mjs";
 
@@ -59,7 +61,7 @@ function spawnChild(run, name, command, args, { env, cwd } = {}) {
     closeSync(log);
   }
   child.on("exit", (code, signal) => {
-    if (run.stopping) return;
+    if (run.stopping || run.replaced.has(child)) return;
     run.failure ??= `${name} exited (${signal ?? `code ${code}`}); see ${join(run.dataDir, "logs", `${name}.log`)}`;
     for (const listener of run.exitListeners) listener(run.failure);
   });
@@ -105,7 +107,7 @@ function ensurePgData({ bin, dataDir, superPass }) {
 // ---- the suite -----------------------------------------------------------
 export async function startSuite(opts) {
   const { bin, dataDir, ports, superPass, migrationsDir, appUrl } = opts;
-  const run = { dataDir, children: [], exitListeners: [], stopping: false, failure: null };
+  const run = { dataDir, children: [], exitListeners: [], stopping: false, failure: null, replaced: new Set() };
   // Resolves once every child has exited (SIGKILL after the grace), so a relaunch never finds
   // the old postgres still holding its port or its data directory.
   const stop = ({ graceMs = 10000 } = {}) => {
@@ -160,14 +162,32 @@ export async function startSuite(opts) {
       PGRST_JWT_SECRET: secrets.jwtSecret, PGRST_SERVER_HOST: LOOPBACK, PGRST_SERVER_PORT: String(ports.postgrest) } });
     await waitUntil(run, "postgrest", () => httpOk(`http://${LOOPBACK}:${ports.postgrest}/osionos_workspaces`, { headers: { Authorization: "Bearer probe" } }));
 
-    // 6. Kong's path conventions for the gateway and bridge: /rest/v1 and /auth/v1.
+    // 6. The data-plane router (ADR 0091 L17–L20): dials only the databases the owner attached.
+    //    Their DSNs reach this child's env alone; it is restarted when the list changes.
+    let mounts = opts.mounts ?? [];
+    const routerUrl = `http://${LOOPBACK}:${ports.router}`;
+    const startRouter = () => {
+      const child = spawnChild(run, "router", bin.router, [], { env: {
+        DATA_PLANE_ROUTER_HOST: LOOPBACK, DATA_PLANE_ROUTER_PORT: String(ports.router),
+        NANO_DATA_DIR: join(dataDir, "router"), NANO_ADMIN_KEY: secrets.routerKey,
+        // tenant_owned: the owner's own tables as they are, no owner_id injected or filtered.
+        NANO_MOUNTS: JSON.stringify(Object.fromEntries(mounts.map((m) => [m.id, { engine: m.engine, dsn: m.dsn, isolation: "tenant_owned" }]))),
+        RUST_LOG: "warn" } });
+      return waitUntil(run, "router", () => httpOk(`${routerUrl}/v1/health`)).then(() => child);
+    };
+    let router = await startRouter();
+    await syncMountLinks(db, mounts);
+
+    // 7. Kong's path conventions for the gateway and bridge: /rest/v1, /auth/v1, /query/v1.
+    const facade = createDataFacade({ routerUrl, key: secrets.routerKey, mounts: () => mounts });
     const proxy = await startRestProxy({ listenPort: ports.restProxy, routes: [
       { prefix: "/rest/v1", target: `http://${LOOPBACK}:${ports.postgrest}` },
       { prefix: "/auth/v1", target: `http://${LOOPBACK}:${ports.gotrue}` },
+      { prefix: "/query/v1", handler: facade },
     ] });
     run.children.push({ name: "rest-proxy", child: { kill: () => proxy.close() } });
 
-    // 7. auth-gateway: no Redis (bounded in-memory store). Once the owner exists the
+    // 8. auth-gateway: no Redis (bounded in-memory store). Once the owner exists the
     //    signup allowlist is exactly the owner, which also stops admin-API account creation.
     spawnChild(run, "auth-gateway", bin.node, [realpathSync(bin.gatewayScript)], { cwd: bin.gatewayDir, env: { ...(bin.nodeEnv || {}),
       AUTH_GATEWAY_HOST: LOOPBACK, AUTH_GATEWAY_PORT: String(ports.gateway),
@@ -181,7 +201,7 @@ export async function startSuite(opts) {
       PUBLIC_OSIONOS_APP_URL: appUrl, REDIS_URL: "" } });
     await waitUntil(run, "auth-gateway", () => httpOk(`http://${LOOPBACK}:${ports.gateway}/`));
 
-    // 8. bridge: what the renderer talks to. Strict origin = only appUrl, loopback Host only.
+    // 9. bridge: what the renderer talks to. Strict origin = only appUrl, loopback Host only.
     //    Real paths: the bridge starts only when argv[1] equals its resolved module URL, so a
     //    script reached through a symlinked install would import, do nothing and exit 0.
     spawnChild(run, "bridge", bin.node, [realpathSync(bin.bridgeScript)], { env: { ...(bin.nodeEnv || {}),
@@ -195,14 +215,38 @@ export async function startSuite(opts) {
       // The owner's computers pair with this bridge (ADR 0037); its loopback origin is the issuer.
       OSIONOS_MACHINE_SIGNING_KEY: secrets.machineSigningKey, OSIONOS_BRIDGE_PUBLIC_ORIGIN: `http://${LOOPBACK}:${ports.bridge}`,
       OSIONOS_APP_SESSION_SECRET: secrets.appSessionSecret, OSIONOS_BRIDGE_SHARED_SECRET: secrets.bridgeSharedSecret,
-      OSIONOS_APP_URL: appUrl, OSIONOS_ALLOWED_ORIGIN: appUrl } });
+      OSIONOS_APP_URL: appUrl, OSIONOS_ALLOWED_ORIGIN: appUrl,
+      OSIONOS_QUERY_ROUTER_URL: `http://${LOOPBACK}:${ports.restProxy}/query/v1`,
+      OSIONOS_TENANT_MOUNTS_URL: `http://${LOOPBACK}:${ports.restProxy}/query/v1/mounts`,
+      OSIONOS_BAAS_API_KEY: secrets.routerKey } });
     await waitUntil(run, "bridge", () => httpOk(`http://${LOOPBACK}:${ports.bridge}/api/auth/bridge/health`));
 
-    return { stop, bridgeUrl: `http://${LOOPBACK}:${ports.bridge}`, onChildExit: (listener) => run.exitListeners.push(listener) };
+    // Replaces the attached databases: the router restarts with the new list, links follow.
+    const setMounts = async (next) => {
+      const detached = mounts.filter((m) => !next.some((n) => n.id === m.id)).map((m) => m.id);
+      run.replaced.add(router);
+      if (router.exitCode === null && !router.signalCode) await new Promise((resolve) => { router.once("exit", resolve); router.kill("SIGTERM"); });
+      run.children = run.children.filter(({ child }) => child !== router);
+      mounts = next;
+      // A router that crashed is restarted here; its failure must not fail every later wait.
+      if (run.failure?.startsWith("router ")) run.failure = null;
+      router = await startRouter();
+      await syncMountLinks(db, mounts, detached);
+    };
+
+    // Connection test for one attached database: the router introspects it.
+    const probeMount = async (id) => {
+      const r = await fetch(`${routerUrl}/data/v1/schema`, { method: "POST", signal: AbortSignal.timeout(15000),
+        headers: { "Content-Type": "application/json", "X-Baas-Api-Key": secrets.routerKey }, body: JSON.stringify({ dbId: id }) });
+      const body = await r.json().catch(() => ({}));
+      return r.ok ? { ok: true, tables: (body.tables ?? []).length } : { ok: false, message: String(body.message ?? `status ${r.status}`) };
+    };
+
+    return { stop, setMounts, probeMount, ports, bridgeUrl: `http://${LOOPBACK}:${ports.bridge}`, onChildExit: (listener) => run.exitListeners.push(listener) };
   } catch (err) {
     stop();
     throw err;
   }
 }
 
-export const DEFAULT_PORTS = { pg: 54329, gotrue: 9998, postgrest: 33001, restProxy: 4010, gateway: 8788, bridge: 4000 };
+export const DEFAULT_PORTS = { pg: 54329, gotrue: 9998, postgrest: 33001, router: 4011, restProxy: 4010, gateway: 8788, bridge: 4000 };

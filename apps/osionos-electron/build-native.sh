@@ -26,6 +26,9 @@ rm -rf "$RT"; mkdir -p "$RT/gateway" "$RT/bridge" "$RT/native" "$RT/models" "$RT
 # Default: the commits groot pins; OSIONOS_REF/PRISMATICA_REF=origin/develop|main for newer.
 OSIONOS_REF="${OSIONOS_REF:-$(git -C apps/osionos/app rev-parse HEAD)}"
 PRISMATICA_REF="${PRISMATICA_REF:-$(git -C apps/opposite-osiris rev-parse HEAD)}"
+GROBASE_REF="${GROBASE_REF:-$(git -C apps/grobase rev-parse HEAD)}"
+# The router's cargo target + registry are ~0.9 GB: ROUTER_BUILD_DIR puts them on a bigger disk.
+ROUTER_BUILD_DIR="${ROUTER_BUILD_DIR:-$REPO/$CACHE/router-build}"
 
 echo "[2/5] auth-gateway: scripts + mail templates from prismatica $PRISMATICA_REF, @grobase/js from $GW_IMAGE"
 git -C apps/opposite-osiris archive "$PRISMATICA_REF" scripts src/email-templates | tar -x -C "$RT/gateway"
@@ -46,7 +49,7 @@ grep -q "strictOriginRefusal" "$RT/bridge/bridge-cors-origin.mjs" 2>/dev/null \
   || { echo "osionos $OSIONOS_REF predates OSIONOS_BRIDGE_STRICT_ORIGIN (osionos ce15492ca); set OSIONOS_REF=origin/develop" >&2; exit 1; }
 grep -q "AUTH_GATEWAY_HOST" "$RT/gateway/scripts/auth-gateway.mjs" \
   || { echo "prismatica $PRISMATICA_REF predates AUTH_GATEWAY_HOST (prismatica bbb1d56); set PRISMATICA_REF=origin/main" >&2; exit 1; }
-cp "$EL"/native/firstrun.mjs "$EL"/native/restProxy.mjs "$EL"/native/supervisor.mjs \
+cp "$EL"/native/firstrun.mjs "$EL"/native/restProxy.mjs "$EL"/native/supervisor.mjs "$EL"/native/dataFacade.mjs \
    "$EL"/native/supervisor-run.mjs "$EL"/native/backup.mjs "$EL"/native/bootstrap.sql "$RT/native/"
 cp models/*.sql "$RT/models/"
 # The schema hosted runs: every grobase migration in pg-migrate's glob order, then the groot
@@ -102,6 +105,27 @@ gid="$(docker create "$GOTRUE_IMAGE")"
 docker cp "$gid:/usr/local/bin/auth" "$RT/bin/gotrue" >/dev/null; chmod +x "$RT/bin/gotrue"
 mkdir -p "$RT/gotrue-migrations"; docker cp "$gid:/usr/local/etc/auth/migrations/." "$RT/gotrue-migrations/" >/dev/null
 docker rm -f "$gid" >/dev/null
+
+# The data-plane router, static musl, in its single-binary nano shape plus every engine
+# adapter (ADR 0091 L17): no tenant-control behind it. Keyed by the source tree's hash.
+ROUTER_TREE="$(git -C apps/grobase rev-parse "$GROBASE_REF:src/data-plane-router")"
+git -C apps/grobase grep -q "isolation: s.isolation" "$GROBASE_REF" -- src/data-plane-router/crates/data-plane-server/src/nano.rs \
+  || { echo "FAIL grobase $GROBASE_REF predates per-mount isolation in NANO_MOUNTS: set GROBASE_REF=origin/develop"; exit 1; }
+echo "  + data-plane router (nano,engines-full, musl) from grobase $GROBASE_REF"
+if [ ! -x "$CACHE/router-$ROUTER_TREE" ]; then
+  src="$ROUTER_BUILD_DIR/src-$ROUTER_TREE"; rm -rf "$src"; mkdir -p "$src" "$ROUTER_BUILD_DIR/target" "$ROUTER_BUILD_DIR/cargo"
+  git -C apps/grobase archive "$GROBASE_REF" src/data-plane-router | tar -x -C "$src"
+  docker run --rm -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target -e CARGO_BUILD_TARGET=x86_64-unknown-linux-musl \
+    -e CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-feature=+crt-static" \
+    -v "$src/src/data-plane-router":/src:ro -v "$ROUTER_BUILD_DIR/target":/target -v "$ROUTER_BUILD_DIR/cargo":/cargo \
+    -w /src mirror.gcr.io/library/rust:1.96-alpine sh -ec "
+      apk add --no-cache musl-dev gcc make perl >/dev/null
+      cargo build --locked --profile nano -p data-plane-server --bin data-plane-router --no-default-features --features nano,engines-full
+      chown -R $(id -u):$(id -g) /target /cargo"
+  cp "$ROUTER_BUILD_DIR/target/x86_64-unknown-linux-musl/nano/data-plane-router" "$CACHE/router-$ROUTER_TREE"
+  rm -rf "$src"
+fi
+cp "$CACHE/router-$ROUTER_TREE" "$RT/bin/data-plane-router"; chmod +x "$RT/bin/data-plane-router"
 
 echo "[5/5] bundle the pure-JS pg client (zonky ships no psql)"
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/tmp/.npm \

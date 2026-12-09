@@ -5,9 +5,10 @@
 # its own network namespace, so a local stack already holding 127.0.0.1:4000 cannot collide.
 # Prerequisites: build-native.sh (native-runtime/) and its frontend image
 # osionos-electron-frontend:native (build-native.sh --dist builds it).
-# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh [app|profile]   (exit 1 if any check FAILs)
+# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh [app|profile|mounts]   (exit 1 if any check FAILs)
 #   app (default): the local app, signed in, CSP/CORS/errors and the RAM budget (L9/L22).
 #   profile: a custom server profile cannot reach local powers or start the backend (L14/L15).
+#   mounts: the backend alone (no Electron) with a SQLite file and a second Postgres attached (L17–L20).
 set -euo pipefail
 EL="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="${NATIVE_SMOKE_WORK:-${TMPDIR:-/tmp}/asap-native-smoke}"
@@ -35,7 +36,9 @@ case "$MODE" in
 app) set -- -e SMOKE_SCRIPT=native-smoke.mjs ;;
 profile) set -- -e SMOKE_SCRIPT=native-profile-smoke.mjs -e SMOKE_SERVE_PORT=8099 \
   -e SMOKE_PROFILE='{"active":"custom","custom":"http://127.0.0.1:8099"}' ;;
-*) echo "usage: $0 [app|profile]" >&2; exit 2 ;;
+mounts) run -e SMOKE_OUT=/out -v "$WORK/app":/app -v "$EL/test/smoke":/smoke:ro -v "$OUT":/out \
+  asap-native-smoke node /smoke/native-mounts-smoke.mjs; exit ;;
+*) echo "usage: $0 [app|profile|mounts]" >&2; exit 2 ;;
 esac
 run "$@" -e SMOKE_OUT=/out -e NATIVE_SMOKE_BUDGET_MIB="${NATIVE_SMOKE_BUDGET_MIB:-800}" \
   -v "$WORK/app":/app -v "$EL/test/smoke":/smoke:ro -v "$OUT":/out asap-native-smoke bash /smoke/native-entry.sh

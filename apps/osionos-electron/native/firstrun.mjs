@@ -61,6 +61,8 @@ export function ensureSecrets(dataDir) {
     serviceRoleKey: signJwt({ role: "service_role" }, jwtSecret),
     anonKey: signJwt({ role: "anon" }, jwtSecret),
     machineSigningKey: randomBytes(32).toString("base64url"),
+    // The bridge presents it to the /query/v1 facade, which presents it to the router.
+    routerKey: randomBytes(32).toString("hex"),
     ...stored,
   };
   if (Object.keys(secrets).length !== Object.keys(stored).length) {
@@ -102,6 +104,24 @@ export async function firstRun(cfg) {
     await client.query(readFileSync(join(HERE, "bootstrap.sql"), "utf8"));
     await client.query(`ALTER ROLE authenticator LOGIN PASSWORD '${secrets.authenticatorPassword}'`);
     return { secrets, bootstrapped: !rows[0].done, ownerEmail: await readOwnerEmail(client) };
+  } finally {
+    await client.end();
+  }
+}
+
+// Links every attached database to every workspace (one owner per install, so every
+// workspace is the owner's) and drops the links of detached ones. The bridge only serves a
+// database linked to a workspace the caller can read.
+// Caveat: a workspace created after the last attach or boot gets its links at the next one.
+export async function syncMountLinks(cfg, mounts, detachedIds = []) {
+  const client = await connectWithRetry(cfg, 10);
+  try {
+    if (detachedIds.length) await client.query("DELETE FROM public.osionos_workspace_databases WHERE db_id = ANY($1::text[])", [detachedIds]);
+    for (const m of mounts) {
+      await client.query(`INSERT INTO public.osionos_workspace_databases (workspace_id, db_id, engine, label)
+        SELECT id, $1, $2, $3 FROM public.osionos_workspaces
+        ON CONFLICT (workspace_id, db_id) DO UPDATE SET engine = EXCLUDED.engine, label = EXCLUDED.label, updated_at = now()`, [m.id, m.engine, m.label]);
+    }
   } finally {
     await client.end();
   }

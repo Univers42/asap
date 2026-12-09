@@ -115,13 +115,14 @@ describe("native model runner", () => {
     assert.equal(fs.statSync(path.join(data, "secrets.json")).mode & 0o777, 0o600);
   });
 
-  it("ensureSecrets: an older file gains only the missing secret and keeps every value", () => {
+  it("ensureSecrets: an older file gains only the missing secrets and keeps every value", () => {
     const data = fs.mkdtempSync(path.join(dir, "secrets-"));
     const old = { jwtSecret: "j", authenticatorPassword: "a", appSessionSecret: "s", bridgeSharedSecret: "b", serviceRoleKey: "sr", anonKey: "an" };
     fs.writeFileSync(path.join(data, "secrets.json"), JSON.stringify(old), { mode: 0o600 });
     const secrets = runner.ensureSecrets(data);
-    assert.deepEqual({ ...secrets, machineSigningKey: undefined }, { ...old, machineSigningKey: undefined });
+    assert.deepEqual({ ...secrets, machineSigningKey: undefined, routerKey: undefined }, { ...old, machineSigningKey: undefined, routerKey: undefined });
     assert.ok(secrets.machineSigningKey);
+    assert.match(secrets.routerKey, /^[0-9a-f]{64}$/);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, "secrets.json"), "utf8")), secrets);
   });
 

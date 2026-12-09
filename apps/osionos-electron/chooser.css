@@ -7,7 +7,11 @@ legend { font-weight: 600; margin-bottom: 6px; }
 .choice { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; }
 .choice small { opacity: 0.65; }
 .custom { display: grid; gap: 4px; margin-bottom: 8px; }
-input[type="url"] { padding: 6px 8px; font: inherit; }
+fieldset label:not(.choice) { display: grid; gap: 4px; margin-bottom: 8px; }
+[hidden] { display: none !important; }
+input:not([type="radio"]), select { padding: 6px 8px; font: inherit; }
+#mounts { padding-left: 18px; }
+#status { min-height: 1.5em; margin: 4px 0; }
 #error { color: #c0392b; min-height: 1.5em; margin: 4px 0; }
 button { padding: 8px 14px; font: inherit; cursor: pointer; }
 :focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }

@@ -35,7 +35,7 @@ function bootSuite() {
 // Boot the bundled backend (no Docker). Node children run under Electron's own
 // binary via ELECTRON_RUN_AS_NODE, so we ship no separate `node`. The pg superuser
 // password is generated once and persisted (postgres bakes it into PGDATA at initdb).
-async function startNative({ nativeDir, userDataDir }) {
+async function startNative({ nativeDir, userDataDir, mounts = [] }) {
   const { startSuite, DEFAULT_PORTS } = await import(pathToFileURL(path.join(nativeDir, "native", "supervisor.mjs")).href);
   const dataDir = path.join(userDataDir, "native");
   mkdirSync(dataDir, { recursive: true });
@@ -49,9 +49,9 @@ async function startNative({ nativeDir, userDataDir }) {
     postgrest: path.join(nativeDir, "bin", "postgrest"),
     gotrue: path.join(nativeDir, "bin", "gotrue"), gotrueMigrations: path.join(nativeDir, "gotrue-migrations"),
     gatewayDir: path.join(nativeDir, "gateway"), gatewayScript: path.join(nativeDir, "gateway", "scripts", "auth-gateway.mjs"),
-    bridgeScript: path.join(nativeDir, "bridge", "bridge-api.mjs"),
+    bridgeScript: path.join(nativeDir, "bridge", "bridge-api.mjs"), router: path.join(nativeDir, "bin", "data-plane-router"),
   };
-  return startSuite({ bin, dataDir, ports: DEFAULT_PORTS, superPass, migrationsDir: path.join(nativeDir, "models"), appUrl: "app://osionos" });
+  return startSuite({ bin, dataDir, ports: DEFAULT_PORTS, superPass, mounts, migrationsDir: path.join(nativeDir, "models"), appUrl: "app://osionos" });
 }
 
 module.exports = { bootSuite, startNative };

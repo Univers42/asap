@@ -11,9 +11,10 @@
 // ===========================================================================
 import http from "node:http";
 
-// routes: [{ prefix: "/rest/v1", target: "http://127.0.0.1:33001" }, ...]
+// routes: [{ prefix: "/rest/v1", target: "http://127.0.0.1:33001" }, ...]; a route with
+// `handler(req, res, path)` instead of a target is served in-process (the /query/v1 facade).
 export function startRestProxy({ listenPort, routes }) {
-  const compiled = routes.map((r) => ({ prefix: r.prefix, target: new URL(r.target) }));
+  const compiled = routes.map((r) => ({ prefix: r.prefix, handler: r.handler, target: r.handler ? null : new URL(r.target) }));
   const ownHosts = new Set([`127.0.0.1:${listenPort}`, `localhost:${listenPort}`]);
   const server = http.createServer((req, res) => {
     // A foreign Host on loopback is DNS rebinding: a page's own name resolved to 127.0.0.1.
@@ -23,6 +24,7 @@ export function startRestProxy({ listenPort, routes }) {
     if (!route) { res.writeHead(404).end('{"error":"no route"}'); return; }
     // Keep the request on the route's own host: one leading slash, no scheme-relative "//host".
     const path = `/${(url.slice(route.prefix.length) || "/").replace(/^\/+/, "")}`;
+    if (route.handler) { route.handler(req, res, path); return; }
     const t = route.target; // NOSONAR S5144: target restricted to the configured local upstream
     // Copy own header entries only (a "__proto__" header must not reach the options object).
     const headers = Object.fromEntries(Object.entries(req.headers).filter(([name]) => name !== "__proto__"));

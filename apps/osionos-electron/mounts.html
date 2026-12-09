@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>Attached databases</title>
+<link rel="stylesheet" href="chooser.css">
+</head>
+<body>
+<main>
+  <h1>Attached databases</h1>
+  <p class="hint">Databases on this computer or your network that ASAP can open. They appear in every workspace's database views.</p>
+  <ul id="mounts" aria-live="polite"></ul>
+  <p id="storage" class="hint"></p>
+  <form id="attach">
+    <fieldset><legend>Attach a database</legend>
+      <label for="label">Name <input id="label" name="label" required maxlength="80" autocomplete="off"></label>
+      <label for="engine">Engine <select id="engine" name="engine"></select></label>
+      <div id="network">
+        <label for="host">Host <input id="host" name="host" value="127.0.0.1" autocomplete="off"></label>
+        <label for="port">Port <input id="port" name="port" type="number" min="1" max="65535" placeholder="default"></label>
+        <label for="database">Database <input id="database" name="database" autocomplete="off"></label>
+        <label for="user">User <input id="user" name="user" autocomplete="off"></label>
+        <label for="password">Password <input id="password" name="password" type="password" autocomplete="off"></label>
+      </div>
+      <label id="sqlite" for="file" hidden>File (absolute path) <input id="file" name="file" placeholder="/home/me/data.db" autocomplete="off"></label>
+    </fieldset>
+    <p id="error" role="alert"></p>
+    <p id="status" role="status"></p>
+    <button type="submit">Test and attach</button>
+  </form>
+</main>
+<script src="mounts.js"></script>
+</body>
+</html>
