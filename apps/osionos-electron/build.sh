@@ -6,6 +6,9 @@
 #   bash apps/osionos-electron/build.sh            # FULL edition (HTTPS, BaaS-wired)
 #   bash apps/osionos-electron/build.sh --local    # LOCAL edition (HTTP :4000, lean
 #                                                  # backend, no mini-baas) -> dist-local/
+#   bash apps/osionos-electron/build.sh --files    # FILES edition (groot ADR 0092): the
+#                                                  # workspace is .omd files, no backend
+#                                                  # process at all -> dist-files/
 #   OSIONOS_DESKTOP_API_URL=https://<host>.<tailnet>.ts.net:10000 \
 #   OSIONOS_DESKTOP_BAAS_URL=https://<host>.<tailnet>.ts.net OSIONOS_DESKTOP_ENV_FILE=.env.local \
 #   bash apps/osionos-electron/build.sh            # FULL edition against a data center
@@ -33,6 +36,7 @@ EL="apps/osionos-electron"
 EDITION="full"; PLATFORM="linux"; RENDERER_ONLY=0
 for a in "$@"; do case "$a" in
   --local|local)      EDITION="local";;
+  --files|files)      EDITION="files";;
   --win|--windows)    PLATFORM="win";;
   --all|--all-os)     PLATFORM="all";;
   --renderer-only)    RENDERER_ONLY=1;;
@@ -44,7 +48,17 @@ case "$PLATFORM" in
 esac
 VER="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$EL/package.json" | head -1)"
 
-if [ "$EDITION" = "local" ]; then
+LOCAL_STORE=""
+if [ "$EDITION" = "files" ]; then
+  # FILES edition: the app talks to app://osionos/api, answered inside the Electron process
+  # from the workspace folders (desktop-files-edition.js); nothing listens on a port.
+  API_URL="app://osionos"; BAAS_URL=""; LOCAL_STORE="files"
+  B_API_KEY=""; B_KONG_KEY=""; B_EDGES_DB=""; B_EDGES_TBL=""; B_RESOURCES=""
+  B_GENERATORS=""; B_NOTES_TBL=""; B_OVERLAY_TBL=""; B_SBV2=""
+  FE_TAG="osionos-electron-frontend:files"; OUT_DIR="dist-files"
+  DIST_EXTRA="-- --config.directories.output=dist-files --config.extraMetadata.version=${VER}-files"
+  echo "  ▶ FILES edition — workspace folders of .omd files, no backend process."
+elif [ "$EDITION" = "local" ]; then
   # LOCAL edition: HTTP loopback to the lean bridge. NO mini-baas — the Second Brain
   # graph runs from the note layer (bridge /api/graph/pages) and Database mode from
   # local pages (WorkspaceDatabaseBlock); empty VITE_BAAS_* keeps it from ever calling
@@ -82,7 +96,7 @@ fi
 BAKED_BAAS_URL="${OSIONOS_DESKTOP_BAAS_URL:-}"
 [[ -z "$BAKED_BAAS_URL" || "$BAKED_BAAS_URL" =~ ^https?://[A-Za-z0-9.:/_-]+$ ]] ||
   { echo "OSIONOS_DESKTOP_BAAS_URL must be a plain http(s) URL, got: $BAKED_BAAS_URL" >&2; exit 2; }
-printf '{"baasUrl":"%s"}\n' "$BAKED_BAAS_URL" >"$EL/desktop-config.json"
+printf '{"baasUrl":"%s","localStore":"%s"}\n' "$BAKED_BAAS_URL" "$LOCAL_STORE" >"$EL/desktop-config.json"
 [ -z "$BAKED_BAAS_URL" ] || echo "  ▶ grobase: $BAKED_BAAS_URL · bridge: $API_URL"
 
 echo "[1/4] Building standalone osionos frontend ($EDITION, base=./)…"
@@ -113,6 +127,16 @@ cid="$(docker create "$FE_TAG")"
 rm -rf "$EL/renderer" && mkdir -p "$EL/renderer"
 docker cp "$cid:/usr/share/nginx/html/." "$EL/renderer/"
 docker rm -f "$cid" >/dev/null
+
+if [ "$EDITION" = "files" ]; then
+  # The .omd codec is the app's own markdown engine, bundled from the pinned app source; its
+  # two nested packages must be checked out (git submodule update --init in apps/osionos/app).
+  echo "[2b/4] Bundling the .omd codec from the pinned app…"
+  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/tmp/.npm -e CODEC_DEPS=/tmp/codec-deps \
+    -v "$REPO":/repo -w "/repo/$EL" public.ecr.aws/docker/library/node:22-bookworm-slim sh -ec "
+      npm i --prefix /tmp/codec-deps --no-save --no-audit --no-fund esbuild@0.25.10 zod@4 >/dev/null
+      node native/build-codec.mjs"
+fi
 
 # The smoke harness needs only the renderer; packaging is the slow, heavy part.
 if [ "$RENDERER_ONLY" = 1 ]; then echo "Renderer ready in $EL/renderer (--renderer-only)."; exit 0; fi
