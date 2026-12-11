@@ -97,6 +97,7 @@ jobs:
             apps/osionos-electron/renderer
             apps/osionos-electron/native/.generated
             apps/osionos-electron/router-runtime
+            apps/osionos-electron/desktop-config.json
           include-hidden-files: true
           retention-days: 3
 
@@ -136,13 +137,15 @@ jobs:
       - name: Dependencies and icons
         run: |
           set -euo pipefail
+          # build.sh bakes the edition here (gitignored); without it the package boots the server edition.
+          grep -q '"localStore":"files"' desktop-config.json || { echo "FAIL desktop-config.json is not the files edition"; exit 1; }
           npm ci --ignore-scripts --no-audit --no-fund
           node node_modules/electron/install.js
           cp ../osionos-desktop/src-tauri/icons/128x128@2x.png icon.png
           cp ../osionos-desktop/src-tauri/icons/icon.icns icon.icns
           cp ../osionos-desktop/src-tauri/icons/icon.ico icon.ico
 
-      # electron-builder rebuilds node-pty (the terminal) for Linux and macOS.
+      # electron-builder rebuilds node-pty (the terminal) on Linux, which has no prebuild.
       - name: Package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -154,9 +157,10 @@ jobs:
             Linux)
               chmod 755 router-runtime/data-plane-router
               extra+=(--config.linux.extraResources=router-runtime) ;;
-            # node-pty 1.1.0 ships N-API prebuilds for win32-x64 and loads them when build/ is absent;
-            # the runner has no Visual Studio that node-gyp recognises.
-            Windows) extra+=(--config.npmRebuild=false) ;;
+            # node-pty 1.1.0 ships N-API prebuilds for darwin-arm64 and win32-x64 and loads them when
+            # build/ is absent. Rebuilding fails there: node-gyp 9 imports distutils, gone from the
+            # macOS runner's Python 3.12, and finds no Visual Studio it recognises on Windows.
+            macOS|Windows) extra+=(--config.npmRebuild=false) ;;
           esac
           npx --no-install electron-builder ${{ matrix.targets }} \
             --config.directories.output=dist-files --config.extraMetadata.version="$VERSION" \
