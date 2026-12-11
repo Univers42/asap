@@ -56,6 +56,12 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   minimize: () => ipcRenderer.send("win:minimize"),
   toggleMaximize: () => ipcRenderer.send("win:toggle-maximize"),
   close: () => ipcRenderer.send("win:close"),
+  isMaximized: () => ipcRenderer.invoke("win:is-maximized"),
+  onMaximizedChange: (listener) => {
+    const relay = (_event, maximized) => listener(maximized === true);
+    ipcRenderer.on("win:maximized", relay);
+    return () => ipcRenderer.removeListener("win:maximized", relay);
+  },
   ...(ptyAllowed ? { pty: localPtyApi() } : {}),
   ...(filesEdition ? { onPagesChanged } : {}),
 });

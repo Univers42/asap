@@ -1,7 +1,8 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
-const { toggleMaximize } = require("../desktop-window");
+const { EventEmitter } = require("node:events");
+const { toggleMaximize, reportMaximized } = require("../desktop-window");
 
 const AREA = { x: 0, y: 30, width: 1920, height: 960 };
 
@@ -11,6 +12,7 @@ function macFrameless(bounds) {
     bounds,
     getBounds() { return { ...this.bounds }; },
     isMaximized: () => false,
+    isFullScreen: () => false,
     maximize() { this.bounds = { ...AREA }; },
     unmaximize() { throw new Error("unmaximize on a window that says it is not maximized"); },
     setBounds(b) { this.bounds = { ...b }; },
@@ -44,4 +46,23 @@ test("uses the system's own unmaximize where isMaximized() works", () => {
   assert.strictEqual(toggleMaximize(win, AREA), "maximized");
   assert.strictEqual(toggleMaximize(win, AREA), "restored");
   assert.deepStrictEqual(win.getBounds(), before);
+});
+
+test("reports the state on each change and after every page load, not on every resize", () => {
+  const win = Object.assign(new EventEmitter(), macFrameless({ x: 320, y: 60, width: 1280, height: 832 }));
+  win.isDestroyed = () => false;
+  win.webContents = new EventEmitter();
+  const sent = [];
+  const stop = reportMaximized(win, () => AREA, (state) => sent.push(state));
+  win.webContents.emit("did-finish-load");
+  toggleMaximize(win, AREA);
+  win.emit("resize");
+  win.emit("resize");
+  toggleMaximize(win, AREA);
+  win.emit("resize");
+  win.webContents.emit("did-finish-load");
+  assert.deepStrictEqual(sent, [false, true, false, false]);
+  stop();
+  win.emit("maximize");
+  assert.strictEqual(win.listenerCount("resize"), 0);
 });

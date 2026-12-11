@@ -30,4 +30,31 @@ function toggleMaximize(win, workArea, defaultSize = { width: 1280, height: 832 
   return "restored";
 }
 
-module.exports = { toggleMaximize, fillsWorkArea };
+function isMaximizedLike(win, workArea) {
+  return win.isMaximized() || win.isFullScreen() || fillsWorkArea(win.getBounds(), workArea);
+}
+
+// Sends the window's maximized state (the toggle's own reading of it) to the title bar on each
+// change, and again after every page load, so its button shows maximize or restore. Returns the
+// unsubscribe function.
+function reportMaximized(win, areaOf, send) {
+  let last = null;
+  const update = (force) => {
+    if (win.isDestroyed()) return;
+    const now = isMaximizedLike(win, areaOf(win));
+    if (now === last && !force) return;
+    last = now;
+    send(now);
+  };
+  const onChange = () => update(false);
+  const onLoad = () => update(true);
+  const events = ["maximize", "unmaximize", "resize", "enter-full-screen", "leave-full-screen"];
+  for (const name of events) win.on(name, onChange);
+  win.webContents.on("did-finish-load", onLoad);
+  return () => {
+    for (const name of events) win.removeListener(name, onChange);
+    win.webContents.removeListener("did-finish-load", onLoad);
+  };
+}
+
+module.exports = { toggleMaximize, fillsWorkArea, isMaximizedLike, reportMaximized };

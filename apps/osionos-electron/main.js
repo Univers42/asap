@@ -21,7 +21,7 @@ const { activeProfile, customOrigin, partitionFor, isSameOrigin } = require("./d
 const { startRemoteProfile, createServerChooser } = require("./desktop-server-window");
 const { createMountsWindow } = require("./desktop-mounts-window");
 const { wantsFilesEdition, startFilesEdition } = require("./desktop-files-edition");
-const { toggleMaximize } = require("./desktop-window");
+const { toggleMaximize, reportMaximized, isMaximizedLike } = require("./desktop-window");
 
 // The renderer (secure app:// origin) calls the plain-HTTP query-router same-origin via
 // app://osionos/__baas/*, relayed here in main: a direct http:// fetch is upgraded to https
@@ -133,6 +133,10 @@ ipcMain.on("win:toggle-maximize", (event) => {
   if (!senderAllowed(event, mainWindow && mainWindow.webContents)) return;
   if (mainWindow) toggleMaximize(mainWindow, screen.getDisplayMatching(mainWindow.getBounds()).workArea);
 });
+ipcMain.handle("win:is-maximized", (event) => {
+  if (!senderAllowed(event, mainWindow && mainWindow.webContents) || !mainWindow) return false;
+  return isMaximizedLike(mainWindow, screen.getDisplayMatching(mainWindow.getBounds()).workArea);
+});
 ipcMain.on("win:close", (event) => {
   if (!senderAllowed(event, mainWindow && mainWindow.webContents)) return;
   if (mainWindow) mainWindow.close();
@@ -199,6 +203,8 @@ function createWindow() {
   // A destroyed BrowserWindow throws on .webContents; the win:* handlers read it on every message.
   win.on("closed", () => { if (mainWindow === win) mainWindow = null; });
 
+  const workAreaOf = (w) => screen.getDisplayMatching(w.getBounds()).workArea;
+  reportMaximized(win, workAreaOf, (maximized) => win.webContents.send("win:maximized", maximized));
   win.once("ready-to-show", () => win.show());
   win.loadURL(appHome());
 
