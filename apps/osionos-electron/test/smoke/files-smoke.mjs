@@ -7,7 +7,7 @@
 // there they are SKIP, and the caller stops Electron.
 // Caveat: the page is created through the app's /api from inside the page (the real origin
 // and headers), not by clicking the sidebar; the UI check is that the sidebar then lists it.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { cdp, pageTarget, pick, report, sleep } from "./smoke-cdp.mjs";
@@ -59,6 +59,24 @@ const reread = await evaluate(`(async () => {
   return (await r.json()).content?.[0]?.content;
 })()`);
 verdict(reread === "edited in another editor", "outside-edit-read-back", String(reread));
+
+// ADR 0092 portable names, on this OS's own filesystem (APFS and NTFS fold case; NTFS refuses
+// reserved names and "?:"): titles that collide by case or Unicode form, or that Windows refuses,
+// each get their own file, nested under a parent's folder, and every title reads back unchanged.
+const TRICKY = ["Q1: plan? <a|b>", "CON", "été", "été", "ÉTÉ", "Notes", "notes", "trailing. "];
+const names = await evaluate(`(async () => {
+  const h = { authorization: "Bearer ${api?.token}", "content-type": "application/json" };
+  const post = async (body) => (await fetch("/api/pages", { method: "POST", headers: h, body: JSON.stringify({ workspaceId: ${JSON.stringify(api?.workspaceId)}, ...body }) })).json();
+  const parent = await post({ title: "Names parent" });
+  const kids = [];
+  for (const title of ${JSON.stringify(TRICKY)}) kids.push((await post({ title, parentPageId: parent._id }))._id);
+  const back = await Promise.all(kids.map(async (id) => (await (await fetch("/api/pages/" + id, { headers: h })).json()).title));
+  return { kids, back };
+})()`);
+const kidsDir = join(workspaceDir, "Names parent");
+const kidFiles = existsSync(kidsDir) ? readdirSync(kidsDir).filter((n) => n.endsWith(".omd")) : [];
+verdict(new Set(names?.kids).size === TRICKY.length && kidFiles.length === TRICKY.length, "portable-names-distinct-files", `${kidFiles.length} files for ${TRICKY.length} titles: ${JSON.stringify(kidFiles)}`);
+verdict(JSON.stringify(names?.back) === JSON.stringify(TRICKY), "portable-names-titles-kept", JSON.stringify(names?.back));
 
 await c.send("Page.reload", { ignoreCache: true });
 await sleep(10000);
