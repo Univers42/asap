@@ -95,22 +95,34 @@ const droppedAt = Date.now();
 let seen = false;
 while (!seen && Date.now() - droppedAt < 5000) { await sleep(100); seen = await evaluate(`document.body.innerText.includes(${JSON.stringify(DROPPED)})`); }
 verdict(seen === true && Date.now() - droppedAt <= 2000, "outside-file-appears-live", `${seen ? `${Date.now() - droppedAt} ms` : "not shown in 5 s"}`);
-// The frameless window's own controls, clicked through Blink's input path (a React onClick handed
-// the bridge its event once, and the bridge's clone of it threw before any IPC).
+// The window's buttons. macOS keeps the system's own, which CDP cannot see or click: there the
+// check is that the bar draws none and leaves their corner empty.
+// Caveat: so on macOS nothing here proves the system's buttons act; that is checked by hand on a Mac.
+// Elsewhere the bar's own maximize button is clicked twice through Blink's input path (a React
+// onClick handed the bridge its event once, and the bridge's clone of it threw before any IPC).
+// WHY it is located again before each click: restoring shrinks the window, the buttons move with
+// its right edge, and the second click at the old point closed the app (Windows, CI run 48819304748).
 // Caveat: X11 without a window manager (xvfb) ignores maximize, so Linux checks only that no exception is thrown.
-// The button reads "Restore window" when the window opens filling a small display (CI: 1024x768).
-const maxAt = await evaluate(`(() => { const r = document.querySelector('button[aria-label="Maximize window"], button[aria-label="Restore window"]')?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`);
-const windowSize = () => evaluate("outerWidth + 'x' + outerHeight");
+const toggleAt = () => evaluate(`(() => { const b = document.querySelector('button[aria-label="Maximize window"], button[aria-label="Restore window"]'); const r = b?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2, label: b.getAttribute("aria-label"), size: outerWidth + "x" + outerHeight } : null; })()`);
 const thrownCount = () => c.events.filter((e) => e.method === "Runtime.exceptionThrown").length;
-const clickAt = async ({ x, y }) => {
-  for (const type of ["mousePressed", "mouseReleased"]) await c.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
-  await sleep(1500);
-};
-const sizeBefore = await windowSize(), thrownBefore = thrownCount();
-let sizeAfter = null;
-if (maxAt) { await clickAt(maxAt); sizeAfter = await windowSize(); await clickAt(maxAt); }
-const thrown = thrownCount() - thrownBefore;
-verdict(maxAt !== null && thrown === 0 && (process.platform === "linux" || sizeAfter !== sizeBefore), "window-controls-work", `maximize ${sizeBefore} -> ${sizeAfter}, ${thrown} exceptions`);
+const thrownBefore = thrownCount();
+if (process.platform === "darwin") {
+  const bar = await evaluate(`({ native: window.osionosDesktop?.nativeWindowButtons, own: document.querySelectorAll('button[aria-label$=" window"]').length, corner: document.querySelector('[data-testid="native-window-buttons-inset"]')?.getBoundingClientRect().width ?? 0 })`);
+  verdict(bar?.native === true && bar.own === 0 && bar.corner >= 60, "window-controls-work", `system buttons: ${JSON.stringify(bar)}`);
+} else {
+  const seen = [];
+  for (let click = 0; click < 2; click++) {
+    const at = await toggleAt();
+    if (!at) break;
+    seen.push(`${at.label} at ${at.size}`);
+    for (const type of ["mousePressed", "mouseReleased"]) await c.send("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: "left", clickCount: 1 });
+    await sleep(1500);
+  }
+  const after = await toggleAt();
+  const thrown = thrownCount() - thrownBefore;
+  const resized = new Set([...seen, `${after?.label} at ${after?.size}`].map((line) => line.split(" at ")[1])).size > 1;
+  verdict(seen.length === 2 && after !== null && thrown === 0 && (process.platform === "linux" || resized), "window-controls-work", `${seen.join(" -> ")} -> ${after?.label} at ${after?.size}, ${thrown} exceptions`);
+}
 const region = await evaluate(`getComputedStyle(document.querySelector('[data-testid="app-topbar"]')).getPropertyValue("-webkit-app-region")`);
 verdict(region === "drag", "titlebar-drags", `top bar app-region: ${region}`);
 const shot = await c.send("Page.captureScreenshot", { format: "png" });

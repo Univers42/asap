@@ -17,17 +17,31 @@ export async function pageTarget() {
   throw new Error("no app://osionos page within 120 s");
 }
 
+// WHY sends reject when the socket closes: a page that closed mid-call left its send pending
+// forever, and the smoke ended with exit 13 and no verdict (Windows, CI run 48819304748).
 export function cdp(wsUrl) {
   const ws = new WebSocket(wsUrl);
   let id = 0;
+  let closed = false;
   const pending = new Map();
   const events = [];
+  const gone = (method) => new Error(`the app's page closed while waiting for ${method}`);
   ws.onmessage = (m) => {
     const msg = JSON.parse(m.data);
-    if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); } else if (msg.method) events.push(msg);
+    if (msg.id && pending.has(msg.id)) { pending.get(msg.id).resolve(msg); pending.delete(msg.id); } else if (msg.method) events.push(msg);
+  };
+  ws.onclose = () => {
+    closed = true;
+    for (const call of pending.values()) call.reject(gone(call.method));
+    pending.clear();
   };
   const ready = new Promise((r) => (ws.onopen = r));
-  const send = (method, params = {}) => new Promise((resolve) => { const n = ++id; pending.set(n, resolve); ws.send(JSON.stringify({ id: n, method, params })); });
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    if (closed) { reject(gone(method)); return; }
+    const n = ++id;
+    pending.set(n, { resolve, reject, method });
+    ws.send(JSON.stringify({ id: n, method, params }));
+  });
   return { ready, send, events, close: () => ws.close() };
 }
 

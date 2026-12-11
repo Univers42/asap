@@ -92,11 +92,11 @@ async function singleTitlebar(page) {
 async function titlebarMaximize(app, page) {
   const isMax = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMaximized());
   const before = await isMax();
-  await windowButton(page, "Maximize window").click();
+  await windowButton(page, /^(Maximize|Restore) window$/).click();
   await page.waitForTimeout(500); // the WM acknowledges maximize asynchronously
   const after = await isMax();
   if (before === after) throw new Error(`isMaximized stayed ${before}`);
-  await windowButton(page, "Maximize window").click();
+  await windowButton(page, /^(Maximize|Restore) window$/).click();
   await page.waitForTimeout(500);
   return `isMaximized ${before} -> ${after} -> ${await isMax()}`;
 }
