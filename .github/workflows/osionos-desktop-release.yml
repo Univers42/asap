@@ -1,0 +1,230 @@
+name: osionos desktop release
+
+# ASAP Local (the files edition, ADR 0092) packaged for Linux, macOS and Windows. Each OS builds
+# its own installer, then the same signed-in tour as osionos-desktop-tour.yml runs against the
+# PACKAGED app, not the source tree. The installers reach a GitHub pre-release only when the run
+# is dispatched with publish=true, after every OS passed.
+# Caveat: the binaries are unsigned (macOS ad-hoc only, no notarization; Windows no Authenticode),
+# so Gatekeeper and SmartScreen warn on first launch; SHA256SUMS and a build-provenance
+# attestation are what a downloader can check instead. The router for attached databases ships
+# on Linux only; macOS and Windows run without database attach.
+
+on:
+  # A push builds and tours the installers; only a dispatch with publish=true releases them.
+  push:
+    branches: [develop]
+    paths:
+      - ".github/workflows/osionos-desktop-release.yml"
+      - "apps/osionos-electron/**"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version, e.g. 0.6.0 (tag asap-local-v<version>)"
+        required: true
+      osionos_ref:
+        description: "osionos branch or commit the renderer is built from"
+        default: develop
+      publish:
+        description: "Create the GitHub pre-release after every OS passed"
+        type: boolean
+        default: false
+
+concurrency:
+  group: osionos-desktop-release-${{ inputs.version || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+permissions:
+  contents: read
+
+env:
+  OSIONOS_REF: ${{ inputs.osionos_ref || 'develop' }}
+  VERSION: ${{ inputs.version || '0.5.4-ci' }}
+
+jobs:
+  renderer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Version is semver
+        run: '[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "bad version: $VERSION"; exit 1; }'
+
+      - name: Submodules over anonymous HTTPS
+        run: |
+          git config --global --add url."https://github.com/".insteadOf "git@github.com:"
+          git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+
+      - name: osionos at ${{ env.OSIONOS_REF }}, with its nested submodules
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 apps/osionos/app
+          git -C apps/osionos/app fetch --depth 1 origin "$OSIONOS_REF"
+          git -C apps/osionos/app checkout -q FETCH_HEAD
+          git -C apps/osionos/app submodule update --init --recursive --depth 1
+          git -C apps/osionos/app log -1 --format='osionos %H %s'
+
+      - name: The files-edition renderer and the .omd codec
+        run: bash apps/osionos-electron/build.sh --files --renderer-only
+
+      - name: The data-plane router (Linux x64)
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 apps/grobase
+          git -C apps/grobase fetch --depth 1 origin develop
+          ROUTER_BUILD_DIR="$RUNNER_TEMP/router" GROBASE_REF=origin/develop \
+            bash apps/osionos-electron/build-router.sh apps/osionos-electron/router-runtime/data-plane-router
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: files-renderer
+          path: |
+            apps/osionos-electron/renderer
+            apps/osionos-electron/native/.generated
+            apps/osionos-electron/router-runtime
+          include-hidden-files: true
+          retention-days: 3
+
+  package:
+    name: package (${{ matrix.os }})
+    needs: renderer
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            targets: --linux AppImage deb --x64
+          - os: macos-latest
+            targets: --mac dmg zip --arm64 --x64
+          - os: windows-latest
+            targets: --win nsis --x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/osionos-electron
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: files-renderer
+          path: apps/osionos-electron
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: Dependencies and icons
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/electron/install.js
+          cp ../osionos-desktop/src-tauri/icons/128x128@2x.png icon.png
+          cp ../osionos-desktop/src-tauri/icons/icon.icns icon.icns
+          cp ../osionos-desktop/src-tauri/icons/icon.ico icon.ico
+
+      # electron-builder rebuilds node-pty (the terminal) for each target arch.
+      - name: Package
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            chmod 755 router-runtime/data-plane-router
+            extra=(--config.extraResources.0.from=router-runtime --config.extraResources.0.to=router-runtime)
+          fi
+          npx --no-install electron-builder ${{ matrix.targets }} --publish never \
+            --config.directories.output=dist-files --config.extraMetadata.version="$VERSION" \
+            --config.mac.identity=- --config.mac.icon=icon.icns --config.mac.category=public.app-category.productivity \
+            --config.win.icon=icon.ico "${extra[@]}"
+          ls -la dist-files
+
+      - name: Chromium sandbox helper (Linux), as the .deb installs it
+        if: runner.os == 'Linux'
+        run: |
+          sudo chown root:root dist-files/linux-unpacked/chrome-sandbox
+          sudo chmod 4755 dist-files/linux-unpacked/chrome-sandbox
+
+      - name: Sign in and tour the packaged app
+        env:
+          SMOKE_TOUR: "1"
+          SMOKE_OUT: ${{ runner.temp }}/tour
+        run: |
+          set -euo pipefail
+          mkdir -p "$SMOKE_OUT"
+          case "$RUNNER_OS" in
+            Linux) bin=dist-files/linux-unpacked/osionos-desktop ;;
+            macOS) bin=$(ls -d dist-files/mac-arm64/*.app)/Contents/MacOS/osionos ;;
+            Windows) bin=dist-files/win-unpacked/osionos.exe ;;
+          esac
+          [ -x "$bin" ] || { echo "no packaged binary at $bin"; find dist-files -maxdepth 3 | head -40; exit 1; }
+          launch=("$bin" --remote-debugging-port=9222)
+          [ "$RUNNER_OS" = Linux ] && launch=(xvfb-run -a -s "-screen 0 1440x900x24" "${launch[@]}")
+          "${launch[@]}" >"$SMOKE_OUT/electron.log" 2>&1 &
+          rc=0
+          node test/smoke/files-smoke.mjs || rc=$?
+          kill %1 2>/dev/null || true
+          [ "$rc" = 0 ] || { echo "--- electron.log"; tail -50 "$SMOKE_OUT/electron.log"; }
+          exit "$rc"
+
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tour-packaged-${{ matrix.os }}
+          path: ${{ runner.temp }}/tour
+          retention-days: 7
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installers-${{ matrix.os }}
+          path: |
+            apps/osionos-electron/dist-files/*.AppImage
+            apps/osionos-electron/dist-files/*.deb
+            apps/osionos-electron/dist-files/*.dmg
+            apps/osionos-electron/dist-files/*.zip
+            apps/osionos-electron/dist-files/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: inputs.publish
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: installers-*
+          merge-multiple: true
+          path: out
+
+      - name: Checksums
+        working-directory: out
+        run: sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/*
+
+      - name: Pre-release asap-local-v${{ env.VERSION }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "asap-local-v$VERSION" out/* --prerelease --target "$GITHUB_SHA" \
+            --title "ASAP Local $VERSION" --notes-file apps/osionos-electron/RELEASE-NOTES.md
