@@ -57,7 +57,23 @@ function validMount(input, suitePorts) {
   if (!MOUNT_ID.test(id)) fail("A database id is a lowercase UUID.");
   const label = String(input?.label ?? "").trim();
   if (!label || label.length > 80 || /[\0-\x1f]/.test(label)) fail("Give the database a name of 1 to 80 characters.");
-  return { id, engine: String(input.engine), label, dsn: mountDsn(input, suitePorts) };
+  const dsn = mountDsn(input, suitePorts);
+  const engine = String(input.engine);
+  return engine === "sqlite" ? { id, engine, label, dsn } : { id, engine, label, dsn, host: String(input.host).trim() };
+}
+
+// Whether the router may accept SQL Server certificates it cannot verify (its process-wide
+// DATA_PLANE_TLS_INSECURE; groot ADR 0095). WHY: a stock SQL Server signs its own certificate, so
+// every query to one on this computer failed with "Timed out in bb8" (measured 2026-12-11, SQL
+// Server 2022, router of CI build 48806405175). Yes only when every attached SQL Server was typed
+// as 127.0.0.1, localhost or [::1]; one on another host turns the check back on for all of them.
+// Caveat: a mount stored before 0.6.2 has no host and counts as remote until it is attached
+// again. On a computer shared with other accounts, a program holding the SQL Server port while
+// the server is down receives the login either way: its real certificate is self-signed too.
+function trustsLocalSqlServerCertificate(mounts) {
+  const sqlServers = mounts.filter((m) => m.engine === "mssql");
+  return sqlServers.length > 0 && sqlServers.every((m) => LOOPBACK.has(m.host))
+    && !mounts.some((m) => /^rediss:|#/.test(String(m.dsn)));
 }
 
 // The app's Settings → Databases sends one connection string; this splits it into the fields
@@ -96,4 +112,4 @@ function saveMounts(file, mounts, safeStorage) {
   return sealedFiles(safeStorage).write(file, JSON.stringify(mounts));
 }
 
-module.exports = { ENGINES, mountDsn, validMount, fieldsFromDsn, loadMounts, saveMounts };
+module.exports = { ENGINES, mountDsn, validMount, trustsLocalSqlServerCertificate, fieldsFromDsn, loadMounts, saveMounts };

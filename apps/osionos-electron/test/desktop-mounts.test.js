@@ -7,7 +7,7 @@ const { assertOwnerOnly } = require("./owner-only");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { mountDsn, validMount, loadMounts, saveMounts } = require("../desktop-mounts");
+const { mountDsn, validMount, trustsLocalSqlServerCertificate, loadMounts, saveMounts } = require("../desktop-mounts");
 
 const SUITE = [54329, 9998, 33001, 4010, 8788, 4000, 4011];
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mounts-"));
@@ -46,7 +46,7 @@ describe("validMount", () => {
     const id = "0b6f1c2a-4c1e-4f7e-9a3b-111111111111";
     const m = validMount({ id, label: " Shop DB ", engine: "postgresql", host: "localhost", database: "shop" }, SUITE);
     assert.equal(m.label, "Shop DB");
-    assert.deepEqual(m, { id, engine: "postgresql", label: "Shop DB", dsn: "postgres://localhost:5432/shop" });
+    assert.deepEqual(m, { id, engine: "postgresql", label: "Shop DB", dsn: "postgres://localhost:5432/shop", host: "localhost" });
     for (const bad of ["", "shop", "0B6F1C2A-4C1E-4F7E-9A3B-111111111111", "__proto__", `${id}x`]) {
       assert.throws(() => validMount({ id: bad, label: "x", engine: "sqlite", file: "/x.db" }, SUITE), /lowercase UUID/, bad);
     }
@@ -81,5 +81,27 @@ describe("loadMounts / saveMounts", () => {
       assert.deepEqual(loadMounts(file, ss), mounts);
     }
     assert.deepEqual(loadMounts(path.join(dir, "none.json"), keychain), []);
+  });
+});
+
+describe("trustsLocalSqlServerCertificate", () => {
+  const sqlServer = (host) => ({ engine: "mssql", host, dsn: `mssql://sa:pw@${host}:1433/db` });
+  const postgres = { engine: "postgresql", host: "db.example.com", dsn: "postgres://db.example.com:5432/x" };
+  it("is yes only when every attached SQL Server was typed as this computer", () => {
+    for (const host of ["127.0.0.1", "localhost", "[::1]"]) assert.equal(trustsLocalSqlServerCertificate([sqlServer(host), postgres]), true, host);
+    assert.equal(trustsLocalSqlServerCertificate([sqlServer("127.0.0.1"), sqlServer("localhost")]), true);
+  });
+  it("is no without a SQL Server, with one elsewhere, or with a host that only resembles loopback", () => {
+    assert.equal(trustsLocalSqlServerCertificate([postgres]), false);
+    assert.equal(trustsLocalSqlServerCertificate([]), false);
+    assert.equal(trustsLocalSqlServerCertificate([sqlServer("127.0.0.1"), sqlServer("10.0.0.5")]), false);
+    for (const host of ["::ffff:127.0.0.1", "[::ffff:127.0.0.1]", "127.0.0.2", "127.1", "0.0.0.0", "LOCALHOST", "localhost.", "::1", undefined]) {
+      assert.equal(trustsLocalSqlServerCertificate([sqlServer(host)]), false, String(host));
+    }
+  });
+  it("is no beside a rediss:// mount or any connection string holding #, whose #insecure the same switch would allow", () => {
+    assert.equal(trustsLocalSqlServerCertificate([sqlServer("127.0.0.1"), { engine: "redis", host: "r", dsn: "rediss://r:6379/0" }]), false);
+    assert.equal(trustsLocalSqlServerCertificate([sqlServer("127.0.0.1"), { engine: "redis", host: "r", dsn: "redis://r:6379/0#insecure" }]), false);
+    assert.equal(trustsLocalSqlServerCertificate([{ engine: "mssql", host: "127.0.0.1", dsn: "mssql://sa:p#w@127.0.0.1:1433/db" }]), false);
   });
 });

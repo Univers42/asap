@@ -10,6 +10,7 @@ const path = require("node:path");
 const { existsSync, readFileSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
 const { createDatabases } = require("./desktop-databases");
+const { trustsLocalSqlServerCertificate } = require("./desktop-mounts");
 const { sealedFiles } = require("./desktop-seal");
 
 function wantsFilesEdition(env, configFile) {
@@ -23,7 +24,7 @@ async function startRouter({ load, routerBinary, userDataDir, safeStorage, confi
   const { createRouterChild } = await load("routerChild.mjs");
   const { createFacadeCore } = await load("dataFacade.mjs");
   const dataDir = path.join(userDataDir, "files-edition");
-  const router = createRouterChild({ binary: routerBinary, dataDir });
+  const router = createRouterChild({ binary: routerBinary, dataDir, acceptsUnverifiedSqlServer: trustsLocalSqlServerCertificate });
   const databases = createDatabases({ file: path.join(dataDir, "mounts.json"), safeStorage, router: () => router, reservedPorts: () => [router.port()].filter(Boolean), confirm: confirmAttach });
   const attached = databases.records();
   // A router that will not start leaves the workspace usable; the databases answer 503 until an attach retries.

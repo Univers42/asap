@@ -4,7 +4,9 @@
 // introspect the database; otherwise it is undone. Callers see id, name and engine, never a DSN.
 const { performance } = require("node:perf_hooks");
 const crypto = require("node:crypto");
-const { validMount, fieldsFromDsn, loadMounts, saveMounts } = require("./desktop-mounts");
+const { validMount, fieldsFromDsn, loadMounts, saveMounts, trustsLocalSqlServerCertificate } = require("./desktop-mounts");
+
+const CERTIFICATE_HINT = " ASAP checks a SQL Server's certificate unless every attached SQL Server is on this computer (127.0.0.1, localhost or ::1); one that signs its own certificate fails that check.";
 
 const listed = (m) => ({ id: m.id, label: m.label, engine: m.engine });
 
@@ -40,7 +42,8 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
     const probe = await running().probeMount(mount.id);
     if (!probe.ok) {
       await running().setMounts(current);
-      throw Object.assign(new Error(`ASAP could not open this database: ${probe.message}`), { status: 422 });
+      const hint = mount.engine === "mssql" && !trustsLocalSqlServerCertificate([...current, mount]) ? CERTIFICATE_HINT : "";
+      throw Object.assign(new Error(`ASAP could not open this database: ${probe.message}${hint}`), { status: 422 });
     }
     const sealed = saveMounts(file, [...current, mount], safeStorage);
     return { mount: listed(mount), tables: probe.tables, sealed };

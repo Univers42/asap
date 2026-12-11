@@ -7,7 +7,7 @@
 // between; the start then fails with "router did not answer" and the next attach retries.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, mkdirSync, openSync, rmSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 
@@ -41,7 +41,9 @@ export function forgetStaleKeys(routerDir) {
 const routerMounts = (mounts) => JSON.stringify(Object.fromEntries(mounts.map((m) => [m.id, { engine: m.engine, dsn: m.dsn, isolation: "tenant_owned" }])));
 
 // binary: the router executable. dataDir: where its key store and log live (owner-only).
-export function createRouterChild({ binary, dataDir, key = randomBytes(32).toString("hex"), readyTimeoutMs = 15000 }) {
+// acceptsUnverifiedSqlServer(mounts): whether this start skips SQL Server certificate checks
+// (desktop-mounts.js trustsLocalSqlServerCertificate); decided again on every start.
+export function createRouterChild({ binary, dataDir, key = randomBytes(32).toString("hex"), readyTimeoutMs = 15000, acceptsUnverifiedSqlServer = () => false }) {
   let child = null;
   let url = null;
   let port = null;
@@ -59,9 +61,12 @@ export function createRouterChild({ binary, dataDir, key = randomBytes(32).toStr
     port ??= await freePort();
     forgetStaleKeys(join(dataDir, "router"));
     const log = openSync(join(dataDir, "logs", "router.log"), "a", 0o600);
+    const unverified = acceptsUnverifiedSqlServer(mounts);
     let spawned;
     try {
+      writeSync(log, `${new Date().toISOString()} router start: SQL Server certificates ${unverified ? "accepted unverified (every SQL Server is on this computer)" : "verified"}\n`);
       spawned = spawn(binary, [], { stdio: ["ignore", log, log], env: childEnv({
+        ...(unverified ? { DATA_PLANE_TLS_INSECURE: "1" } : {}),
         DATA_PLANE_ROUTER_HOST: LOOPBACK, DATA_PLANE_ROUTER_PORT: String(port),
         NANO_DATA_DIR: join(dataDir, "router"), NANO_ADMIN_KEY: key,
         NANO_MOUNTS: routerMounts(mounts), RUST_LOG: "warn" }) });

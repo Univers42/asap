@@ -23,3 +23,21 @@ it("forgetStaleKeys removes the key store a previous launch left, and nothing el
   assert.deepEqual(fs.readdirSync(dir), ["main.db"]);
   fs.rmSync(dir, { recursive: true });
 });
+
+it("passes the unverified-certificate switch to the router only when the caller's rule says yes, and logs which", async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const { createRouterChild } = await import(pathToFileURL(path.join(__dirname, "..", "native", "routerChild.mjs")).href);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "router-tls-"));
+  const binary = path.join(dir, "fake-router.sh");
+  fs.writeFileSync(binary, "#!/bin/sh\necho \"switch=${DATA_PLANE_TLS_INSECURE:-unset}\"\n", { mode: 0o700 });
+  for (const [answer, expected, words] of [[true, "switch=1", "accepted unverified"], [false, "switch=unset", "certificates verified"]]) {
+    const router = createRouterChild({ binary, dataDir: path.join(dir, String(answer)), readyTimeoutMs: 600, acceptsUnverifiedSqlServer: () => answer });
+    await assert.rejects(router.setMounts([{ id: "m", engine: "mssql", dsn: "mssql://x" }]), /did not answer/);
+    const log = fs.readFileSync(path.join(dir, String(answer), "logs", "router.log"), "utf8");
+    assert.match(log, new RegExp(expected));
+    assert.match(log, new RegExp(words));
+    assert.doesNotMatch(log, /mssql:\/\//);
+  }
+  fs.rmSync(dir, { recursive: true });
+});

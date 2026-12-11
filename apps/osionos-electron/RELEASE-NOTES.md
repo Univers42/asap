@@ -23,6 +23,8 @@ corrupted, not where it came from.
 Attach your own databases with Ctrl+Shift+D (⌘⇧D on a Mac): PostgreSQL, MySQL/MariaDB,
 SQL Server, MongoDB, Redis or a SQLite file, on every system. Each connection goes through
 grobase's data-plane router, bundled in the app; you confirm each one, and its password is kept
-in the system keychain.
+in the system keychain. A SQL Server that signs its own certificate (the default of a local install)
+is accepted only while every attached SQL Server is on this computer; on a computer shared with
+other accounts, attach one only if you trust them.
 
 Not in this release: Intel Macs, sharing, signing in to an online workspace, and AI.
