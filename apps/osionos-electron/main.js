@@ -65,6 +65,13 @@ const confirmAttach = async ({ engine, name, where }) => (await dialog.showMessa
   type: "question", buttons: ["Attach", "Cancel"], defaultId: 1, cancelId: 1, title: "Attach a database",
   message: `Attach the ${engine} database "${name}"?`, detail: `ASAP will connect to ${where} with the credentials you entered.`,
 })).response === 0;
+// An AI provider saved by the page (ADR 0094 L4): the host is the URL parser's punycode form, so a
+// look-alike Unicode name shows as xn--…; Cancel is the default and the Escape answer.
+const confirmProvider = async ({ host, loopback }) => (await dialog.showMessageBox(...(mainWindow && !mainWindow.isDestroyed() ? [mainWindow] : []), {
+  type: "question", buttons: ["Use this provider", "Cancel"], defaultId: 1, cancelId: 1, title: "Use an AI provider",
+  message: `Send AI prompts to ${host}?`,
+  detail: loopback ? `${host} is on this computer: prompts stay on this device.` : `Prompts and the text you ask about will leave this device for ${host}, with the key you entered.`,
+})).response === 0;
 const EDITION = editionOf({ isFiles: IS_FILES, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
 let filesEdition = null, stopFolderGuard = null;
 const appHome = () => (filesEdition ? filesEdition.homeUrl() : "app://osionos/index.html");
@@ -229,7 +236,7 @@ app.whenReady().then(async () => {
   }
   if (IS_FILES) {
     try {
-      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach });
+      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider });
     } catch (e) { dialog.showErrorBox("ASAP could not open its workspace folders", e && e.message ? e.message : String(e)); app.exit(1); return; }
     filesEdition.watchPages((change) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("asap:pages-changed", change); });
     filesEdition.openStores();

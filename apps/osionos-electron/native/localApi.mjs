@@ -4,14 +4,25 @@
 // so no port is opened. Every path not listed here answers 404 `not_served` (ADR 0092 table).
 import { ApiError } from "./pageFiles.mjs";
 import { databaseRoutes } from "./localDatabases.mjs";
+import { aiRoutes } from "./localAi.mjs";
 
 const MAX_BODY = 32 * 1024 * 1024;
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-async function bodyOf(request) {
-  if (Number(request.headers.get("content-length") || 0) > MAX_BODY) throw new ApiError(413, { error: "too_large" });
-  const text = await request.text();
-  if (text.length > MAX_BODY) throw new ApiError(413, { error: "too_large" });
+// Counts bytes as they arrive: a body with no content-length is refused at the limit, never
+// buffered whole first.
+async function bodyOf(request, max = MAX_BODY) {
+  if (Number(request.headers.get("content-length") || 0) > max) throw new ApiError(413, { error: "too_large" });
+  const chunks = [];
+  let size = 0;
+  if (request.body) {
+    for await (const chunk of request.body) {
+      size += chunk.byteLength;
+      if (size > max) { await request.body.cancel().catch(() => {}); throw new ApiError(413, { error: "too_large" }); }
+      chunks.push(chunk);
+    }
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
   if (!text) return {};
   try { return JSON.parse(text); } catch { throw new ApiError(400, { error: "invalid_json" }); }
 }
@@ -54,7 +65,8 @@ const patternOf = (route) => new RegExp(`^${route.replace(/:[^/]+/g, "([^/]+)")}
 
 // databases + serve: the attached databases and the router facade (desktop-databases.js,
 // dataFacade.mjs); absent where no router ships, and then /api/databases is not served.
-export function createLocalApi({ session, registry, databases = null, serve = null }) {
+// ai: { provider } from aiProvider.mjs (ADR 0094); absent, /api/ai/local/* is not served.
+export function createLocalApi({ session, registry, databases = null, serve = null, ai = null }) {
   function storeOf(workspaceId) {
     const store = registry.store(String(workspaceId ?? ""));
     if (!store) throw new ApiError(404, { error: "workspace_not_found" });
@@ -81,7 +93,7 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
     "POST /api/auth/bridge/logout": (req) => { session.logout(req.headers.get("authorization")); return new Response(null, { status: 204 }); },
     "POST /api/auth/login": () => json(403, { error: "local_owner_only" }),
     "POST /api/auth/register": () => json(403, { error: "local_owner_only" }),
-    "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: Boolean(databases) } }),
+    "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: Boolean(databases), aiLocal: Boolean(ai) } }),
   };
 
   const signedIn = {
@@ -110,6 +122,7 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
       throw new ApiError(404, { error: "not_found" });
     },
     ...(databases ? databaseRoutes({ databases, serve, readBody: bodyOf }) : {}),
+    ...(ai ? aiRoutes({ ...ai, readBody: bodyOf }) : {}),
   };
   const patterned = Object.keys(signedIn).filter((r) => r.includes("/:")).map((r) => [r, patternOf(r)]);
 

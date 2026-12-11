@@ -10,6 +10,7 @@ const path = require("node:path");
 const { existsSync, readFileSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
 const { createDatabases } = require("./desktop-databases");
+const { sealedFiles } = require("./desktop-seal");
 
 function wantsFilesEdition(env, configFile) {
   if (env.ASAP_LOCAL_STORE) return env.ASAP_LOCAL_STORE === "files";
@@ -32,18 +33,21 @@ async function startRouter({ load, routerBinary, userDataDir, safeStorage, confi
 
 // trash: (absolutePath) => Promise, Electron's shell.trashItem (F4). routerBinary, safeStorage and
 // confirmAttach({engine, name, where}) => Promise<boolean> serve the attached databases (F14 D2).
-async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, routerBinary = null, safeStorage = null, confirmAttach = async () => false }) {
+// confirmProvider({host, loopback}) => Promise<boolean> is the owner's yes to an AI provider (ADR 0094 L4).
+async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, routerBinary = null, safeStorage = null, confirmAttach = async () => false, confirmProvider = async () => false }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const codec = await load(path.join(".generated", "omdCodec.mjs"));
   const { openRegistry } = await load("localWorkspaces.mjs");
   const { createLocalSession } = await load("localSession.mjs");
   const { createLocalApi } = await load("localApi.mjs");
   const { guardFolders } = await load("folderLock.mjs");
+  const { createAiProvider } = await load("aiProvider.mjs");
   const registry = openRegistry({ configPath: path.join(userDataDir, "files-edition", "workspaces.json"), base: path.join(documentsDir, "ASAP"), codec, trash });
   const session = createLocalSession({ ownerId: registry.ownerId, ownerName: registry.ownerName, workspaces: registry.list });
   const { databases, serve, stop } = await startRouter({ load, routerBinary, userDataDir, safeStorage, confirmAttach });
+  const provider = createAiProvider({ file: path.join(userDataDir, "files-edition", "ai-provider.json"), files: sealedFiles(safeStorage), confirm: confirmProvider });
   return {
-    localApi: createLocalApi({ session, registry, databases, serve }),
+    localApi: createLocalApi({ session, registry, databases, serve, ai: { provider } }),
     databases,
     stop,
     // listener({workspaceId, changed, removed}): pages changed on disk by another program (F16).

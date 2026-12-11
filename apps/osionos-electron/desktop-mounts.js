@@ -2,8 +2,8 @@
 // mounts written here: no HTTP adapter, never the suite's own loopback ports. Credentials are
 // sealed with Electron safeStorage (the OS keychain) when it is available; otherwise a 0600 file,
 // and the caller warns the owner. They reach the router child's env alone.
-const { readFileSync, writeFileSync, mkdirSync } = require("node:fs");
 const path = require("node:path");
+const { sealedFiles } = require("./desktop-seal");
 
 const ENGINES = Object.freeze({
   postgresql: { scheme: "postgres", port: 5432 },
@@ -17,7 +17,6 @@ const ENGINES = Object.freeze({
 const MOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HOST = /^[A-Za-z0-9.-]{1,253}$|^\[[0-9A-Fa-f:.]+\]$/;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
-const SEALED = "safeStorage:v1:";
 
 function fail(message) { throw Object.assign(new Error(message), { status: 422 }); }
 
@@ -85,29 +84,16 @@ function fieldsFromDsn(engine, dsn) {
   return { engine, host: url.hostname, port: url.port, user: decode(url.username), password: decode(url.password), database: decode(url.pathname.replace(/^\//, "")) };
 }
 
-// safeStorage is Electron's (main process). "basic_text" on Linux is not a keychain: plain file then.
-function sealer(safeStorage) {
-  const usable = Boolean(safeStorage?.isEncryptionAvailable?.()) && safeStorage.getSelectedStorageBackend?.() !== "basic_text";
-  return {
-    sealed: usable,
-    seal: (text) => (usable ? SEALED + safeStorage.encryptString(text).toString("base64") : text),
-    open: (text) => (text.startsWith(SEALED) ? safeStorage.decryptString(Buffer.from(text.slice(SEALED.length), "base64")) : text),
-  };
-}
-
 function loadMounts(file, safeStorage) {
-  let raw;
-  try { raw = readFileSync(file, "utf8"); } catch { return []; }
-  const list = JSON.parse(sealer(safeStorage).open(raw));
+  const read = sealedFiles(safeStorage).read(file);
+  if (!read) return [];
+  const list = JSON.parse(read.text);
   return Array.isArray(list) ? list : [];
 }
 
 // Returns whether the file is sealed by the OS keychain (false: a 0600 plain file).
 function saveMounts(file, mounts, safeStorage) {
-  const s = sealer(safeStorage);
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(file, s.seal(JSON.stringify(mounts)), { mode: 0o600 });
-  return s.sealed;
+  return sealedFiles(safeStorage).write(file, JSON.stringify(mounts));
 }
 
 module.exports = { ENGINES, mountDsn, validMount, fieldsFromDsn, loadMounts, saveMounts };

@@ -177,7 +177,7 @@ describe("pages as files", () => {
     assert.equal(hits.length, 1);
     assert.match(hits[0].snippet, /tomato/);
     assert.deepEqual(await call("GET", "/api/chat/rooms"), { status: 404, body: { error: "not_served" } });
-    assert.deepEqual((await call("GET", "/api/capabilities")).body, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: false } });
+    assert.deepEqual((await call("GET", "/api/capabilities")).body, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: false, aiLocal: false } });
   });
 
   it("answers the owner's pages and to-dos as the bridge's self-data rows", async () => {
@@ -218,7 +218,7 @@ describe("the app's route table (F10)", () => {
     const table = ROUTE_TABLE;
     const { registry, session } = rig();
     // Where a router ships (Linux files edition), /api/databases is served too; the app lists both.
-    const routes = createLocalApi({ session, registry, databases: {}, serve: async () => null }).routes;
+    const routes = createLocalApi({ session, registry, databases: {}, serve: async () => null, ai: { provider: {} } }).routes;
     assert.deepEqual([...routes].sort(), JSON.parse(fs.readFileSync(table, "utf8")).sort());
   });
 });
