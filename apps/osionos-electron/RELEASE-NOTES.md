@@ -20,5 +20,9 @@ corrupted, not where it came from.
 | Debian, Ubuntu (x64) | `*.deb` | `sudo apt install ./osionos-desktop_<version>_amd64.deb` |
 | Other Linux (x64) | `*.AppImage` | `chmod +x osionos-*.AppImage && ./osionos-*.AppImage` |
 
+Attach your own databases with Ctrl+Shift+D (⌘⇧D on a Mac): PostgreSQL, MySQL/MariaDB,
+SQL Server, MongoDB, Redis or a SQLite file, on every system. Each connection goes through
+grobase's data-plane router, bundled in the app; you confirm each one, and its password is kept
+in the system keychain.
+
 Not in this release: Intel Macs, sharing, signing in to an online workspace, and AI.
-Attaching an outside database (Ctrl+Shift+D) works only in the Linux builds.
