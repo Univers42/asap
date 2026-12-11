@@ -1,0 +1,163 @@
+// The gate in front of app://files/api/fs (ADR 0098 LF3): POST only, JSON only, from the files
+// origin and the pinned files frame only, a body capped on the bytes that arrive, no CORS header
+// on any answer, and an events long-poll that ends by its deadline or its stream's cancel (U2).
+const { describe, it, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const native = path.join(__dirname, "..", "native");
+const URL_API = "app://files/api/fs";
+const ID_A = "a".repeat(16);
+
+function post(body, { headers = {}, initiator = "app://files", method = "POST" } = {}) {
+  const init = { method, headers: { "content-type": "application/json", ...headers } };
+  if (body !== undefined && method !== "GET") init.body = typeof body === "string" ? body : JSON.stringify(body);
+  const request = new Request(URL_API, init);
+  Object.defineProperty(request, "initiatorOrigin", { value: initiator });
+  return request;
+}
+
+function streamed(bytes) {
+  let sent = 0;
+  const body = new ReadableStream({
+    pull(ctrl) {
+      if (sent >= bytes) return ctrl.close();
+      const size = Math.min(64 * 1024, bytes - sent);
+      sent += size;
+      ctrl.enqueue(new Uint8Array(size).fill(0x20));
+    },
+  });
+  const request = new Request(URL_API, { method: "POST", headers: { "content-type": "application/json" }, body, duplex: "half" });
+  Object.defineProperty(request, "initiatorOrigin", { value: "app://files" });
+  return request;
+}
+
+const corsHeaders = (response) => [...response.headers.keys()].filter((name) => name.startsWith("access-control-"));
+
+describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" && "Windows is off this round (LF23)" }, () => {
+  let createFsApi, createFsSessions, api, sessions, frame, refusals, performed, dir;
+  const open = (extra = {}) => createFsApi({ sessions, frameOf: () => frame, log: (reason) => refusals.push(reason), ...extra });
+
+  beforeEach(async () => {
+    ({ createFsApi } = await import(path.join(native, "hostFsApi.mjs")));
+    ({ createFsSessions } = await import(path.join(native, "hostFsSessions.mjs")));
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-api-")));
+    fs.writeFileSync(path.join(dir, "a.md"), "# a");
+    performed = [];
+    const roots = { list: async () => [{ id: ID_A, label: "~/a", missing: false, allowEdits: false }], resolve: async (id) => (id === ID_A ? dir : null), add: async () => null, remove: async () => true };
+    sessions = createFsSessions({ roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true });
+    const call = sessions.call;
+    // Records an op only once the sessions served it, not when a refusal reached them.
+    sessions.call = (...args) => call(...args).then((answer) => { performed.push(args[2].op); return answer; });
+    frame = "7:3";
+    refusals = [];
+    api = open();
+  });
+
+  const hello = async () => (await (await api.handle(post({ op: "hello" }))).json()).session;
+
+  it("mints a session for the files frame and serves an op with it", async () => {
+    const session = await hello();
+    assert.match(session, /^[a-f0-9]{32}$/);
+    const response = await api.handle(post({ op: "list", session, root: ID_A, rel: "" }));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "application/json");
+    assert.deepEqual((await response.json()).entries, [{ name: "a.md", kind: "file" }]);
+  });
+
+  it("refuses OPTIONS with 403 and any other method with 405, running no op (LF3)", async () => {
+    const session = await hello();
+    const options = await api.handle(post(undefined, { method: "OPTIONS", headers: { "access-control-request-method": "POST" } }));
+    assert.equal(options.status, 403);
+    for (const method of ["GET", "PUT", "DELETE"]) {
+      assert.equal((await api.handle(post({ op: "roots", session }, { method }))).status, 405);
+    }
+    assert.deepEqual(performed, []);
+    assert.ok(refusals.length >= 4);
+  });
+
+  it("refuses a foreign Origin, a foreign initiator, and a frame that is not the files frame (LF3 LF4)", async () => {
+    const session = await hello();
+    const body = { op: "roots", session };
+    assert.equal((await api.handle(post(body, { headers: { origin: "app://osionos" } }))).status, 403);
+    assert.equal((await api.handle(post(body, { headers: { origin: "null" } }))).status, 403);
+    assert.equal((await api.handle(post(body, { initiator: "app://osionos" }))).status, 403);
+    frame = null;
+    assert.equal((await api.handle(post(body))).status, 403);
+    frame = "7:4";
+    assert.equal((await api.handle(post(body))).status, 403);
+    assert.deepEqual(performed, []);
+  });
+
+  it("refuses anything but JSON with 415 (LF3)", async () => {
+    const session = await hello();
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"]) {
+      const response = await api.handle(post(JSON.stringify({ op: "roots", session }), { headers: { "content-type": type } }));
+      assert.equal(response.status, 415);
+    }
+    assert.deepEqual(performed, []);
+  });
+
+  it("refuses a body past 1 MiB on the bytes that arrive, with no length header to trust (LF3)", async () => {
+    const response = await api.handle(streamed(1024 * 1024 + 1));
+    assert.equal(response.status, 413);
+    assert.equal((await api.handle(streamed(1024))).status, 400);
+  });
+
+  it("refuses bad JSON, an unknown op, extra keys and a bad session with 400", async () => {
+    const session = await hello();
+    const bad = ["{", { op: "nope", session }, { op: "roots", session, extra: 1 }, { op: "list", session, root: ID_A, rel: "../x" }, { op: "roots", session: "x" }, { op: "hello", session }, ["roots"]];
+    for (const body of bad) assert.equal((await api.handle(post(body))).status, 400, JSON.stringify(body));
+    assert.deepEqual(performed, []);
+  });
+
+  it("answers a write ReadOnly when its shape is right", async () => {
+    const session = await hello();
+    const response = await api.handle(post({ op: "mkdir", session, root: ID_A, rel: "new" }));
+    assert.deepEqual(await response.json(), { error: "ReadOnly" });
+    assert.equal(fs.existsSync(path.join(dir, "new")), false);
+  });
+
+  it("puts no Access-Control-Allow-* header on any answer (LF3)", async () => {
+    const session = await hello();
+    const answers = await Promise.all([
+      api.handle(post({ op: "hello" })), api.handle(post({ op: "roots", session })),
+      api.handle(post(undefined, { method: "OPTIONS" })), api.handle(post({}, { method: "GET" })),
+      api.handle(post("{}", { headers: { "content-type": "text/plain" } })), api.handle(post({ op: "roots", session: "0".repeat(32) })),
+    ]);
+    for (const response of answers) assert.deepEqual(corsHeaders(response), []);
+  });
+
+  it("answers events at once when some are pending, else streams them when one arrives", async () => {
+    const session = await hello();
+    const { watch } = await (await api.handle(post({ op: "watch", session, root: ID_A, rel: "" }))).json();
+    assert.equal(typeof watch, "number");
+    const pending = await api.handle(post({ op: "events", session, after: 0 }));
+    assert.equal(pending.status, 200);
+    await api.handle(post({ op: "removeRoot", session, root: ID_A }));
+    const answer = await pending.json();
+    assert.equal(answer.ok, true);
+    assert.deepEqual(answer.events.map((event) => event.op), ["roots"]);
+    const again = await (await api.handle(post({ op: "events", session, after: 0 }))).json();
+    assert.deepEqual(again.events.map((event) => event.op), ["roots"]);
+  });
+
+  it("ends a quiet poll at its deadline with no events (U2)", async () => {
+    api = open({ pollMs: 20 });
+    const session = await hello();
+    const answer = await (await api.handle(post({ op: "events", session, after: 0 }))).json();
+    assert.deepEqual(answer, { ok: true, events: [], next: 0 });
+  });
+
+  it("stops waiting when the stream is cancelled, the only sign of a gone frame (U2)", async () => {
+    const session = await hello();
+    const wait = sessions.wait;
+    let unsubscribed = 0;
+    sessions.wait = (...args) => { const stop = wait(...args); return () => { unsubscribed += 1; stop(); }; };
+    const response = await api.handle(post({ op: "events", session, after: 0 }));
+    await response.body.cancel();
+    assert.equal(unsubscribed, 1);
+  });
+});
