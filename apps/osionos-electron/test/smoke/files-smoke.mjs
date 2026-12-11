@@ -11,7 +11,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { cdp, pageTarget, pick, report, sleep } from "./smoke-cdp.mjs";
-import { checkTerminalWindow } from "./terminal-window-check.mjs";
+import { checkTerminalView } from "./terminal-view-check.mjs";
 
 const OUT = process.env.SMOKE_OUT || "/out";
 const TITLE = "Smoke page";
@@ -130,15 +130,13 @@ const shot = await c.send("Page.captureScreenshot", { format: "png" });
 writeFileSync(`${OUT}/files-screen.png`, Buffer.from(shot.result.data, "base64"));
 const mem = TOUR ? "[mem] not measured on a host tour" : report("files edition, signed in, one page");
 
-// The terminal (F14 T1-T5, ADR 0096 TO8): the app's page holds no pty and cannot load the terminal's
-// origin. Two things open the window, and each is checked where it can be: the key in the Linux
-// container (xdotool), the page's own request through the bridge on the host tour of every OS.
-const appSide = await evaluate(`({ pty: typeof window.osionosDesktop?.pty, terminal: typeof window.osionosTerminal, opened: window.open("app://terminal/index.html") === null, focused: document.hasFocus() })`);
+// The terminal (ADR 0097): the app's page holds no pty and cannot load the terminal's origin; its
+// own Terminal menu opens the shell in the panel, the same way on the container and on every OS's tour.
+const appSide = await evaluate(`({ pty: typeof window.osionosDesktop?.pty, terminal: typeof window.osionosTerminal, opened: window.open("app://terminal/index.html") === null })`);
 verdict(appSide?.pty === "undefined" && appSide?.terminal === "undefined", "app-has-no-pty", JSON.stringify(appSide));
 verdict(appSide?.opened === true, "app-cannot-open-terminal", JSON.stringify(appSide));
-if (TOUR) await evaluate(`window.osionosDesktop.openTerminal()`); else execFileSync("xdotool", ["key", "ctrl+shift+x"]);
-// The request is honoured only while the app's window has the focus (TO3), so a miss names that.
-const termEvents = await checkTerminalWindow(verdict, TOUR ? "app-request" : "shortcut", TOUR ? `; the app's page ${appSide?.focused ? "had" : "did not have"} the focus` : "");
+const { logged: termEvents, focused } = await checkTerminalView(verdict, c);
+verdicts.push(`INFO terminal-focused-on-open — ${focused}`);
 
 // Every TCP listener in this container, except the debugging port this driver uses.
 const listeners = ["tcp", "tcp6"].flatMap((f) => { try { return readFileSync(`/proc/net/${f}`, "utf8").trim().split("\n").slice(1); } catch { return []; } })

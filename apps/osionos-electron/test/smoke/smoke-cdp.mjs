@@ -4,11 +4,13 @@
 import { readFileSync, readdirSync } from "node:fs";
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// WHY overridable: a hand run beside another Electron already on 9222 needs its own port.
+export const CDP_HTTP = `http://127.0.0.1:${process.env.SMOKE_CDP_PORT || 9222}`;
 
 export async function pageTarget() {
   for (let i = 0; i < 240; i++) {
     try {
-      const list = await (await fetch("http://127.0.0.1:9222/json")).json();
+      const list = await (await fetch(`${CDP_HTTP}/json`)).json();
       const page = list.find((t) => t.type === "page" && t.url.startsWith("app://osionos"));
       if (page) return page;
     } catch { /* electron not up yet */ }
