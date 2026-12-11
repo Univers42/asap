@@ -35,11 +35,18 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
     return r;
   };
   const records = () => loadMounts(file, safeStorage);
+  // WHY the second try: a MongoDB login usually lives in the "admin" database, and the form has
+  // no field for it (measured 2026-12-11: MongoDB 7, user created in admin, first try refused).
+  const attempts = (input) => (input.engine === "mongodb" && input.user && !input.authSource ? [input, { ...input, authSource: "admin" }] : [input]);
   const attach = queued(async (input) => {
     const current = records();
-    const mount = validMount(input, reservedPorts());
-    await running().setMounts([...current, mount]);
-    const probe = await running().probeMount(mount.id);
+    let mount, probe;
+    for (const attempt of attempts(input)) {
+      mount = validMount(attempt, reservedPorts());
+      await running().setMounts([...current, mount]);
+      probe = await running().probeMount(mount.id);
+      if (probe.ok) break;
+    }
     if (!probe.ok) {
       await running().setMounts(current);
       const hint = mount.engine === "mssql" && !trustsLocalSqlServerCertificate([...current, mount]) ? CERTIFICATE_HINT : "";

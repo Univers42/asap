@@ -46,8 +46,11 @@ function mountDsn(input, suitePorts) {
     if (/[@/:]/.test(user) || /[@/]/.test(password) || /[/?#]/.test(database)) fail("For SQL Server, the user may not contain @ / : and the password may not contain @ or /.");
     return `mssql://${user}:${password}@${host}:${port}/${database}`;
   }
+  // MongoDB keeps most logins in its "admin" database, not in the one being opened.
+  const authSource = String(input.authSource ?? "");
+  if (authSource && (engine !== "mongodb" || !/^[A-Za-z0-9_-]{1,63}$/.test(authSource))) fail("The MongoDB login database is a plain database name.");
   const auth = user || password ? `${encodeURIComponent(user)}${password ? `:${encodeURIComponent(password)}` : ""}@` : "";
-  return `${spec.scheme}://${auth}${host}:${port}/${encodeURIComponent(database)}`;
+  return `${spec.scheme}://${auth}${host}:${port}/${encodeURIComponent(database)}${authSource ? `?authSource=${authSource}` : ""}`;
 }
 
 // A validated mount record (what is stored): id (a UUID: the bridge's database routes take

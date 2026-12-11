@@ -21,10 +21,18 @@ corrupted, not where it came from.
 | Other Linux (x64) | `*.AppImage` | `chmod +x osionos-*.AppImage && ./osionos-*.AppImage` |
 
 Attach your own databases with Ctrl+Shift+D (⌘⇧D on a Mac): PostgreSQL, MySQL/MariaDB,
-SQL Server, MongoDB, Redis or a SQLite file, on every system. Each connection goes through
-grobase's data-plane router, bundled in the app; you confirm each one, and its password is kept
-in the system keychain. A SQL Server that signs its own certificate (the default of a local install)
-is accepted only while every attached SQL Server is on this computer; on a computer shared with
-other accounts, attach one only if you trust them.
+SQL Server, MongoDB or a SQLite file, on every system. Engines that speak one of those protocols
+attach under its name: CockroachDB as PostgreSQL, TiDB as MySQL, FerretDB as MongoDB. Each
+connection goes through grobase's data-plane router, bundled in the app, and its password is kept
+in the system keychain. Checked on 2026-12-11 with a 5 400-row dataset per engine
+(`apps/osionos-electron/test/datasets`): every table lists, and an edited row reads back.
+
+- A SQL Server that signs its own certificate (the default of a local install) is accepted only
+  while every attached SQL Server is on this computer; on a computer shared with other accounts,
+  attach one only if you trust them.
+- A MongoDB login kept in the `admin` database is found without being asked for.
+- Known gaps: Redis and Valkey do not attach yet (the router cannot list their contents); a SQL
+  Server `date` column shows as unsupported; a MongoDB document whose `_id` is a number can be
+  read but not edited.
 
 Not in this release: Intel Macs, sharing, signing in to an online workspace, and AI.

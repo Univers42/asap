@@ -36,6 +36,17 @@ function store({ confirm = async () => true, router = fakeRouter() } = {}) {
 const pg = (host = "127.0.0.1") => ({ engine: "postgresql", name: "Shop", dsn: `postgresql://app:s3cret@${host}:5432/shop` });
 
 describe("createDatabases", () => {
+  it("opens a MongoDB whose login lives in the admin database, and keeps that in the stored mount", async () => {
+    const router = fakeRouter();
+    const tried = [];
+    router.setMounts = ((set) => async (next) => { tried.push(next.at(-1)?.dsn); return set(next.map((m) => (m.engine === "mongodb" && !m.dsn.includes("authSource=admin") ? { ...m, dsn: "mongodb://down" } : m))); })(router.setMounts);
+    const { databases } = store({ router });
+    const id = "5b2f3c1e-0000-4000-8000-000000000001";
+    await databases.attach({ id, label: "Issues", engine: "mongodb", host: "127.0.0.1", port: "27017", user: "app", password: "pw", database: "tracker" });
+    assert.deepEqual(tried, ["mongodb://app:pw@127.0.0.1:27017/tracker", "mongodb://app:pw@127.0.0.1:27017/tracker?authSource=admin"]);
+    assert.equal(databases.find(id).dsn, "mongodb://app:pw@127.0.0.1:27017/tracker?authSource=admin");
+  });
+
   it("serialises concurrent attaches so neither is lost", async () => {
     const { databases, router } = store();
     await Promise.all([databases.attachDsn(pg()), databases.attachDsn({ ...pg(), name: "Two" })]);
