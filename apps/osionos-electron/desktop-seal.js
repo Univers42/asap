@@ -2,7 +2,7 @@
 // Owner-only files sealed with Electron safeStorage (the OS keychain) when it is a real keychain.
 // "basic_text" on Linux is not one: the file is then plain text, still 0600, and callers disclose
 // it (`sealed: false`) before the owner saves a secret (groot ADR 0091 L20, ADR 0094 L6).
-const { readFileSync, writeFileSync, mkdirSync } = require("node:fs");
+const { readFileSync, writeFileSync, renameSync, mkdirSync } = require("node:fs");
 const path = require("node:path");
 
 const SEALED = "safeStorage:v1:";
@@ -22,7 +22,11 @@ function sealedFiles(safeStorage) {
     write(file, text) {
       const sealed = usable();
       mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      writeFileSync(file, sealed ? SEALED + safeStorage.encryptString(text).toString("base64") : text, { mode: 0o600 });
+      // Temp then rename: a crash mid-write must leave the old file, never half a sealed one
+      // (a truncated sealed file no longer decrypts, which loses every stored secret in it).
+      const temp = `${file}.${process.pid}.tmp`;
+      writeFileSync(temp, sealed ? SEALED + safeStorage.encryptString(text).toString("base64") : text, { mode: 0o600 });
+      renameSync(temp, file);
       return sealed;
     },
   };
