@@ -24,7 +24,10 @@ it("forgetStaleKeys removes the key store a previous launch left, and nothing el
   fs.rmSync(dir, { recursive: true });
 });
 
-it("passes the unverified-certificate switch to the router only when the caller's rule says yes, and logs which", async () => {
+// The stand-in router is a /bin/sh script, which Windows cannot start (spawn EFTYPE, CI run
+// 48819304748); routerChild.mjs has no platform branch, so the other systems cover it.
+const noShellScripts = process.platform === "win32" && "the stand-in router is a /bin/sh script";
+it("passes the unverified-certificate switch to the router only when the caller's rule says yes, and logs which", { skip: noShellScripts }, async () => {
   const fs = require("node:fs");
   const os = require("node:os");
   const { createRouterChild } = await import(pathToFileURL(path.join(__dirname, "..", "native", "routerChild.mjs")).href);
