@@ -62,6 +62,23 @@ async function typeCommand(term) {
   return out;
 }
 
+// ADR 0097 TP14: the app page has no route to the view's focus. A real click on the page takes the
+// focus back first, then the page tries every script route it has.
+// Caveat: when the OS gives this window no focus at all (a locked or headless session), neither side
+// reports focus and the check says SKIP: it proves nothing there.
+async function pageCannotFocusView(verdict, app, inTerm) {
+  const inApp = evaluator(app);
+  // WHY the tab strip and not a tab: a tab's click is the page asking to show the terminal, which is the one allowed route.
+  await clickAt(app, `document.querySelector('[data-dock-tab="terminal"]').parentElement`);
+  await sleep(300);
+  const pageHadFocus = await inApp(`document.hasFocus()`);
+  await inApp(`(() => { const slot = ${SLOT}; window.focus(); slot?.focus?.(); document.activeElement?.blur?.(); slot?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); document.elementFromPoint(slot.getBoundingClientRect().x + 20, slot.getBoundingClientRect().y + 20)?.focus?.(); })()`);
+  await sleep(500);
+  const viewHasFocus = await inTerm(`document.hasFocus()`);
+  if (!pageHadFocus && !viewHasFocus) return console.log("SKIP page-cannot-focus-terminal — the window has no OS focus here");
+  verdict(viewHasFocus === false, "page-cannot-focus-terminal", `page focused before ${pageHadFocus}, view focused after ${viewHasFocus}`);
+}
+
 /**
  * Opens the terminal from the app's own menu and records its verdicts. Returns what the terminal's
  * page logged, and whether the view had the focus on open: focus follows the OS (a window that is
@@ -88,6 +105,7 @@ export async function checkTerminalView(verdict, app) {
   verdict(Boolean(oneWindow), "terminal-in-main-window", `app ${JSON.stringify(main)} view ${JSON.stringify(own)} pages ${pages}`);
   const out = await typeCommand(term);
   verdict(out.includes("smoke-42"), "terminal-shell-answers", out.includes("smoke-42") ? "smoke-42 echoed" : `rows: ${out.slice(-200)}`);
+  await pageCannotFocusView(verdict, app, inTerm);
   const fetched = await inTerm(`fetch("app://osionos/api/workspaces").then(() => "fetched", (e) => "refused")`);
   verdict(fetched === "refused", "terminal-cannot-fetch", String(fetched));
   const otherTab = `[...document.querySelectorAll("[data-dock-tab]")].find((b) => b.dataset.dockTab !== "terminal")`;
