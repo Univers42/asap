@@ -112,10 +112,13 @@ jobs:
         run: |
           set -euo pipefail
           # package.json names icon.png as the Windows icon; it is not in git (the release copies it too).
+          # macOS refuses that 256 px image as an app icon ("must be at least 512x512", run
+          # 48828123580), so it gets the .icns the release uses.
           cp ../osionos-desktop/src-tauri/icons/128x128@2x.png icon.png
+          cp ../osionos-desktop/src-tauri/icons/icon.icns icon.icns
           case "$RUNNER_OS" in
             Linux) target=(--linux --x64) ;;
-            macOS) target=(--mac --arm64 --config.npmRebuild=false --config.mac.identity=-) ;;
+            macOS) target=(--mac --arm64 --config.npmRebuild=false --config.mac.identity=- --config.mac.icon=icon.icns) ;;
             Windows) target=(--win --x64 --config.npmRebuild=false) ;;
           esac
           npx --no-install electron-builder "${target[@]}" --dir --publish never --config.directories.output=dist-files
@@ -125,13 +128,13 @@ jobs:
         timeout-minutes: 2
         run: node test/smoke/packaged-terminal.mjs "$(find dist-files -type d -name app.asar.unpacked -print -quit)"
 
-      # Ubuntu 24.04 refuses unprivileged user namespaces, so the tour runs with the helper set
-      # up the way the .deb installs it: sandboxed, as users get it.
-      - name: Chromium sandbox helper (Linux)
       - name: No packaged binary needs a newer glibc than the notes promise (Linux)
         if: runner.os == 'Linux'
         run: node test/smoke/glibc-floor.mjs dist-files/linux-unpacked 2.35
 
+      # Ubuntu 24.04 refuses unprivileged user namespaces, so the tour runs with the helper set
+      # up the way the .deb installs it: sandboxed, as users get it.
+      - name: Chromium sandbox helper (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
