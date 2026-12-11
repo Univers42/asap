@@ -12,6 +12,8 @@ function fillsWorkArea(bounds, area) {
 
 // Caveat: a window the user dragged to exactly the work area by hand reads as maximized, so the
 // button restores it (to the saved bounds, or the default size centered) instead of doing nothing.
+// WHY 0.9: on a display smaller than the default size the window opens filling the work area, and
+// restoring to the default clamped to that area changed nothing (CI run 48815226564, 1024x768).
 function toggleMaximize(win, workArea, defaultSize = { width: 1280, height: 832 }) {
   const bounds = win.getBounds();
   if (!win.isMaximized() && !fillsWorkArea(bounds, workArea)) {
@@ -21,8 +23,8 @@ function toggleMaximize(win, workArea, defaultSize = { width: 1280, height: 832 
   }
   if (win.isMaximized()) win.unmaximize();
   if (fillsWorkArea(win.getBounds(), workArea)) {
-    const width = Math.min(defaultSize.width, workArea.width);
-    const height = Math.min(defaultSize.height, workArea.height);
+    const width = Math.min(defaultSize.width, Math.round(workArea.width * 0.9));
+    const height = Math.min(defaultSize.height, Math.round(workArea.height * 0.9));
     const centered = { x: workArea.x + Math.round((workArea.width - width) / 2), y: workArea.y + Math.round((workArea.height - height) / 2), width, height };
     win.setBounds(restoreBounds.get(win) || centered);
   }

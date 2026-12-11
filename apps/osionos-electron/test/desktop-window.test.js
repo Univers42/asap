@@ -33,6 +33,13 @@ test("a window that fills the work area with no saved bounds is centered at the 
   assert.deepStrictEqual(win.bounds, { x: 320, y: 94, width: 1280, height: 832 });
 });
 
+test("on a display smaller than the default size, restore still shrinks the window", () => {
+  const small = { x: 0, y: 25, width: 1024, height: 677 };
+  const win = macFrameless({ ...small });
+  assert.strictEqual(toggleMaximize(win, small), "restored");
+  assert.deepStrictEqual(win.bounds, { x: 51, y: 59, width: 922, height: 609 });
+});
+
 test("uses the system's own unmaximize where isMaximized() works", () => {
   const before = { x: 10, y: 40, width: 1000, height: 700 };
   const win = {
