@@ -3,8 +3,8 @@
 //
 // Renders the bundled offline osionos (renderer/) with Chromium (fast on every
 // OS, unlike Tauri's WebKitGTK on Linux), boots the local Track Binocle BaaS in
-// the background, and provides a frameless window whose chrome is the app's own
-// top bar (its window controls call the preload bridge).
+// the background, and provides a window whose chrome is the app's own top bar
+// (its window controls call the preload bridge; macOS keeps the system's buttons).
 // ===========================================================================
 const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain, safeStorage, screen } = require("electron");
 const path = require("node:path");
@@ -21,7 +21,7 @@ const { activeProfile, customOrigin, partitionFor, isSameOrigin } = require("./d
 const { startRemoteProfile, createServerChooser } = require("./desktop-server-window");
 const { createMountsWindow } = require("./desktop-mounts-window");
 const { wantsFilesEdition, startFilesEdition } = require("./desktop-files-edition");
-const { toggleMaximize, reportMaximized, isMaximizedLike } = require("./desktop-window");
+const { titleBarOptions, hasNativeButtons, reportMaximized, reportFullScreen, registerWindowIpc } = require("./desktop-window");
 
 // The renderer (secure app:// origin) calls the plain-HTTP query-router same-origin via
 // app://osionos/__baas/*, relayed here in main: a direct http:// fetch is upgraded to https
@@ -125,22 +125,8 @@ app.on("web-contents-created", (_e, contents) => {
 });
 
 // WHY: win:* registered once here so a second window cannot double-register; the C12 sender check stops framed pages driving the window.
-ipcMain.on("win:minimize", (event) => {
-  if (!senderAllowed(event, mainWindow && mainWindow.webContents)) return;
-  if (mainWindow) mainWindow.minimize();
-});
-ipcMain.on("win:toggle-maximize", (event) => {
-  if (!senderAllowed(event, mainWindow && mainWindow.webContents)) return;
-  if (mainWindow) toggleMaximize(mainWindow, screen.getDisplayMatching(mainWindow.getBounds()).workArea);
-});
-ipcMain.handle("win:is-maximized", (event) => {
-  if (!senderAllowed(event, mainWindow && mainWindow.webContents) || !mainWindow) return false;
-  return isMaximizedLike(mainWindow, screen.getDisplayMatching(mainWindow.getBounds()).workArea);
-});
-ipcMain.on("win:close", (event) => {
-  if (!senderAllowed(event, mainWindow && mainWindow.webContents)) return;
-  if (mainWindow) mainWindow.close();
-});
+const workAreaOf = (w) => screen.getDisplayMatching(w.getBounds()).workArea;
+registerWindowIpc(ipcMain, { allowed: (event) => senderAllowed(event, mainWindow && mainWindow.webContents), current: () => mainWindow, workAreaOf });
 
 // The local terminal (devil verdict 2026-10-31): FULL in the app's panel (C2); FILES in its own
 // window on app://terminal (F14 T1-T4), so the app's page never holds a pty. Shells live in a
@@ -174,7 +160,7 @@ function createWindow() {
     height: 832,
     minWidth: 960,
     minHeight: 600,
-    frame: false,                 // frameless -> our custom titlebar
+    ...titleBarOptions(process.platform),
     backgroundColor: "#111317",
     show: false,
     autoHideMenuBar: true,
@@ -190,7 +176,7 @@ function createWindow() {
       // navigation/window-open guards (web-contents-created) keep foreign pages out
       // of this window, and authz stays in the auth-gateway + Postgres RLS.
       webSecurity: webSecurityFor(EDITION),
-      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : [])],
+      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : [])],
     },
   });
   mainWindow = win;
@@ -203,8 +189,8 @@ function createWindow() {
   // A destroyed BrowserWindow throws on .webContents; the win:* handlers read it on every message.
   win.on("closed", () => { if (mainWindow === win) mainWindow = null; });
 
-  const workAreaOf = (w) => screen.getDisplayMatching(w.getBounds()).workArea;
   reportMaximized(win, workAreaOf, (maximized) => win.webContents.send("win:maximized", maximized));
+  reportFullScreen(win, (fullScreen) => win.webContents.send("win:fullscreen", fullScreen));
   win.once("ready-to-show", () => win.show());
   win.loadURL(appHome());
 

@@ -1,6 +1,7 @@
 "use strict";
-// The custom title bar's maximize button. WHY: on macOS a frameless window's isMaximized() stays
-// false after maximize() (measured on the Mac 2026-12-11, Electron 44.8, CI build 48806405175:
+// The main window's title bar: which buttons it has, their IPC, and the state it is told about.
+// WHY the maximize toggle is ours: on macOS a frameless window's isMaximized() stays false after
+// maximize() (measured on the Mac 2026-12-11, Electron 44.8, CI build 48806405175:
 // the second click maximized again instead of restoring), so a window that fills its display's
 // work area also counts as maximized, and it is restored to the bounds saved before maximizing.
 
@@ -36,21 +37,28 @@ function isMaximizedLike(win, workArea) {
   return win.isMaximized() || win.isFullScreen() || fillsWorkArea(win.getBounds(), workArea);
 }
 
-// Sends the window's maximized state (the toggle's own reading of it) to the title bar on each
-// change, and again after every page load, so its button shows maximize or restore. Returns the
-// unsubscribe function.
-function reportMaximized(win, areaOf, send) {
+// macOS keeps the system's own close / minimize / zoom buttons (the owner's ask, 2026-12-11), drawn
+// over the app's 40 px top bar; the other systems have no such corner, so the bar draws its own.
+// WHY x 12, y 12: the buttons are 16 px tall, 23 px apart (read through Accessibility on macOS 27.2.1,
+// 2026-12-11), so y 12 centers them in the bar; x equals y, as in the system's own toolbar windows.
+function titleBarOptions(platform) {
+  return platform === "darwin" ? { titleBarStyle: "hidden", trafficLightPosition: { x: 12, y: 12 } } : { frame: false };
+}
+const hasNativeButtons = (platform) => titleBarOptions(platform).frame !== false;
+
+// Sends read() to the title bar on each change, and again after every page load (a reloaded page
+// has forgotten it). Returns the unsubscribe function.
+function reportState(win, events, read, send) {
   let last = null;
   const update = (force) => {
     if (win.isDestroyed()) return;
-    const now = isMaximizedLike(win, areaOf(win));
+    const now = read();
     if (now === last && !force) return;
     last = now;
     send(now);
   };
   const onChange = () => update(false);
   const onLoad = () => update(true);
-  const events = ["maximize", "unmaximize", "resize", "enter-full-screen", "leave-full-screen"];
   for (const name of events) win.on(name, onChange);
   win.webContents.on("did-finish-load", onLoad);
   return () => {
@@ -59,4 +67,29 @@ function reportMaximized(win, areaOf, send) {
   };
 }
 
-module.exports = { toggleMaximize, fillsWorkArea, isMaximizedLike, reportMaximized };
+// The maximized state is the toggle's own reading of it, so the button shows maximize or restore.
+function reportMaximized(win, areaOf, send) {
+  return reportState(win, ["maximize", "unmaximize", "resize", "enter-full-screen", "leave-full-screen"], () => isMaximizedLike(win, areaOf(win)), send);
+}
+
+// In full screen macOS hides its buttons, so the bar takes their corner back.
+function reportFullScreen(win, send) {
+  return reportState(win, ["enter-full-screen", "leave-full-screen"], () => win.isFullScreen(), send);
+}
+
+// The title bar's IPC, registered once so a second window cannot double-register. allowed(event)
+// is the C12 sender check: only the main window's top frame drives the window. current() is the
+// main window, or null once it is closed.
+function registerWindowIpc(ipcMain, { allowed, current, workAreaOf }) {
+  const guarded = (refused, act) => (event) => {
+    const win = current();
+    return win && allowed(event) ? act(win) : refused;
+  };
+  ipcMain.on("win:minimize", guarded(undefined, (win) => { win.minimize(); }));
+  ipcMain.on("win:toggle-maximize", guarded(undefined, (win) => { toggleMaximize(win, workAreaOf(win)); }));
+  ipcMain.on("win:close", guarded(undefined, (win) => { win.close(); }));
+  ipcMain.handle("win:is-maximized", guarded(false, (win) => isMaximizedLike(win, workAreaOf(win))));
+  ipcMain.handle("win:is-fullscreen", guarded(false, (win) => win.isFullScreen()));
+}
+
+module.exports = { toggleMaximize, fillsWorkArea, isMaximizedLike, titleBarOptions, hasNativeButtons, reportMaximized, reportFullScreen, registerWindowIpc };

@@ -1,5 +1,5 @@
 // Preload bridge: exposes a tiny, safe window-control API to the renderer so
-// the app's own top bar can drive the frameless window.
+// the app's own top bar can drive the window (frameless, or with the system's buttons on macOS).
 // contextIsolation is on, so nothing else from Node leaks into the page.
 // C12: the main process accepts win:* only from the main window's top frame at app://osionos/.
 const { contextBridge, ipcRenderer } = require("electron");
@@ -52,16 +52,23 @@ function onPagesChanged(listener) {
   return () => ipcRenderer.removeListener("asap:pages-changed", relay);
 }
 
+// Relays one boolean window state from main to the page's listener; returns the unsubscribe function.
+const onState = (channel) => (listener) => {
+  const relay = (_event, on) => listener(on === true);
+  ipcRenderer.on(channel, relay);
+  return () => ipcRenderer.removeListener(channel, relay);
+};
+
 contextBridge.exposeInMainWorld("osionosDesktop", {
   minimize: () => ipcRenderer.send("win:minimize"),
   toggleMaximize: () => ipcRenderer.send("win:toggle-maximize"),
   close: () => ipcRenderer.send("win:close"),
   isMaximized: () => ipcRenderer.invoke("win:is-maximized"),
-  onMaximizedChange: (listener) => {
-    const relay = (_event, maximized) => listener(maximized === true);
-    ipcRenderer.on("win:maximized", relay);
-    return () => ipcRenderer.removeListener("win:maximized", relay);
-  },
+  onMaximizedChange: onState("win:maximized"),
+  // macOS: the system draws the window's buttons, so the top bar draws none and leaves their corner.
+  nativeWindowButtons: process.argv.includes("--osionos-native-buttons"),
+  isFullScreen: () => ipcRenderer.invoke("win:is-fullscreen"),
+  onFullScreenChange: onState("win:fullscreen"),
   ...(ptyAllowed ? { pty: localPtyApi() } : {}),
   ...(filesEdition ? { onPagesChanged } : {}),
 });

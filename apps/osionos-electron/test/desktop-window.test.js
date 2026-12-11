@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const { EventEmitter } = require("node:events");
-const { toggleMaximize, reportMaximized } = require("../desktop-window");
+const { toggleMaximize, reportMaximized, reportFullScreen, titleBarOptions, hasNativeButtons, registerWindowIpc } = require("../desktop-window");
 
 const AREA = { x: 0, y: 30, width: 1920, height: 960 };
 
@@ -72,4 +72,45 @@ test("reports the state on each change and after every page load, not on every r
   stop();
   win.emit("maximize");
   assert.strictEqual(win.listenerCount("resize"), 0);
+});
+
+test("macOS keeps the system's window buttons; the other systems get a frameless window", () => {
+  assert.deepStrictEqual(titleBarOptions("darwin"), { titleBarStyle: "hidden", trafficLightPosition: { x: 12, y: 12 } });
+  for (const platform of ["linux", "win32"]) assert.deepStrictEqual(titleBarOptions(platform), { frame: false });
+  assert.deepStrictEqual(["darwin", "linux", "win32"].map(hasNativeButtons), [true, false, false]);
+});
+
+test("reports full screen on entering and leaving it, and after a page load", () => {
+  const win = Object.assign(new EventEmitter(), { full: false, isFullScreen() { return this.full; }, isDestroyed: () => false, webContents: new EventEmitter() });
+  const sent = [];
+  const stop = reportFullScreen(win, (state) => sent.push(state));
+  win.full = true; win.emit("enter-full-screen");
+  win.webContents.emit("did-finish-load");
+  win.full = false; win.emit("leave-full-screen");
+  assert.deepStrictEqual(sent, [true, true, false]);
+  stop();
+  assert.strictEqual(win.listenerCount("enter-full-screen"), 0);
+});
+
+test("the title bar's IPC acts only for an allowed sender and an open window", async () => {
+  const on = new Map(), handle = new Map();
+  const ipcMain = { on: (name, fn) => on.set(name, fn), handle: (name, fn) => handle.set(name, fn) };
+  const calls = [];
+  const win = { minimize: () => calls.push("minimize"), close: () => calls.push("close"), isFullScreen: () => true, isMaximized: () => true, getBounds: () => ({ ...AREA }) };
+  let open = win;
+  registerWindowIpc(ipcMain, { allowed: (event) => event.trusted === true, current: () => open, workAreaOf: () => AREA });
+  on.get("win:minimize")({ trusted: false });
+  assert.strictEqual(handle.get("win:is-fullscreen")({ trusted: false }), false);
+  assert.strictEqual(handle.get("win:is-maximized")({ trusted: false }), false);
+  assert.deepStrictEqual(calls, []);
+  on.get("win:minimize")({ trusted: true });
+  on.get("win:close")({ trusted: true });
+  assert.strictEqual(handle.get("win:is-fullscreen")({ trusted: true }), true);
+  assert.strictEqual(handle.get("win:is-maximized")({ trusted: true }), true);
+  assert.deepStrictEqual(calls, ["minimize", "close"]);
+  open = null;
+  on.get("win:close")({ trusted: true });
+  assert.strictEqual(handle.get("win:is-fullscreen")({ trusted: true }), false);
+  assert.deepStrictEqual(calls, ["minimize", "close"]);
+  assert.deepStrictEqual([...on.keys(), ...handle.keys()], ["win:minimize", "win:toggle-maximize", "win:close", "win:is-maximized", "win:is-fullscreen"]);
 });
