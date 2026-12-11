@@ -6,7 +6,9 @@
 // none of them. Then the Linux launcher (linux-launcher.js).
 const path = require("node:path");
 const { flipFuses, FuseVersion, FuseV1Options } = require("@electron/fuses");
+const { Arch } = require("electron-builder");
 const linuxLauncher = require("./linux-launcher.js");
+const makeSpawnHelperExecutable = require("./make-spawn-helper-executable.js");
 
 function electronBinary({ appOutDir, electronPlatformName, packager }) {
   const name = packager.appInfo.productFilename;
@@ -16,7 +18,15 @@ function electronBinary({ appOutDir, electronPlatformName, packager }) {
 }
 
 async function afterPack(context) {
-  await flipFuses(electronBinary(context), {
+  const binary = electronBinary(context);
+  if (context.electronPlatformName === "darwin") {
+    // With install scripts skipped, the tarball's non-executable mode survives into the bundle.
+    await makeSpawnHelperExecutable(
+      path.join(binary, "Contents", "Resources", "app.asar.unpacked", "node_modules", "node-pty"),
+      Arch[context.arch],
+    );
+  }
+  await flipFuses(binary, {
     version: FuseVersion.V1,
     resetAdHocDarwinSignature: context.electronPlatformName === "darwin",
     [FuseV1Options.RunAsNode]: false,
