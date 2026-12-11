@@ -27,7 +27,7 @@ on:
         default: develop
       grobase_ref:
         description: "grobase commit the router is built from (full SHA)"
-        default: ce4957e0f600914dee6ec0f4420b001265583538
+        default: af0927f3e81f41323d4c604037aad65c71f8b1f6
       publish:
         description: "Create the GitHub pre-release after every OS passed"
         type: boolean
