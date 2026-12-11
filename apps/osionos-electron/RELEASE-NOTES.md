@@ -17,8 +17,8 @@ corrupted, not where it came from.
 |---|---|---|
 | macOS (Apple silicon) | `osionos-<version>-arm64.dmg` | Open the dmg and drag osionos to Applications. The first launch is refused: open System Settings → Privacy & Security → **Open Anyway**. |
 | Windows 10/11 (x64) | `osionos-Setup-<version>.exe` | SmartScreen shows "Windows protected your PC": **More info → Run anyway**. |
-| Debian, Ubuntu (x64) | `*.deb` | `sudo apt install ./osionos-desktop_<version>_amd64.deb` |
-| Other Linux (x64) | `*.AppImage` | `chmod +x osionos-*.AppImage && ./osionos-*.AppImage` |
+| Debian 12+, Ubuntu 22.04+ (x64) | `*.deb` | `sudo apt install ./osionos-desktop_<version>_amd64.deb` |
+| Other Linux (x64, glibc 2.35 or newer) | `*.AppImage` | `chmod +x osionos-*.AppImage && ./osionos-*.AppImage` |
 
 Attach your own databases with Ctrl+Shift+D (⌘⇧D on a Mac): PostgreSQL, MySQL/MariaDB,
 SQL Server, MongoDB or a SQLite file, on every system. Engines that speak one of those protocols

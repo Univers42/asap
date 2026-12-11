@@ -108,7 +108,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # WHY not ubuntu-latest: node-pty is compiled here, and a binary runs only on a glibc at
+          # least as new as the one it was built against. Built on Ubuntu 26.04 it asked for glibc
+          # 2.42, so 0.6.1's terminal could not start a shell on Ubuntu 24.04 (measured 2026-12-11).
+          # The oldest image sets the floor (2.35); the glibc step below fails when it is exceeded.
+          - os: ubuntu-22.04
             targets: --linux AppImage deb --x64
           - os: macos-latest
             targets: --mac dmg zip --arm64
@@ -199,6 +203,12 @@ jobs:
       - name: The packaged terminal answers
         timeout-minutes: 2
         run: node test/smoke/packaged-terminal.mjs "$(find dist-files -type d -name app.asar.unpacked -print -quit)"
+
+      # The step above runs on the system that built the package, so it cannot tell that an older
+      # system could not load it. 2.35 is the floor RELEASE-NOTES.md promises (Ubuntu 22.04).
+      - name: No packaged binary needs a newer glibc than the notes promise (Linux)
+        if: runner.os == 'Linux'
+        run: node test/smoke/glibc-floor.mjs dist-files/linux-unpacked 2.35
 
       - name: The packaged router attaches a database
         run: |

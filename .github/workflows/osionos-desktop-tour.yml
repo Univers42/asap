@@ -72,7 +72,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # ubuntu-22.04, as the release packages on it: its glibc (2.35) is the floor the Linux
+        # build promises, and node-pty compiled on a newer image would not load on an older system.
+        os: [ubuntu-22.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
@@ -126,6 +128,10 @@ jobs:
       # Ubuntu 24.04 refuses unprivileged user namespaces, so the tour runs with the helper set
       # up the way the .deb installs it: sandboxed, as users get it.
       - name: Chromium sandbox helper (Linux)
+      - name: No packaged binary needs a newer glibc than the notes promise (Linux)
+        if: runner.os == 'Linux'
+        run: node test/smoke/glibc-floor.mjs dist-files/linux-unpacked 2.35
+
         if: runner.os == 'Linux'
         run: |
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
