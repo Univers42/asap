@@ -19,10 +19,10 @@ function ptyEnabledFor(edition) {
   return edition === "full";
 }
 
-// The files edition's shell lives in its own window on app://terminal, never in the app's page
-// (F14 ruling T1-T4): app://osionos gets no pty at all. The window opens on a key the main process
-// holds, or when the app's page asks through the guarded terminal:open channel (ADR 0096).
-function terminalWindowFor(edition) {
+// The files edition's shell lives in a view on app://terminal over the main window's panel, never
+// in the app's page (ADR 0097): app://osionos gets no pty at all, only the guarded terminal:place
+// and terminal:show channels.
+function terminalViewFor(edition) {
   return edition === "files";
 }
 
@@ -206,4 +206,4 @@ function createPtyBroker({ senderAllowed, mainContents, startHost, randomId, cre
   return { create, kill, onHostMessage, onHostExit, killOwnedBy };
 }
 
-module.exports = { PTY_LIMITS, ptyEnabledFor, terminalWindowFor, cleanShellEnv, shellCommand, bindPtyPort, createPtySessions, createPtyBroker };
+module.exports = { PTY_LIMITS, ptyEnabledFor, terminalViewFor, cleanShellEnv, shellCommand, bindPtyPort, createPtySessions, createPtyBroker };

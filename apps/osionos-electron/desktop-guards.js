@@ -108,7 +108,7 @@ function isAllowedSubframeUrl(url) {
   }
 }
 
-// host: "osionos" for the app's window; "terminal" for the files edition's terminal window (F14 T4).
+// host: "osionos" for the app's window; "terminal" for the files edition's terminal view (F14 T4, ADR 0097).
 function senderAllowed(event, mainContents, host = "osionos") {
   // WHY: win:* IPC drives the frameless window, so only the main window top frame may send it.
   if (!event || event.sender !== mainContents) return false;

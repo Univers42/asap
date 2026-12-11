@@ -1,6 +1,6 @@
 # 0096. ASAP Local's app page may ask the main process to open its terminal window, which then ignores keys for one second
 
-- Status: accepted (2026-12-11). devil: PROCEED-WITH-CONDITIONS TO1–TO9. Amends F14 T3 (ADR 0092, the `ide`/`pty`/`fs` row); T1, T2, T4–T7 unchanged.
+- Status: superseded by 0097 (2026-12-11): the terminal moved from its own window into the main window's panel. TO1, TO3, TO5 (the page has `showTerminal` and no `pty`), TO6 and the spirit of TO9 are kept. TO2 is carried as TP4, TO4 as TP7, TO7 as TP11 and TO8 as TP13. Was: accepted (2026-12-11). devil: PROCEED-WITH-CONDITIONS TO1–TO9. Amends F14 T3 (ADR 0092, the `ide`/`pty`/`fs` row); T1, T2, T4–T7 unchanged.
 - Date: 2026-12-11
 - Deciders: devil (ruling); owner of apps/osionos-electron (lives with it).
 

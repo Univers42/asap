@@ -1,6 +1,6 @@
-// The files edition's terminal window (groot F14 ruling T2): this preload runs only in that
-// window, on app://terminal, and hands its page the shell API the app's own window never gets.
-// The main process re-checks every call against this window's webContents (T4).
+// The files edition's terminal view over the panel (groot F14 ruling T2, ADR 0097): this preload
+// runs only in that view, on app://terminal, and hands its page the shell API the app's page never
+// gets. The main process re-checks every call against the view's webContents (T4).
 const { contextBridge, ipcRenderer } = require("electron");
 
 if (location.origin === "app://terminal" && process.isMainFrame) {
