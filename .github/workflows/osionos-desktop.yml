@@ -66,6 +66,10 @@ jobs:
           npm i --prefix "$deps" --no-save --no-audit --no-fund esbuild@0.25.10 zod@4
           CODEC_DEPS="$deps" node native/build-codec.mjs
 
+      - name: Copy the Connector's fs modules (ADR 0098 LF10)
+        working-directory: apps/osionos-electron
+        run: node native/build-hostfs.mjs
+
       - name: node --test
         working-directory: apps/osionos-electron
         run: node --test test/*.test.js

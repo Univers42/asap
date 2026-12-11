@@ -131,11 +131,13 @@ docker rm -f "$cid" >/dev/null
 if [ "$EDITION" = "files" ]; then
   # The .omd codec is the app's own markdown engine, bundled from the pinned app source; its
   # two nested packages must be checked out (git submodule update --init in apps/osionos/app).
+  # app://files answers with the Connector's fs modules, copied byte-identical (ADR 0098 LF10).
   echo "[2b/4] Bundling the .omd codec from the pinned app…"
   docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/tmp/.npm -e CODEC_DEPS=/tmp/codec-deps \
     -v "$REPO":/repo -w "/repo/$EL" public.ecr.aws/docker/library/node:22-bookworm-slim sh -ec "
       npm i --prefix /tmp/codec-deps --no-save --no-audit --no-fund esbuild@0.25.10 zod@4 >/dev/null
-      node native/build-codec.mjs"
+      node native/build-codec.mjs
+      node native/build-hostfs.mjs"
 fi
 
 # The smoke harness needs only the renderer; packaging is the slow, heavy part.
