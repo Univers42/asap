@@ -7,7 +7,7 @@
 // between; the start then fails with "router did not answer" and the next attach retries.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 
@@ -30,6 +30,14 @@ function freePort() {
   });
 }
 
+// WHY: the router installs NANO_ADMIN_KEY only into an EMPTY key store (grobase nano.rs
+// NanoState::open), and this launch's key is new, so the store a previous launch left behind made
+// every database call answer 401 "invalid api key" from the second launch on (measured on the Mac
+// 2026-12-11, CI build 48806405175). The store holds nothing but key digests.
+export function forgetStaleKeys(routerDir) {
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(join(routerDir, `nano_meta.db${suffix}`), { force: true });
+}
+
 const routerMounts = (mounts) => JSON.stringify(Object.fromEntries(mounts.map((m) => [m.id, { engine: m.engine, dsn: m.dsn, isolation: "tenant_owned" }])));
 
 // binary: the router executable. dataDir: where its key store and log live (owner-only).
@@ -49,6 +57,7 @@ export function createRouterChild({ binary, dataDir, key = randomBytes(32).toStr
   async function start(mounts) {
     mkdirSync(join(dataDir, "logs"), { recursive: true, mode: 0o700 });
     port ??= await freePort();
+    forgetStaleKeys(join(dataDir, "router"));
     const log = openSync(join(dataDir, "logs", "router.log"), "a", 0o600);
     let spawned;
     try {
