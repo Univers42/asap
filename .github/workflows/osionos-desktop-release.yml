@@ -43,7 +43,7 @@ permissions:
 env:
   OSIONOS_REF: ${{ inputs.osionos_ref || 'develop' }}
   VERSION: ${{ inputs.version || '0.5.4-ci' }}
-  GROBASE_REF: ${{ inputs.grobase_ref || 'ce4957e0f600914dee6ec0f4420b001265583538' }}
+  GROBASE_REF: ${{ inputs.grobase_ref || 'af0927f3e81f41323d4c604037aad65c71f8b1f6' }}
   PUBLISH: ${{ inputs.publish || false }}
 
 jobs:
@@ -145,6 +145,25 @@ jobs:
           cp ../osionos-desktop/src-tauri/icons/icon.icns icon.icns
           cp ../osionos-desktop/src-tauri/icons/icon.ico icon.ico
 
+      # The same grobase router the Linux job builds (nano + every engine), compiled on this runner:
+      # attached databases go through grobase's own data plane on every system, never a copy of it.
+      - name: The data-plane router (macOS, Windows)
+        if: runner.os != 'Linux'
+        working-directory: .
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 apps/grobase
+          git -C apps/grobase fetch --depth 1 origin "$GROBASE_REF"
+          git -C apps/grobase checkout -q --detach FETCH_HEAD
+          rustup toolchain install 1.96.0 --profile minimal --no-self-update
+          (cd apps/grobase/src/data-plane-router && cargo +1.96.0 build --locked --profile nano -p data-plane-server \
+            --bin data-plane-router --no-default-features --features nano,engines-full)
+          exe=; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          # The artifact carries the Linux binary; only this system's own ships.
+          rm -f apps/osionos-electron/router-runtime/data-plane-router
+          cp "apps/grobase/src/data-plane-router/target/nano/data-plane-router$exe" apps/osionos-electron/router-runtime/
+          ls -la apps/osionos-electron/router-runtime
+
       # electron-builder rebuilds node-pty (the terminal) on Linux, which has no prebuild.
       - name: Package
         env:
@@ -160,7 +179,8 @@ jobs:
             # node-pty 1.1.0 ships N-API prebuilds for darwin-arm64 and win32-x64 and loads them when
             # build/ is absent. Rebuilding fails there: node-gyp 9 imports distutils, gone from the
             # macOS runner's Python 3.12, and finds no Visual Studio it recognises on Windows.
-            macOS|Windows) extra+=(--config.npmRebuild=false) ;;
+            macOS) extra+=(--config.npmRebuild=false --config.mac.extraResources=router-runtime) ;;
+            Windows) extra+=(--config.npmRebuild=false --config.win.extraResources=router-runtime) ;;
           esac
           # No space in the Windows installer's name: GitHub serves "a b.exe" as "a.b.exe", and
           # SHA256SUMS.txt would then name a file the downloader does not have.
@@ -169,6 +189,13 @@ jobs:
             --config.mac.identity=- --config.mac.icon=icon.icns --config.mac.category=public.app-category.productivity \
             --config.win.icon=icon.ico '--config.nsis.artifactName=${productName}-Setup-${version}.${ext}' "${extra[@]}"
           ls -la dist-files
+
+      - name: The packaged router attaches a database
+        run: |
+          set -euo pipefail
+          router=$(find dist-files -type f -path '*router-runtime/data-plane-router*' | head -1)
+          [ -n "$router" ] || { echo "FAIL the package ships no data-plane router"; exit 1; }
+          node test/smoke/router-probe.mjs "$router"
 
       # Ruling C3: the fuses after-pack.js turned off are off in the binary that ships.
       - name: Electron fuses

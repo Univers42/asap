@@ -5,7 +5,8 @@
 #   bash apps/osionos-electron/build-router.sh <out-file>
 # GROBASE_REF picks the source commit (default: the pinned grobase); the build is cached by the
 # source tree's hash. ROUTER_BUILD_DIR holds the ~0.9 GB cargo target + registry.
-# Caveat: Linux x86_64 only; macOS and Windows packages ship without it, and there the app
+# Caveat: builds the Linux x86_64 binary only. The release workflow compiles the same source with
+# cargo on its macOS and Windows runners; a local macOS or Windows package built without one
 # hides Settings → Databases (h6Attach false) rather than failing.
 set -euo pipefail
 OUT="${1:?usage: build-router.sh <out-file>}"
