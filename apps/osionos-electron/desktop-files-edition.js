@@ -63,6 +63,8 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
     openStores: () => registry.stores().forEach((store) => { try { store.reconcile(); } catch (e) { console.error("[files] first pass:", e.message); } }),
     // Each load of the app's home gets a fresh handoff; the app clears it from the URL.
     // onElsewhere({dir, host, since}): a folder is open on another computer too (F15). Returns stop().
+    // The workspace folders, which the folder view refuses as roots (ADR 0098 LF14).
+    workspaceFolders: () => registry.list().map((w) => w.settings.localFolder),
     guardFolders: (onElsewhere) => guardFolders({ folders: () => registry.list().map((w) => w.settings.localFolder), host: os.hostname(), pid: process.pid, onElsewhere }),
     homeUrl: () => `app://osionos/index.html#bridge_token=${session.rearm()}`,
   };

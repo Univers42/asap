@@ -43,6 +43,8 @@ function localPtyApi() {
 
 // The files-only edition (groot ADR 0092 F16) names pages another program changed on disk.
 const filesEdition = process.argv.includes("--osionos-files") && location.origin === "app://osionos";
+// Only that app://files is served (ADR 0098 LF24); the page holds no fs API, the folder view's frame does (LF3).
+const localFolders = filesEdition && process.argv.includes("--osionos-local-folders");
 const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
 function onPagesChanged(listener) {
   const relay = (_event, c) => {
@@ -72,4 +74,5 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   ...(ptyAllowed ? { pty: localPtyApi() } : {}),
   // Places the terminal view over the panel, or asks main to show it; main decides (ADR 0097). No shell API comes with it.
   ...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show") } : {}),
+  ...(localFolders ? { localFolders: true } : {}),
 });

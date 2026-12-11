@@ -1,0 +1,84 @@
+"use strict";
+// app://files/api/fs wired into Electron (groot ADR 0098): the folder view's caller is told by the
+// frame main stamps on each request, never by anything the page sends (files-origin spike RESULT
+// (a): no Origin header arrives cross-origin, and the page can set any header it likes). The picker
+// is Electron's dialog, handed in, so tests drive it and the product has no way around it.
+const path = require("node:path");
+const { readFileSync } = require("node:fs");
+const { pathToFileURL } = require("node:url");
+const { FILES_PAGE } = require("./desktop-guards");
+
+const FRAME_HEADER = "x-asap-frame";
+const FILES_API = "app://files/api/fs";
+const FRAME_KEY = /^(0|[1-9]\d*):(0|[1-9]\d*)$/;
+// Caveat: a session idle past its 60 s is closed up to this much later; a removed frame's watches
+// live as long, since nothing tells main a subframe went away except a poll's cancel().
+const SWEEP_MS = 15_000;
+
+// LF22: on in FILES unless ASAP_LOCAL_FOLDERS=0 or "localFolders": false in desktop-config.json.
+function wantsLocalFolders(env, configFile) {
+  if (env.ASAP_LOCAL_FOLDERS) return env.ASAP_LOCAL_FOLDERS !== "0";
+  try { return JSON.parse(readFileSync(configFile, "utf8")).localFolders !== false; } catch { return true; }
+}
+
+const frameKeyOf = (frame) => `${frame.processId}:${frame.routingId}`;
+
+// The request headers with every page-supplied copy of the frame header gone, and main's own on api/fs.
+function stampFrame({ url, frame, requestHeaders }) {
+  const headers = {};
+  for (const [name, value] of Object.entries(requestHeaders || {})) {
+    if (name.toLowerCase() !== FRAME_HEADER) headers[name] = value;
+  }
+  if (frame && url === FILES_API) headers[FRAME_HEADER] = frameKeyOf(frame);
+  return headers;
+}
+
+// The key when it names a live frame showing the folder view directly inside the app's window, else null.
+function filesFrameKey(key, { fromId, mainFrame }) {
+  const match = typeof key === "string" && mainFrame ? FRAME_KEY.exec(key) : null;
+  if (!match) return null;
+  let frame = null;
+  try { frame = fromId(Number(match[1]), Number(match[2])); } catch { return null; }
+  if (!frame || frame.origin !== "app://files" || frame.url !== FILES_PAGE || frame.parent !== mainFrame) return null;
+  return key;
+}
+
+// window() is the app's BrowserWindow or null; workspaceDirs() lists the workspace folders (LF14).
+async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, session, webFrameMain, dialog, window, log = console.error }) {
+  const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
+  const { openHostRoots } = await load("hostRoots.mjs");
+  const { createFsSessions } = await load("hostFsSessions.mjs");
+  const { createFsApi } = await load("hostFsApi.mjs");
+  const live = () => { const win = window(); return win && !win.isDestroyed() ? win : null; };
+  const mainFrame = () => { const win = live(); return win ? win.webContents.mainFrame : null; };
+  const frameOf = (key) => filesFrameKey(key, { fromId: (p, r) => webFrameMain.fromId(p, r), mainFrame: mainFrame() });
+  const chooseFolder = async () => {
+    const win = live();
+    if (!win) return null;
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
+    return canceled || filePaths.length === 0 ? null : filePaths[0];
+  };
+  const roots = openHostRoots({ userData: userDataDir, home, appPaths, asapDir, workspaceDirs });
+  const sessions = createFsSessions({
+    roots, chooseFolder,
+    isFocused: () => Boolean(live() && live().isFocused()),
+    isLive: (key) => frameOf(key) !== null,
+  });
+  const api = createFsApi({ sessions, frameOf: (request) => frameOf(request.headers.get(FRAME_HEADER)), log });
+  // No URL filter: the spike's measured setup; stampFrame strips the header from every request.
+  session.webRequest.onBeforeSendHeaders((details, callback) => {
+    callback({ requestHeaders: stampFrame(details) });
+  });
+  const sweeper = setInterval(() => sessions.sweep(), SWEEP_MS);
+  sweeper.unref();
+  return {
+    handle: (request) => api.handle(request),
+    stop: () => {
+      clearInterval(sweeper);
+      session.webRequest.onBeforeSendHeaders(null);
+      sessions.closeAll();
+    },
+  };
+}
+
+module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, startFilesHost };

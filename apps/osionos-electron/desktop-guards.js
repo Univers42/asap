@@ -93,7 +93,12 @@ const PDF_DATA_URL = /^data:application\/pdf[;,]/i;
 // app: URL into it.
 const TERMINAL_PAGE = /^app:\/\/terminal\/index\.html(\?[^#\\]*)?$/;
 
-function isAllowedSubframeUrl(url) {
+// Exact: the view takes no query, so no app page can steer what the frame opens (LF2, ADR 0098).
+const FILES_PAGE = "app://files/index.html";
+
+// filesFrame: main serves app://files (files edition, folders on), so the app may frame its one page.
+function isAllowedSubframeUrl(url, { filesFrame = false } = {}) {
+  if (url === FILES_PAGE) return filesFrame;
   // WHY: subframes may only embed remote http(s) pages; frame-src narrows further.
   // about:blank is the initial document of every iframe. data:application/pdf is the
   // attachment preview (FilePreviewModal frames the stored data: URL); it opens in the
@@ -182,8 +187,8 @@ function rendererCsp(opts) {
   const hashes = Array.isArray(o.scriptHashes) ? o.scriptHashes : [];
   const frames = Array.isArray(o.frameOrigins) ? o.frameOrigins : [];
   const scriptSrc = ["'self'", "'wasm-unsafe-eval'"].concat(hashes).join(" ");
-  // The only app: source is the terminal's own origin (ADR 0039, A5 re-pinned).
-  const frameSrc = ["https:", "app://terminal/"].concat(frames).join(" ");
+  // The app: sources are the terminal's own origin (ADR 0039, A5 re-pinned) and, in FILES, the folder view.
+  const frameSrc = ["https:", "app://terminal/"].concat(o.filesFrame ? ["app://files/"] : [], frames).join(" ");
   return [
     "default-src 'self'",
     "script-src " + scriptSrc,
@@ -223,6 +228,7 @@ module.exports = {
   isExternalHttpUrl,
   isAppPageUrl,
   isAllowedSubframeUrl,
+  FILES_PAGE,
   senderAllowed,
   baasResponseHeaders,
   inlineScriptHashes,

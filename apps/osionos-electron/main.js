@@ -6,7 +6,7 @@
 // the background, and provides a window whose chrome is the app's own top bar
 // (its window controls call the preload bridge; macOS keeps the system's buttons).
 // ===========================================================================
-const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain, safeStorage, screen } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain, safeStorage, screen, webFrameMain } = require("electron");
 const path = require("node:path");
 const { existsSync, readFileSync } = require("node:fs");
 const crypto = require("node:crypto");
@@ -21,6 +21,7 @@ const { activeProfile, customOrigin, partitionFor, isSameOrigin } = require("./d
 const { startRemoteProfile, createServerChooser } = require("./desktop-server-window");
 const { createMountsWindow } = require("./desktop-mounts-window");
 const { wantsFilesEdition, startFilesEdition } = require("./desktop-files-edition");
+const { wantsLocalFolders, startFilesHost } = require("./desktop-files-host");
 const { titleBarOptions, hasNativeButtons, reportMaximized, reportFullScreen, registerWindowIpc } = require("./desktop-window");
 
 // The renderer (secure app:// origin) calls the plain-HTTP query-router same-origin via
@@ -58,6 +59,8 @@ app.commandLine.appendSwitch("disable-smooth-scrolling");
 // OSIONOS_LOCAL_COMPOSE reads as FULL and gets the stricter settings (fails toward
 // enforcement; its :4000 calls then rely on the bridge's CORS). Escape hatch: set the env.
 const IS_FILES = wantsFilesEdition(process.env, path.join(__dirname, "desktop-config.json"));
+// "This computer" in the Explorer (groot ADR 0098): app://files and its one frame, FILES only (LF22).
+const LOCAL_FOLDERS = IS_FILES && wantsLocalFolders(process.env, path.join(__dirname, "desktop-config.json"));
 // The packaged router (build.sh --files), else one next to a dev checkout; absent → no databases.
 const routerBinary = () => [process.resourcesPath, __dirname].filter(Boolean)
   .map((dir) => path.join(dir, "router-runtime", process.platform === "win32" ? "data-plane-router.exe" : "data-plane-router")).find(existsSync) ?? null;
@@ -79,7 +82,7 @@ const confirmSystem = async ({ label, host }) => (await dialog.showMessageBox(..
   message: `Save the system "${label}"?`, detail: `ASAP will remember ${host} under this name. It connects to nothing now.`,
 })).response === 0;
 const EDITION = editionOf({ isFiles: IS_FILES, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
-let filesEdition = null, stopFolderGuard = null;
+let filesEdition = null, stopFolderGuard = null, filesHost = null;
 const appHome = () => (filesEdition ? filesEdition.homeUrl() : "app://osionos/index.html");
 // Local runs this build's own app; a remote profile loads that server's web app and starts
 // nothing here (ADR 0091 L14/L15). Ctrl/Cmd+Shift+S switches, by relaunch.
@@ -124,7 +127,7 @@ app.on("web-contents-created", (_e, contents) => {
     if (isExternalHttpUrl(url)) shell.openExternal(url);
   });
   contents.on("will-frame-navigate", (d) => {
-    const allowed = d.isMainFrame ? isOwnPage(d.url) : isAllowedSubframeUrl(d.url) || (remote && isSameOrigin(d.url, PROFILE.origin));
+    const allowed = d.isMainFrame ? isOwnPage(d.url) : isAllowedSubframeUrl(d.url, { filesFrame: LOCAL_FOLDERS && !remote }) || (remote && isSameOrigin(d.url, PROFILE.origin));
     if (!allowed) d.preventDefault();
   });
 });
@@ -187,7 +190,7 @@ function createWindow() {
       // navigation/window-open guards (web-contents-created) keep foreign pages out
       // of this window, and authz stays in the auth-gateway + Postgres RLS.
       webSecurity: webSecurityFor(EDITION),
-      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : [])],
+      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : [])],
     },
   });
   mainWindow = win;
@@ -222,10 +225,10 @@ app.whenReady().then(async () => {
   const rendererDir = path.join(__dirname, "renderer");
   // WHY: the file responses carry this CSP (enforced in FULL and FILES, Report-Only in LOCAL); [] hashes on read failure keeps the header present.
   const frameOrigins = frameOriginsFrom(process.env.OSIONOS_FRAME_ORIGINS);
-  let rendererPolicy = rendererCsp({ scriptHashes: [], frameOrigins });
+  let rendererPolicy = rendererCsp({ scriptHashes: [], frameOrigins, filesFrame: LOCAL_FOLDERS });
   try {
     const html = readFileSync(path.join(rendererDir, "index.html"), "utf8");
-    rendererPolicy = rendererCsp({ scriptHashes: inlineScriptHashes(html), frameOrigins });
+    rendererPolicy = rendererCsp({ scriptHashes: inlineScriptHashes(html), frameOrigins, filesFrame: LOCAL_FOLDERS });
   } catch (err) {
     console.error("[desktop] renderer CSP fallback without hashes:", err && err.message ? err.message : err);
   }
@@ -252,8 +255,10 @@ app.whenReady().then(async () => {
     }));
     // Ctrl/Cmd+Shift+D: the owner's own databases, where the package ships the router (F14 D2).
     if (filesEdition.databases) globalShortcut.register("CommandOrControl+Shift+D", createMountsWindow({ databases: filesEdition.databases }).open);
+    // A host that fails to start leaves app://files a 404; the workspace itself still opens.
+    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
   }
-  protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi, terminalTopLevel: TERMINAL_VIEW }));
+  protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi, filesApi: filesHost && filesHost.handle, terminalTopLevel: TERMINAL_VIEW }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.
   if (!IS_FILES && isLoopbackUrl(BAAS_TARGET)) {
     bootSuite();
@@ -281,6 +286,7 @@ app.whenReady().then(async () => {
 app.on("before-quit", () => {
   globalShortcut.unregisterAll();
   if (stopFolderGuard) { stopFolderGuard(); stopFolderGuard = null; }
+  if (filesHost) { filesHost.stop(); filesHost = null; }
   if (filesEdition) filesEdition.stop().catch(() => {});
 });
 

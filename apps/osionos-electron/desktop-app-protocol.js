@@ -3,6 +3,8 @@
 //   app://osionos  the app: renderer/, the /__baas/ relay, a missing file falls back to index.html
 //                  (client routes), and /terminal/ is a 404, so the terminal never runs on the app's origin;
 //   app://terminal VS Code's terminal page: renderer/terminal/ only, no relay, no fallback;
+//   app://files    the files edition's folder view (ADR 0098): renderer/editor/ and POST /api/fs,
+//                  only when main hands over a files API, else a 404 (LF5);
 //   any other host a 404.
 // The terminal is its own origin so Chromium gives it its own renderer process, off the app's thread.
 const path = require("node:path");
@@ -31,7 +33,13 @@ function terminalCsp({ topLevel = false } = {}) {
   ].join("; ");
 }
 
+// The folder view (LF6): the terminal's sandbox plus no forms; nothing on the network, framed only by the app.
+function filesCsp() {
+  return terminalCsp().replace("base-uri 'none'", "base-uri 'none'; form-action 'none'");
+}
+
 const NOT_FOUND = Object.freeze({ status: 404, policy: "terminal" });
+const FILES_NOT_FOUND = Object.freeze({ status: 404, policy: "files" });
 
 // The decoded path relative to root, or null when it cannot be decoded or leaves root.
 function insideRoot(root, pathname) {
@@ -42,8 +50,19 @@ function insideRoot(root, pathname) {
   return rel;
 }
 
-function resolveAppRequest(url, { rendererDir, isFile, hasLocalApi = false }) {
+// No index fallback: the view has one page, and a missing asset must not answer as HTML.
+function resolveFilesRequest(u, rendererDir, isFile) {
+  if (u.pathname === "/api/fs") return { filesApi: true };
+  const root = path.join(rendererDir, "editor");
+  const rel = insideRoot(root, u.pathname);
+  if (rel === null || rel === "api" || rel.startsWith("api" + path.sep)) return FILES_NOT_FOUND;
+  const file = path.join(root, rel);
+  return isFile(file) ? { status: 200, file, policy: "files" } : FILES_NOT_FOUND;
+}
+
+function resolveAppRequest(url, { rendererDir, isFile, hasLocalApi = false, hasFilesHost = false }) {
   const u = new URL(url);
+  if (u.host === "files") return hasFilesHost ? resolveFilesRequest(u, rendererDir, isFile) : NOT_FOUND;
   if (u.host === "terminal") {
     const root = path.join(rendererDir, "terminal");
     const rel = insideRoot(root, u.pathname);
@@ -117,14 +136,16 @@ function refuseForeignWrite(request) {
   return null;
 }
 
-function createAppHandler({ net, rendererDir, baasTarget, rendererPolicy, rendererCspHeader, localApi = null, terminalTopLevel = false }) {
+function createAppHandler({ net, rendererDir, baasTarget, rendererPolicy, rendererCspHeader, localApi = null, filesApi = null, terminalTopLevel = false }) {
   const policies = {
+    files: ["content-security-policy", filesCsp()],
     renderer: [rendererCspHeader, rendererPolicy],
     terminal: ["content-security-policy", terminalCsp({ topLevel: terminalTopLevel })],
   };
   return async (request) => {
     const url = new URL(request.url);
-    const resolved = resolveAppRequest(request.url, { rendererDir, isFile: isRegularFile, hasLocalApi: Boolean(localApi) });
+    const resolved = resolveAppRequest(request.url, { rendererDir, isFile: isRegularFile, hasLocalApi: Boolean(localApi), hasFilesHost: Boolean(filesApi) });
+    if (resolved.filesApi) return filesApi(request);
     if (resolved.relay) return relayToBaas(net, baasTarget, request, url);
     if (resolved.api) {
       const refusal = refuseForeignWrite(request);
@@ -139,4 +160,4 @@ function createAppHandler({ net, rendererDir, baasTarget, rendererPolicy, render
   };
 }
 
-module.exports = { resolveAppRequest, terminalCsp, createAppHandler };
+module.exports = { resolveAppRequest, terminalCsp, filesCsp, createAppHandler };

@@ -138,6 +138,10 @@ if [ "$EDITION" = "files" ]; then
       npm i --prefix /tmp/codec-deps --no-save --no-audit --no-fund esbuild@0.25.10 zod@4 >/dev/null
       node native/build-codec.mjs
       node native/build-hostfs.mjs"
+  # app://files serves the app's own folder view (ADR 0098), built in its docker playground.
+  echo "[2c/4] Building the folder view from the pinned app…"
+  (cd apps/osionos/app && bash scripts/docker-run.sh build-editor)
+  rm -rf "$EL/renderer/editor" && cp -R apps/osionos/app/build/editor "$EL/renderer/editor"
 fi
 
 # The smoke harness needs only the renderer; packaging is the slow, heavy part.

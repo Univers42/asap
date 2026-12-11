@@ -1,0 +1,121 @@
+// app://files, the files edition's view of this computer's folders (ADR 0098). The host exists only
+// when main hands the handler a files API (LF5), its pages carry an enforced CSP with no network
+// source (LF6), only its exact index page may be framed, and only by the app (LF2), and main, not
+// the page, names the frame behind every api/fs request (LF4, files-origin spike RESULT (a)).
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { resolveAppRequest, filesCsp, createAppHandler } = require("../desktop-app-protocol");
+const { isAllowedSubframeUrl, rendererCsp } = require("../desktop-guards");
+const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders } = require("../desktop-files-host");
+
+const rendererDir = "/opt/osionos/renderer";
+const present = new Set(["index.html", "editor/index.html", "editor/assets/main.js", "terminal/index.html"].map((f) => path.join(rendererDir, f)));
+const isFile = (f) => present.has(f);
+const resolve = (url, hasFilesHost) => resolveAppRequest(url, { rendererDir, isFile, hasFilesHost });
+
+describe("resolveAppRequest — app://files (LF5)", () => {
+  it("serves renderer/editor and routes api/fs only when the files host is on", () => {
+    assert.deepEqual(resolve("app://files/index.html", true), { status: 200, file: path.join(rendererDir, "editor/index.html"), policy: "files" });
+    assert.deepEqual(resolve("app://files/assets/main.js", true), { status: 200, file: path.join(rendererDir, "editor/assets/main.js"), policy: "files" });
+    assert.deepEqual(resolve("app://files/api/fs", true), { filesApi: true });
+  });
+  for (const url of ["app://files/index.html", "app://files/api/fs", "app://files/assets/main.js"]) {
+    it(`${url} is a 404 outside FILES`, () => assert.equal(resolve(url, false).status, 404));
+  }
+  for (const url of ["app://files/missing.js", "app://files/..%2findex.html", "app://files/..%2fterminal/index.html", "app://files/api/fs/x", "app://files/api", "app://files/"]) {
+    it(`${url} is a 404 with the files policy`, () => assert.deepEqual(resolve(url, true), { status: 404, policy: "files" }));
+  }
+  it("leaves app://osionos/api/fs to the app's own routes", () => {
+    assert.equal(resolve("app://osionos/api/fs", true).filesApi, undefined);
+  });
+});
+
+describe("filesCsp (LF6)", () => {
+  const csp = filesCsp();
+  it("has no network source and nothing but the app above it", () => {
+    assert.doesNotMatch(csp, /https?:|wss?:|\*/);
+    for (const d of ["default-src 'self'", "connect-src 'self'", "frame-src 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors app://osionos"]) {
+      assert.ok(csp.split("; ").includes(d), d);
+    }
+  });
+  it("is enforced on every files response, the 404 included", async () => {
+    const seen = [];
+    const filesApi = async (request) => { seen.push(request.method); return new Response("{}"); };
+    const handler = createAppHandler({ net: { fetch: async () => new Response("<html>") }, rendererDir, baasTarget: "http://127.0.0.1:1", rendererPolicy: "", rendererCspHeader: "content-security-policy-report-only", filesApi });
+    const page = await handler(new Request("app://files/index.html"));
+    const missing = await handler(new Request("app://files/nope"));
+    for (const res of [page, missing]) {
+      assert.equal(res.headers.get("content-security-policy"), csp);
+      assert.equal(res.headers.get("content-security-policy-report-only"), null);
+    }
+    assert.equal(missing.status, 404);
+    await handler(new Request("app://files/api/fs", { method: "POST", body: "{}" }));
+    assert.deepEqual(seen, ["POST"]);
+  });
+  it("without a files API the host is a 404 and nothing is called", async () => {
+    const handler = createAppHandler({ net: { fetch: async () => assert.fail("no file is read") }, rendererDir, baasTarget: "http://127.0.0.1:1", rendererPolicy: "", rendererCspHeader: "content-security-policy" });
+    assert.equal((await handler(new Request("app://files/index.html"))).status, 404);
+    assert.equal((await handler(new Request("app://files/api/fs", { method: "POST", body: "{}" }))).status, 404);
+  });
+});
+
+describe("the app frames app://files only in FILES, only at its exact page (LF2)", () => {
+  it("allows the exact index page as a subframe when the files host is on", () => {
+    assert.equal(isAllowedSubframeUrl("app://files/index.html", { filesFrame: true }), true);
+    assert.equal(isAllowedSubframeUrl("app://files/index.html"), false);
+  });
+  for (const url of ["app://files/index.html?view=file", "app://files/", "app://files/index.html#x", "app://files/assets/main.js", "app://files/api/fs", "app://files/./index.html", "app://FILES/index.html"]) {
+    it(`refuses ${url}`, () => assert.equal(isAllowedSubframeUrl(url, { filesFrame: true }), false));
+  }
+  it("names app://files in the app's frame-src only when asked", () => {
+    assert.match(rendererCsp({ filesFrame: true }), /frame-src [^;]*app:\/\/files\//);
+    assert.doesNotMatch(rendererCsp({}), /app:\/\/files/);
+  });
+});
+
+describe("main names the frame behind an api/fs request (LF4)", () => {
+  const frame = (processId, routingId, extra = {}) => ({ processId, routingId, origin: "app://files", url: "app://files/index.html", ...extra });
+  it("drops a page-supplied header in any case and stamps the real frame on app://files", () => {
+    const headers = stampFrame({ url: "app://files/api/fs", frame: frame(4, 9), requestHeaders: { "X-Asap-Frame": "1:1", Accept: "*/*" } });
+    assert.deepEqual(headers, { Accept: "*/*", [FRAME_HEADER]: "4:9" });
+  });
+  it("stamps nothing elsewhere or without a frame, but still drops the page's copy", () => {
+    assert.deepEqual(stampFrame({ url: "app://osionos/api/pages", frame: frame(4, 9), requestHeaders: { [FRAME_HEADER]: "4:9" } }), {});
+    assert.deepEqual(stampFrame({ url: "app://files/api/fs", frame: null, requestHeaders: { [FRAME_HEADER]: "4:9" } }), {});
+  });
+  const mainFrame = { name: "top" };
+  const frames = new Map([
+    ["4:9", frame(4, 9, { parent: mainFrame })],
+    ["4:10", frame(4, 10, { parent: { name: "https iframe" } })],
+    ["4:11", frame(4, 11, { parent: mainFrame, origin: "app://osionos" })],
+    ["4:12", frame(4, 12, { parent: mainFrame, url: "app://files/index.html?view=file" })],
+  ]);
+  const fromId = (p, r) => frames.get(`${p}:${r}`) ?? null;
+  it("accepts only the files page framed directly by the app's top frame", () => {
+    assert.equal(filesFrameKey("4:9", { fromId, mainFrame }), "4:9");
+    for (const key of ["4:10", "4:11", "4:12", "4:99", "", null, "4:9:1", "x:9", "4 :9", "04:9"]) {
+      assert.equal(filesFrameKey(key, { fromId, mainFrame }), null, String(key));
+    }
+    assert.equal(filesFrameKey("4:9", { fromId, mainFrame: null }), null);
+  });
+});
+
+describe("one switch turns the folders off (LF22)", () => {
+  const config = path.join(__dirname, "no-such-config.json");
+  it("is on by default in FILES and off by ASAP_LOCAL_FOLDERS=0", () => {
+    assert.equal(wantsLocalFolders({}, config), true);
+    assert.equal(wantsLocalFolders({ ASAP_LOCAL_FOLDERS: "0" }, config), false);
+    assert.equal(wantsLocalFolders({ ASAP_LOCAL_FOLDERS: "1" }, config), true);
+  });
+  it("reads localFolders:false from the edition config", () => {
+    const fs = require("node:fs");
+    const os = require("node:os");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lf22-"));
+    const file = path.join(dir, "desktop-config.json");
+    fs.writeFileSync(file, JSON.stringify({ localStore: "files", localFolders: false }));
+    assert.equal(wantsLocalFolders({}, file), false);
+    assert.equal(wantsLocalFolders({ ASAP_LOCAL_FOLDERS: "1" }, file), true);
+    fs.rmSync(dir, { recursive: true });
+  });
+});
