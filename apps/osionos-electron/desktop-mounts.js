@@ -20,6 +20,23 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 function fail(message) { throw Object.assign(new Error(message), { status: 422 }); }
 
+// The host as a DSN writes it (an IPv6 address in brackets), or a 422.
+function hostOf(typed) {
+  const trimmed = String(typed ?? "").trim();
+  const host = trimmed.includes(":") && !trimmed.startsWith("[") ? `[${trimmed}]` : trimmed;
+  if (!HOST.test(host)) fail("Host must be a host name or an IP address.");
+  return host;
+}
+
+// A name the owner gives a database or a system: 1 to 80 characters. Names reach native dialogs,
+// so control and format characters (U+202E reorders a line, U+200B hides) and line or paragraph
+// separators are refused (ruling systems-p1 S5). Look-alike letters stay: no trust reads a name.
+function validLabel(value, noun) {
+  const label = String(value ?? "").trim();
+  if (!label || label.length > 80 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label)) fail(`Give the ${noun} a name of 1 to 80 characters.`);
+  return label;
+}
+
 // The DSN the router mounts, or a 422 naming the field. suitePorts: the loopback ports ASAP's
 // own services hold; a mount there would hand the router the app's own database.
 function mountDsn(input, suitePorts) {
@@ -31,9 +48,7 @@ function mountDsn(input, suitePorts) {
     if (!path.isAbsolute(file) || file.includes("\0")) fail("A SQLite database is an absolute file path.");
     return file;
   }
-  const typed = String(input.host ?? "").trim();
-  const host = typed.includes(":") && !typed.startsWith("[") ? `[${typed}]` : typed;
-  if (!HOST.test(host)) fail("Host must be a host name or an IP address.");
+  const host = hostOf(input.host);
   const port = Number(input.port || spec.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) fail("Port must be between 1 and 65535.");
   if (LOOPBACK.has(host) && suitePorts.includes(port)) fail(`Port ${port} on this computer belongs to ASAP itself.`);
@@ -53,16 +68,34 @@ function mountDsn(input, suitePorts) {
   return `${spec.scheme}://${auth}${host}:${port}/${encodeURIComponent(database)}${authSource ? `?authSource=${authSource}` : ""}`;
 }
 
+// The owner's picks (Systems & data P1), written only when given so an old-shaped record stays
+// byte for byte what it was. via is never taken: P1 builds no tunnel, and a far-side address
+// dialled from here would reach this computer instead.
+const APP_KINDS = new Set(["native", "manual"]);
+function ownerPicks(input) {
+  const picks = {};
+  if (input.systemId !== undefined) {
+    // A string only: ["<uuid>"] passes a String() test and would be stored as an array.
+    if (typeof input.systemId !== "string" || (input.systemId !== "local" && !MOUNT_ID.test(input.systemId))) fail("A system id is \"local\" or a stored system's id.");
+    picks.systemId = input.systemId;
+  }
+  if (input.app !== undefined) {
+    if (!APP_KINDS.has(input.app?.kind)) fail("An app is native or manual.");
+    picks.app = { kind: input.app.kind, name: validLabel(input.app.name, "app") };
+  }
+  return picks;
+}
+
 // A validated mount record (what is stored): id (a UUID: the bridge's database routes take
 // only UUIDs), engine, the name the owner gave it, and its DSN.
 function validMount(input, suitePorts) {
   const id = String(input?.id ?? "");
   if (!MOUNT_ID.test(id)) fail("A database id is a lowercase UUID.");
-  const label = String(input?.label ?? "").trim();
-  if (!label || label.length > 80 || /[\0-\x1f]/.test(label)) fail("Give the database a name of 1 to 80 characters.");
+  const label = validLabel(input?.label, "database");
   const dsn = mountDsn(input, suitePorts);
   const engine = String(input.engine);
-  return engine === "sqlite" ? { id, engine, label, dsn } : { id, engine, label, dsn, host: String(input.host).trim() };
+  const where = engine === "sqlite" ? {} : { host: String(input.host).trim() };
+  return { id, engine, label, dsn, ...where, ...ownerPicks(input) };
 }
 
 // Whether the router may accept SQL Server certificates it cannot verify (its process-wide
@@ -106,7 +139,9 @@ function fieldsFromDsn(engine, dsn) {
 function loadMounts(file, safeStorage) {
   const read = sealedFiles(safeStorage).read(file);
   if (!read) return [];
-  const list = JSON.parse(read.text);
+  // JSON.parse's message quotes the text near the fault, which holds hosts and passwords.
+  let list;
+  try { list = JSON.parse(read.text); } catch { throw new Error("mounts.json is not valid JSON; ASAP leaves it as it is."); }
   return Array.isArray(list) ? list : [];
 }
 
@@ -115,4 +150,4 @@ function saveMounts(file, mounts, safeStorage) {
   return sealedFiles(safeStorage).write(file, JSON.stringify(mounts));
 }
 
-module.exports = { ENGINES, mountDsn, validMount, trustsLocalSqlServerCertificate, fieldsFromDsn, loadMounts, saveMounts };
+module.exports = { ENGINES, hostOf, validLabel, mountDsn, validMount, trustsLocalSqlServerCertificate, fieldsFromDsn, loadMounts, saveMounts };

@@ -61,8 +61,9 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
     find: (id) => records().find((m) => m.id === String(id)) ?? null,
     attach,
     // The app's attach (Settings → Databases): one connection string, then the owner's yes.
-    async attachDsn({ engine, name, dsn }) {
-      const fields = fieldsFromDsn(String(engine ?? ""), dsn);
+    // systemId: the owner's system pick (Systems & data P1), kept only when the page sent one.
+    async attachDsn({ engine, name, dsn, systemId }) {
+      const fields = { ...fieldsFromDsn(String(engine ?? ""), dsn), ...(systemId === undefined ? {} : { systemId }) };
       const mount = validMount({ ...fields, id: crypto.randomUUID(), label: name }, reservedPorts());
       const where = fields.file ?? `${fields.host}:${fields.port || "default port"}`;
       if (!(await confirm({ engine: mount.engine, name: mount.label, where }))) {

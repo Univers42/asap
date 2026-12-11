@@ -217,8 +217,11 @@ describe("the app's route table (F10)", () => {
   it("lists exactly the routes this API serves", { skip: !fs.existsSync(ROUTE_TABLE) && "app checkout predates localFilesRoutes.json" }, () => {
     const table = ROUTE_TABLE;
     const { registry, session } = rig();
-    // Where a router ships (Linux files edition), /api/databases is served too; the app lists both.
-    const routes = createLocalApi({ session, registry, databases: {}, serve: async () => null, ai: { provider: {} } }).routes;
-    assert.deepEqual([...routes].sort(), JSON.parse(fs.readFileSync(table, "utf8")).sort());
+    // Where a router ships (Linux files edition), /api/databases and /api/systems are served too.
+    // Ruling systems-p1 S8: the app lists no systems routes yet; these three are the whole gap.
+    const routes = createLocalApi({ session, registry, databases: {}, systems: {}, serve: async () => null, ai: { provider: {} } }).routes;
+    const listed = JSON.parse(fs.readFileSync(table, "utf8"));
+    assert.deepEqual([...routes].filter((r) => !listed.includes(r)).sort(), ["DELETE /api/systems/:id", "GET /api/systems", "POST /api/systems"]);
+    assert.deepEqual(listed.filter((r) => !routes.includes(r)), []);
   });
 });

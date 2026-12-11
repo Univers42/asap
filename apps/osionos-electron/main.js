@@ -73,6 +73,11 @@ const confirmProvider = async ({ host, loopback }) => (await dialog.showMessageB
   message: `Send AI prompts to ${host}?`,
   detail: loopback ? `${host} is on this computer: prompts stay on this device.` : `Prompts and the text you ask about will leave this device for ${host}, with the key you entered.`,
 })).response === 0;
+// A system named by the page (ruling systems-p1 S1): the name and host the owner is about to store.
+const confirmSystem = async ({ label, host }) => (await dialog.showMessageBox(...(mainWindow && !mainWindow.isDestroyed() ? [mainWindow] : []), {
+  type: "question", buttons: ["Save system", "Cancel"], defaultId: 1, cancelId: 1, title: "Save a system",
+  message: `Save the system "${label}"?`, detail: `ASAP will remember ${host} under this name. It connects to nothing now.`,
+})).response === 0;
 const EDITION = editionOf({ isFiles: IS_FILES, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
 let filesEdition = null, stopFolderGuard = null;
 const appHome = () => (filesEdition ? filesEdition.homeUrl() : "app://osionos/index.html");
@@ -231,7 +236,7 @@ app.whenReady().then(async () => {
   }
   if (IS_FILES) {
     try {
-      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider });
+      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider, confirmSystem });
     } catch (e) { dialog.showErrorBox("ASAP could not open its workspace folders", e && e.message ? e.message : String(e)); app.exit(1); return; }
     filesEdition.watchPages((change) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("asap:pages-changed", change); });
     filesEdition.openStores();

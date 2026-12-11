@@ -7,7 +7,7 @@ const { assertOwnerOnly } = require("./owner-only");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { mountDsn, validMount, trustsLocalSqlServerCertificate, loadMounts, saveMounts } = require("../desktop-mounts");
+const { mountDsn, validMount, validLabel, trustsLocalSqlServerCertificate, loadMounts, saveMounts } = require("../desktop-mounts");
 
 const SUITE = [54329, 9998, 33001, 4010, 8788, 4000, 4011];
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mounts-"));
@@ -56,6 +56,22 @@ describe("validMount", () => {
   });
 });
 
+// Ruling systems-p1 F5/S5: a name reaches native dialogs, so nothing that reorders, hides or
+// breaks the line is accepted. Homoglyphs stay: no trust decision reads a name.
+describe("validLabel", () => {
+  const REFUSED = { NUL: "\u0000", US: "\u001f", DEL: "\u007f", NEL: "\u0085", ZWSP: "\u200b", ZWJ: "\u200d",
+    RLO: "\u202e", LS: "\u2028", PS: "\u2029", BOM: "\ufeff" };
+  it("refuses control, format and line or paragraph separator characters", () => {
+    for (const [name, ch] of Object.entries(REFUSED)) {
+      assert.throws(() => validLabel(`Sh${ch}op`, "database"), { status: 422, message: /Give the database a name/ }, name);
+    }
+  });
+  it("keeps letters from any script, a no-break space and an emoji", () => {
+    // "N\u043etes" carries a Cyrillic o: a homoglyph, accepted on purpose.
+    for (const label of ["N\u043etes", "Caf\u00e9", "Shop\u00a0DB", "Shop \u{1f6d2}"]) assert.equal(validLabel(label, "database"), label);
+  });
+});
+
 describe("loadMounts / saveMounts", () => {
   const keychain = {
     isEncryptionAvailable: () => true,
@@ -82,6 +98,19 @@ describe("loadMounts / saveMounts", () => {
     }
     assert.deepEqual(loadMounts(path.join(dir, "none.json"), keychain), []);
   });
+
+  // Ruling systems-p1 F6/S6: JSON.parse's message quotes the text near the fault, host included,
+  // and localApi logs the error whole.
+  it("refuses a corrupt file with one fixed message that quotes none of it", () => {
+    const text = JSON.stringify([{ id: "shop", host: "db.secret-host.lan", dsn: "postgres://u:hunter2@db.secret-host.lan:5432/d" }]);
+    const messages = new Set();
+    for (const cut of [text.length - 1, text.indexOf("hunter2") + 3, text.indexOf("secret-host") + 4]) {
+      const file = path.join(fs.mkdtempSync(path.join(dir, "corrupt-")), "mounts.json");
+      fs.writeFileSync(file, `${text.slice(0, cut)}\u0001${text.slice(cut)}`, { mode: 0o600 });
+      assert.throws(() => loadMounts(file, null), (e) => { messages.add(e.message); return !/secret-host|hunter2|postgres|Unexpected|position/.test(String(e.message) + String(e.cause ?? "")); });
+    }
+    assert.deepEqual([...messages], ["mounts.json is not valid JSON; ASAP leaves it as it is."]);
+  });
 });
 
 describe("trustsLocalSqlServerCertificate", () => {
@@ -103,5 +132,14 @@ describe("trustsLocalSqlServerCertificate", () => {
     assert.equal(trustsLocalSqlServerCertificate([sqlServer("127.0.0.1"), { engine: "redis", host: "r", dsn: "rediss://r:6379/0" }]), false);
     assert.equal(trustsLocalSqlServerCertificate([sqlServer("127.0.0.1"), { engine: "redis", host: "r", dsn: "redis://r:6379/0#insecure" }]), false);
     assert.equal(trustsLocalSqlServerCertificate([{ engine: "mssql", host: "127.0.0.1", dsn: "mssql://sa:p#w@127.0.0.1:1433/db" }]), false);
+  });
+  // Ruling systems-p1 S9: placing a database in This computer (or any system) is display only.
+  it("gives the same answer whatever system the owner placed the SQL Server in", () => {
+    const picks = [undefined, "local", "aaaaaaaa-0000-4000-8000-000000000001", ["local"], null];
+    for (const [host, expected] of [["10.0.0.5", false], ["127.0.0.1", true]]) {
+      for (const systemId of picks) {
+        assert.equal(trustsLocalSqlServerCertificate([{ ...sqlServer(host), systemId }]), expected, `${host} ${JSON.stringify(systemId)}`);
+      }
+    }
   });
 });
