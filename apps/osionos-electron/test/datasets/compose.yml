@@ -1,0 +1,172 @@
+name: asapdata
+
+x-health: &health
+  interval: 5s
+  timeout: 4s
+  retries: 48
+  start_period: 15s
+
+services:
+  postgres:
+    image: docker.io/library/postgres:16-alpine
+    mem_limit: 256m
+    environment:
+      POSTGRES_USER: asap
+      POSTGRES_PASSWORD: asap-test-pw1A
+      POSTGRES_DB: asapdata
+    ports: ["127.0.0.1:56001:5432"]
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "PGPASSWORD=$$POSTGRES_PASSWORD psql -h postgres -U asap -d asapdata -Atqc 'SELECT 1'"]
+
+  mysql:
+    image: docker.io/library/mysql:8.0
+    mem_limit: 608m
+    environment:
+      MYSQL_ROOT_PASSWORD: asap-test-pw1A
+      MYSQL_USER: asap
+      MYSQL_PASSWORD: asap-test-pw1A
+      MYSQL_DATABASE: asapdata
+    ports: ["127.0.0.1:56002:3306"]
+    volumes: ["mysql:/var/lib/mysql"]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h mysql -u asap asapdata -e 'SELECT 1'"]
+
+  mariadb:
+    image: docker.io/library/mariadb:11.4.7
+    mem_limit: 384m
+    environment:
+      MARIADB_ROOT_PASSWORD: asap-test-pw1A
+      MARIADB_USER: asap
+      MARIADB_PASSWORD: asap-test-pw1A
+      MARIADB_DATABASE: asapdata
+    ports: ["127.0.0.1:56003:3306"]
+    volumes: ["mariadb:/var/lib/mysql"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+
+  mongodb:
+    image: docker.io/library/mongo:7.0.21
+    mem_limit: 384m
+    command: ["--wiredTigerCacheSizeGB", "0.25"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: asap
+      MONGO_INITDB_ROOT_PASSWORD: asap-test-pw1A
+    ports: ["127.0.0.1:56004:27017"]
+    volumes: ["mongodb:/data/db", "mongo_config:/data/configdb"]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "mongosh 'mongodb://asap:asap-test-pw1A@mongodb/asapdata?authSource=admin' --quiet --eval 'quit(db.runCommand({ping:1}).ok === 1 ? 0 : 1)'"]
+
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-CU20-ubuntu-22.04
+    mem_limit: 2176m
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: asap-test-pw1A
+      MSSQL_MEMORY_LIMIT_MB: "1536"
+    ports: ["127.0.0.1:56005:1433"]
+    volumes: ["mssql:/var/opt/mssql"]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "SQLCMDPASSWORD=$$MSSQL_SA_PASSWORD /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -Q 'SELECT 1'"]
+
+  redis:
+    image: docker.io/library/redis:7.4.3-alpine
+    mem_limit: 64m
+    command: ["redis-server", "--appendonly", "yes", "--user", "default", "off", "--user", "asap", "on", ">asap-test-pw1A", "~*", "+@all"]
+    ports: ["127.0.0.1:56006:6379"]
+    volumes: ["redis:/data"]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "REDISCLI_AUTH=asap-test-pw1A redis-cli --user asap ping | grep -qx PONG"]
+
+  cockroach:
+    image: docker.io/cockroachdb/cockroach:v24.3.20
+    mem_limit: 448m
+    entrypoint: ["/cockroach/cockroach"]
+    command: ["start-single-node", "--insecure", "--listen-addr=0.0.0.0:26257", "--http-addr=127.0.0.1:8080", "--cache=96MiB", "--max-sql-memory=96MiB"]
+    ports: ["127.0.0.1:56007:26257"]
+    volumes: ["cockroach:/cockroach/cockroach-data"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/cockroach/cockroach", "sql", "--insecure", "-e", "SELECT 1"]
+
+  valkey:
+    image: docker.io/valkey/valkey:8-alpine
+    mem_limit: 64m
+    command: ["valkey-server", "--appendonly", "yes", "--user", "default", "off", "--user", "asap", "on", ">asap-test-pw1A", "~*", "+@all"]
+    ports: ["127.0.0.1:56008:6379"]
+    volumes: ["valkey:/data"]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "REDISCLI_AUTH=asap-test-pw1A valkey-cli --user asap ping | grep -qx PONG"]
+
+  tidb:
+    image: asapdata-tidb:8.5.0
+    build:
+      context: .
+      dockerfile: Dockerfile.clients
+      target: tidb
+    mem_limit: 640m
+    command: ["--store=unistore"]
+    ports: ["127.0.0.1:56009:4000"]
+    volumes: ["tidb:/tmp/tidb"]
+    healthcheck:
+      <<: *health
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD=asap-test-pw1A /opt/mysql/loader --library-path /opt/mysql/lib
+          /opt/mysql/mysql --protocol=tcp -h 127.0.0.1 -P 4000 -u root -e 'SELECT 1' 2>/dev/null ||
+          MYSQL_PWD= /opt/mysql/loader --library-path /opt/mysql/lib
+          /opt/mysql/mysql --protocol=tcp -h 127.0.0.1 -P 4000 -u root -e 'SELECT 1'
+
+  ferretdb:
+    image: asapdata-ferretdb:2.7.0
+    build:
+      context: .
+      dockerfile: Dockerfile.clients
+      target: ferretdb
+    mem_limit: 256m
+    environment:
+      FERRETDB_POSTGRESQL_URL: postgres://asap:asap-test-pw1A@documentdb:5432/postgres
+      FERRETDB_TELEMETRY: disable
+    depends_on:
+      documentdb:
+        condition: service_healthy
+    ports: ["127.0.0.1:56010:27017"]
+    volumes: ["ferret_state:/state"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/ferretdb", "ping"]
+
+  documentdb:
+    image: ghcr.io/ferretdb/postgres-documentdb:17-0.107.0-ferretdb-2.7.0
+    mem_limit: 384m
+    environment:
+      POSTGRES_USER: asap
+      POSTGRES_PASSWORD: asap-test-pw1A
+      POSTGRES_DB: postgres
+    volumes: ["documentdb:/var/lib/postgresql/data"]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "PGPASSWORD=$$POSTGRES_PASSWORD psql -h documentdb -U asap -d postgres -Atqc 'SELECT 1'"]
+
+volumes:
+  postgres:
+  mysql:
+  mariadb:
+  mongodb:
+  mongo_config:
+  mssql:
+  redis:
+  cockroach:
+  valkey:
+  tidb:
+  ferret_state:
+  documentdb:

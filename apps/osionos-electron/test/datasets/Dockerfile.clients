@@ -1,0 +1,17 @@
+FROM docker.io/library/mysql:8.0 AS mysql-client
+RUN mkdir -p /client/lib && cp /usr/bin/mysql /client/ && \
+    ldd /usr/bin/mysql | awk '/=> \// { print $3 }; $1 ~ /^\// { print $1 }' | \
+    xargs -r cp -L -t /client/lib && \
+    cp -L "$(readlink -f /lib64/ld-linux-x86-64.so.2)" /client/loader
+
+FROM docker.io/pingcap/tidb:v8.5.0 AS tidb
+COPY --from=mysql-client /client/ /opt/mysql/
+
+FROM docker.io/library/mongo:7.0.21 AS mongosh-client
+RUN mkdir /client && mkdir -m 1777 /client/tmp && \
+    ldd /usr/bin/mongosh | awk '/=> \// { print $3 }; $1 ~ /^\// { print $1 }' | \
+    xargs -r cp -L --parents -t /client
+
+FROM ghcr.io/ferretdb/ferretdb:2.7.0 AS ferretdb
+COPY --from=mongosh-client /client/ /
+COPY --from=mongosh-client /usr/bin/mongosh /usr/bin/mongosh
