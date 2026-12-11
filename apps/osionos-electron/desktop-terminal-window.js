@@ -3,7 +3,6 @@
 // the app's Terminal menu or dock through one guarded channel (openFromAppHandler; main.js
 // registers it). The app's page still holds no shell, and its window-open handler denies every
 // app:// URL.
-const { BrowserWindow } = require("electron");
 const path = require("node:path");
 
 // WHY (ADR 0096 TO4): a hostile script in the app's page could put a command on the clipboard, wait
@@ -14,7 +13,9 @@ const path = require("node:path");
 // bracketed paste (cmd.exe runs a pasted line at its first newline) is not stopped.
 const KEY_HOLD_MS = 1000;
 
-function createTerminalWindow({ endShells, now = Date.now, Window = BrowserWindow }) {
+// electron is read when a window is first made, not when this file loads: the unit tests run
+// where electron is not installed (run 48834936179 failed on that require).
+function createTerminalWindow({ endShells, now = Date.now, Window = require("electron").BrowserWindow }) {
   let win = null;
   let keysHeldUntil = 0;
   let holdOnFocus = false;

@@ -56,7 +56,7 @@ describe("the files edition's terminal window", () => {
   // spelled another way (a variable holding .open) would pass it.
   it("T3 as amended by TO1/TO7: exactly two openers, the main-process key and the guarded channel", () => {
     const root = path.join(__dirname, "..");
-    const main = fs.readFileSync(path.join(root, "main.js"), "utf8").split("\n");
+    const main = fs.readFileSync(path.join(root, "main.js"), "utf8").split(/\r?\n/);
     const openers = main.filter((l) => /terminalWindow\.open|terminal: terminalWindow/.test(l));
     assert.equal(openers.length, 2);
     assert.equal(openers.filter((l) => /globalShortcut\.register\("CommandOrControl\+Shift\+X", terminalWindow\.open\)/.test(l)).length, 1);
