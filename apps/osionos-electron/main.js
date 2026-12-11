@@ -6,7 +6,7 @@
 // the background, and provides a frameless window whose chrome is the app's own
 // top bar (its window controls call the preload bridge).
 // ===========================================================================
-const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain, safeStorage } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain, safeStorage, screen } = require("electron");
 const path = require("node:path");
 const { existsSync, readFileSync } = require("node:fs");
 const crypto = require("node:crypto");
@@ -21,6 +21,7 @@ const { activeProfile, customOrigin, partitionFor, isSameOrigin } = require("./d
 const { startRemoteProfile, createServerChooser } = require("./desktop-server-window");
 const { createMountsWindow } = require("./desktop-mounts-window");
 const { wantsFilesEdition, startFilesEdition } = require("./desktop-files-edition");
+const { toggleMaximize } = require("./desktop-window");
 
 // The renderer (secure app:// origin) calls the plain-HTTP query-router same-origin via
 // app://osionos/__baas/*, relayed here in main: a direct http:// fetch is upgraded to https
@@ -130,7 +131,7 @@ ipcMain.on("win:minimize", (event) => {
 });
 ipcMain.on("win:toggle-maximize", (event) => {
   if (!senderAllowed(event, mainWindow && mainWindow.webContents)) return;
-  if (mainWindow) (mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize());
+  if (mainWindow) toggleMaximize(mainWindow, screen.getDisplayMatching(mainWindow.getBounds()).workArea);
 });
 ipcMain.on("win:close", (event) => {
   if (!senderAllowed(event, mainWindow && mainWindow.webContents)) return;
