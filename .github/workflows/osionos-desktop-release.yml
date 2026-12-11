@@ -152,6 +152,8 @@ jobs:
         working-directory: .
         run: |
           set -euo pipefail
+          # .gitmodules names grobase over ssh, which this runner has no key for; the repo is public.
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
           git submodule update --init --depth 1 apps/grobase
           git -C apps/grobase fetch --depth 1 origin "$GROBASE_REF"
           git -C apps/grobase checkout -q --detach FETCH_HEAD
