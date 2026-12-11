@@ -12,7 +12,8 @@ const { pathToFileURL } = require("node:url");
 const { sealedFiles } = require("../desktop-seal");
 
 const load = (name) => import(pathToFileURL(path.join(__dirname, "..", "native", name)).href);
-const KEY = "sk-test-SECRET-123";
+// Repetitive on purpose: the secrets scan reads a random-looking test key as a real one.
+const KEY = "sk-test-test-test";
 const PROMPT = "my-private-prompt-text";
 let createAiProvider, createLocalApi, LIMITS;
 

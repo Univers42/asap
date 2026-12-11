@@ -13,7 +13,8 @@ const { assertOwnerOnly } = require("./owner-only");
 
 const NATIVE = path.join(__dirname, "..", "native");
 const load = (name) => import(pathToFileURL(path.join(NATIVE, name)).href);
-const KEY = "sk-test-SECRET-123";
+// Repetitive on purpose: the secrets scan reads a random-looking test key as a real one.
+const KEY = "sk-test-test-test";
 const keychain = {
   isEncryptionAvailable: () => true,
   getSelectedStorageBackend: () => "gnome_libsecret",
