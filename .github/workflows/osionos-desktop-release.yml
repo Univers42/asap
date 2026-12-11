@@ -142,18 +142,23 @@ jobs:
           cp ../osionos-desktop/src-tauri/icons/icon.icns icon.icns
           cp ../osionos-desktop/src-tauri/icons/icon.ico icon.ico
 
-      # electron-builder rebuilds node-pty (the terminal) for each target arch.
+      # electron-builder rebuilds node-pty (the terminal) for Linux and macOS.
       - name: Package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
           set -euo pipefail
-          extra=()
-          if [ "$RUNNER_OS" = Linux ]; then
-            chmod 755 router-runtime/data-plane-router
-            extra=(--config.extraResources.0.from=router-runtime --config.extraResources.0.to=router-runtime)
-          fi
-          npx --no-install electron-builder ${{ matrix.targets }} --publish never \
+          # bash 3.2 (macOS) treats an empty array as unbound under set -u, so it is never empty.
+          extra=(--publish never)
+          case "$RUNNER_OS" in
+            Linux)
+              chmod 755 router-runtime/data-plane-router
+              extra+=(--config.linux.extraResources=router-runtime) ;;
+            # node-pty 1.1.0 ships N-API prebuilds for win32-x64 and loads them when build/ is absent;
+            # the runner has no Visual Studio that node-gyp recognises.
+            Windows) extra+=(--config.npmRebuild=false) ;;
+          esac
+          npx --no-install electron-builder ${{ matrix.targets }} \
             --config.directories.output=dist-files --config.extraMetadata.version="$VERSION" \
             --config.mac.identity=- --config.mac.icon=icon.icns --config.mac.category=public.app-category.productivity \
             --config.win.icon=icon.ico "${extra[@]}"
