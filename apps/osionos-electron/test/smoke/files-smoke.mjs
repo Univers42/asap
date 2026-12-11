@@ -95,6 +95,23 @@ const droppedAt = Date.now();
 let seen = false;
 while (!seen && Date.now() - droppedAt < 5000) { await sleep(100); seen = await evaluate(`document.body.innerText.includes(${JSON.stringify(DROPPED)})`); }
 verdict(seen === true && Date.now() - droppedAt <= 2000, "outside-file-appears-live", `${seen ? `${Date.now() - droppedAt} ms` : "not shown in 5 s"}`);
+// The frameless window's own controls, clicked through Blink's input path (a React onClick handed
+// the bridge its event once, and the bridge's clone of it threw before any IPC).
+// Caveat: X11 without a window manager (xvfb) ignores maximize, so Linux checks only that no exception is thrown.
+const maxAt = await evaluate(`(() => { const r = document.querySelector('button[aria-label="Maximize window"]')?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`);
+const windowSize = () => evaluate("outerWidth + 'x' + outerHeight");
+const thrownCount = () => c.events.filter((e) => e.method === "Runtime.exceptionThrown").length;
+const clickAt = async ({ x, y }) => {
+  for (const type of ["mousePressed", "mouseReleased"]) await c.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  await sleep(1500);
+};
+const sizeBefore = await windowSize(), thrownBefore = thrownCount();
+let sizeAfter = null;
+if (maxAt) { await clickAt(maxAt); sizeAfter = await windowSize(); await clickAt(maxAt); }
+const thrown = thrownCount() - thrownBefore;
+verdict(maxAt !== null && thrown === 0 && (process.platform === "linux" || sizeAfter !== sizeBefore), "window-controls-work", `maximize ${sizeBefore} -> ${sizeAfter}, ${thrown} exceptions`);
+const region = await evaluate(`getComputedStyle(document.querySelector('[data-testid="app-topbar"]')).getPropertyValue("-webkit-app-region")`);
+verdict(region === "drag", "titlebar-drags", `top bar app-region: ${region}`);
 const shot = await c.send("Page.captureScreenshot", { format: "png" });
 writeFileSync(`${OUT}/files-screen.png`, Buffer.from(shot.result.data, "base64"));
 const mem = TOUR ? "[mem] not measured on a host tour" : report("files edition, signed in, one page");
