@@ -70,5 +70,6 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   isFullScreen: () => ipcRenderer.invoke("win:is-fullscreen"),
   onFullScreenChange: onState("win:fullscreen"),
   ...(ptyAllowed ? { pty: localPtyApi() } : {}),
-  ...(filesEdition ? { onPagesChanged } : {}),
+  // Asks main for the terminal window; main decides (ADR 0096). No shell API comes with it.
+  ...(filesEdition ? { onPagesChanged, openTerminal: () => ipcRenderer.send("terminal:open") } : {}),
 });

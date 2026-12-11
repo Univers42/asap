@@ -19,8 +19,9 @@ function ptyEnabledFor(edition) {
   return edition === "full";
 }
 
-// The files edition's shell lives in its own window on app://terminal, opened by a key the main
-// process holds, never in the app's page (F14 ruling T1-T4): app://osionos gets no pty at all.
+// The files edition's shell lives in its own window on app://terminal, never in the app's page
+// (F14 ruling T1-T4): app://osionos gets no pty at all. The window opens on a key the main process
+// holds, or when the app's page asks through the guarded terminal:open channel (ADR 0096).
 function terminalWindowFor(edition) {
   return edition === "files";
 }

@@ -1,6 +1,8 @@
 ASAP Local is the files edition of ASAP: your workspace is a folder of `.omd` files in
 `Documents/ASAP`, with no server and no account. Nothing listens on the network. It includes a
-terminal window (Ctrl+Shift+X) that runs your own shell.
+terminal window that runs your own shell: open it from the Terminal menu, from the dock's Terminal
+tab, or with Ctrl+Shift+X (⌘⇧X on a Mac). Opened from the menu or the dock, it ignores the
+keyboard for one second.
 
 These builds are **not code-signed** by Apple or Microsoft, so your system warns before the
 first launch. **Verify the file first, and bypass the warning only after the check passes:**

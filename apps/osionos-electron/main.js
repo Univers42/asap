@@ -14,7 +14,7 @@ const { createExternalOpenThrottle, isExternalHttpUrl, isAppPageUrl, isMachineWi
 const { applyTailnetBypass } = require("./desktop-proxy");
 const { bootSuite } = require("./desktop-backend");
 const { ptyEnabledFor, terminalWindowFor, createPtyBroker } = require("./desktop-pty");
-const { createTerminalWindow } = require("./desktop-terminal-window");
+const { createTerminalWindow, openFromAppHandler } = require("./desktop-terminal-window");
 const { createAppHandler } = require("./desktop-app-protocol");
 const { wireWindowKeys } = require("./desktop-keys");
 const { activeProfile, customOrigin, partitionFor, isSameOrigin } = require("./desktop-profiles");
@@ -129,10 +129,11 @@ const workAreaOf = (w) => screen.getDisplayMatching(w.getBounds()).workArea;
 registerWindowIpc(ipcMain, { allowed: (event) => senderAllowed(event, mainWindow && mainWindow.webContents), current: () => mainWindow, workAreaOf });
 
 // The local terminal (devil verdict 2026-10-31): FULL in the app's panel (C2); FILES in its own
-// window on app://terminal (F14 T1-T4), so the app's page never holds a pty. Shells live in a
-// utilityProcess started on the first create (C6); create and kill are re-checked by the broker
-// against the one webContents allowed to drive them (C5, T4). Each pty's I/O runs on its own
-// MessageChannelMain, page to host, never through main (ADR 0039).
+// window on app://terminal (F14 T1-T4), so the app's page never holds a pty: it can only ask for
+// that window to open (ADR 0096). Shells live in a utilityProcess started on the first create
+// (C6); create and kill are re-checked by the broker against the one webContents allowed to drive
+// them (C5, T4). Each pty's I/O runs on its own MessageChannelMain, page to host, never through
+// main (ADR 0039).
 const PTY_ENABLED = ptyEnabledFor(EDITION);
 const TERMINAL_WINDOW = terminalWindowFor(EDITION) && !PROFILE.origin;
 const terminalWindow = TERMINAL_WINDOW ? createTerminalWindow({ endShells: (id) => ptyBroker.killOwnedBy(id) }) : null;
@@ -143,6 +144,7 @@ const ptyBroker = PTY_ENABLED || TERMINAL_WINDOW ? createPtyBroker({
   randomId: () => crypto.randomUUID(),
   createChannel: () => new MessageChannelMain(),
 }) : null;
+if (terminalWindow) ipcMain.on("terminal:open", openFromAppHandler({ allowed: (event) => senderAllowed(event, mainWindow && mainWindow.webContents), mainWindow: () => mainWindow, terminal: terminalWindow }));
 function startPtyHost() {
   const child = utilityProcess.fork(path.join(__dirname, "pty-host.js"), [], { serviceName: "osionos-terminal" });
   child.on("message", (message) => ptyBroker.onHostMessage(message));
@@ -240,7 +242,7 @@ app.whenReady().then(async () => {
     }));
     // Ctrl/Cmd+Shift+D: the owner's own databases, where the package ships the router (F14 D2).
     if (filesEdition.databases) globalShortcut.register("CommandOrControl+Shift+D", createMountsWindow({ databases: filesEdition.databases }).open);
-    // Ctrl/Cmd+Shift+X: a shell on this computer, in its own window (F14 T3: a main-process key only).
+    // Ctrl/Cmd+Shift+X: a shell on this computer, in its own window (F14 T3; the app's menu is the other way in, ADR 0096).
     if (terminalWindow && !globalShortcut.register("CommandOrControl+Shift+X", terminalWindow.open)) console.warn("[desktop] Ctrl+Shift+X is taken by another program: the terminal window has no key");
   }
   protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi, terminalTopLevel: TERMINAL_WINDOW }));
