@@ -16,7 +16,7 @@ corrupted, not where it came from.
 | System | File | Install, after the check passes |
 |---|---|---|
 | macOS (Apple silicon) | `osionos-<version>-arm64.dmg` | Open the dmg and drag osionos to Applications. The first launch is refused: open System Settings → Privacy & Security → **Open Anyway**. |
-| Windows 10/11 (x64) | `osionos Setup <version>.exe` | SmartScreen shows "Windows protected your PC": **More info → Run anyway**. |
+| Windows 10/11 (x64) | `osionos-Setup-<version>.exe` | SmartScreen shows "Windows protected your PC": **More info → Run anyway**. |
 | Debian, Ubuntu (x64) | `*.deb` | `sudo apt install ./osionos-desktop_<version>_amd64.deb` |
 | Other Linux (x64) | `*.AppImage` | `chmod +x osionos-*.AppImage && ./osionos-*.AppImage` |
 

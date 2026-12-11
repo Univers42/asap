@@ -162,10 +162,12 @@ jobs:
             # macOS runner's Python 3.12, and finds no Visual Studio it recognises on Windows.
             macOS|Windows) extra+=(--config.npmRebuild=false) ;;
           esac
+          # No space in the Windows installer's name: GitHub serves "a b.exe" as "a.b.exe", and
+          # SHA256SUMS.txt would then name a file the downloader does not have.
           npx --no-install electron-builder ${{ matrix.targets }} \
             --config.directories.output=dist-files --config.extraMetadata.version="$VERSION" \
             --config.mac.identity=- --config.mac.icon=icon.icns --config.mac.category=public.app-category.productivity \
-            --config.win.icon=icon.ico "${extra[@]}"
+            --config.win.icon=icon.ico '--config.nsis.artifactName=${productName}-Setup-${version}.${ext}' "${extra[@]}"
           ls -la dist-files
 
       # Ruling C3: the fuses after-pack.js turned off are off in the binary that ships.
