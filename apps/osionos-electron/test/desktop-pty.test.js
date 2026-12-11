@@ -53,6 +53,13 @@ describe("shellCommand", () => {
     assert.deepEqual(shellCommand({ accountShell: "", envShell: "/bin/bash", platform: "linux" }), { shell: "/bin/bash", args: [] });
     assert.deepEqual(shellCommand({ accountShell: null, envShell: undefined, platform: "linux" }), { shell: "/bin/sh", args: [] });
     assert.deepEqual(shellCommand({ accountShell: "/bin/zsh", envShell: "", platform: "darwin" }), { shell: "/bin/zsh", args: ["-l"] });
+    assert.deepEqual(shellCommand({ accountShell: null, envShell: "/bin/bash", platform: "darwin" }), { shell: "/bin/bash", args: ["-l"] });
+  });
+
+  it("uses ComSpec or cmd.exe on Windows", () => {
+    const comSpec = "C:\\Windows\\System32\\cmd.exe";
+    assert.deepEqual(shellCommand({ comSpec, platform: "win32" }), { shell: comSpec, args: [] });
+    assert.deepEqual(shellCommand({ accountShell: null, envShell: "/bin/bash", platform: "win32" }), { shell: "cmd.exe", args: [] });
   });
 });
 

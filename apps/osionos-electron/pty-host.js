@@ -6,7 +6,12 @@ const os = require("node:os");
 const pty = require("node-pty");
 const { createPtySessions, shellCommand } = require("./desktop-pty");
 
-const { shell, args } = shellCommand({ accountShell: os.userInfo().shell, envShell: process.env.SHELL, platform: process.platform });
+const { shell, args } = shellCommand({
+  accountShell: os.userInfo().shell,
+  envShell: process.env.SHELL,
+  comSpec: process.env.ComSpec,
+  platform: process.platform,
+});
 const sessions = createPtySessions({
   spawn: pty.spawn,
   post: (message) => process.parentPort.postMessage(message),

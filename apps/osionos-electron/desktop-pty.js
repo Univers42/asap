@@ -41,7 +41,8 @@ function cleanShellEnv(env) {
 
 // The shell the person's own terminal app would start: the account's, bare on Linux (Ptyxis runs
 // it with no argument; a custom shell may not know -l), a login shell on macOS.
-function shellCommand({ accountShell, envShell, platform }) {
+function shellCommand({ accountShell, envShell, comSpec, platform }) {
+  if (platform === "win32") return { shell: comSpec || "cmd.exe", args: [] };
   const shell = accountShell || envShell || "/bin/sh";
   return { shell, args: platform === "darwin" ? ["-l"] : [] };
 }
