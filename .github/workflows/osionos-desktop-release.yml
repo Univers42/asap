@@ -7,7 +7,8 @@ name: osionos desktop release
 # Caveat: the binaries are unsigned (macOS ad-hoc only, no notarization; Windows no Authenticode),
 # so Gatekeeper and SmartScreen warn on first launch; SHA256SUMS and a build-provenance
 # attestation are what a downloader can check instead. The router for attached databases ships
-# on Linux only; macOS and Windows run without database attach.
+# on Linux only; macOS and Windows run without database attach. macOS is Apple silicon only:
+# the tour has no Intel runner to prove an x64 build (ruling C2).
 
 on:
   # A push builds and tours the installers; only a dispatch with publish=true releases them.
@@ -24,6 +25,9 @@ on:
       osionos_ref:
         description: "osionos branch or commit the renderer is built from"
         default: develop
+      grobase_ref:
+        description: "grobase commit the router is built from (full SHA)"
+        default: ce4957e0f600914dee6ec0f4420b001265583538
       publish:
         description: "Create the GitHub pre-release after every OS passed"
         type: boolean
@@ -39,14 +43,21 @@ permissions:
 env:
   OSIONOS_REF: ${{ inputs.osionos_ref || 'develop' }}
   VERSION: ${{ inputs.version || '0.5.4-ci' }}
+  GROBASE_REF: ${{ inputs.grobase_ref || 'ce4957e0f600914dee6ec0f4420b001265583538' }}
+  PUBLISH: ${{ inputs.publish || false }}
 
 jobs:
   renderer:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - name: Version is semver
-        run: '[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "bad version: $VERSION"; exit 1; }'
+      # Ruling C1: a published build names its sources by commit, never by a moving branch.
+      - name: Inputs are a semver and commits
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "bad version: $VERSION"; exit 1; }
+          [[ "$GROBASE_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "grobase_ref must be a full commit SHA"; exit 1; }
+          [[ "$OSIONOS_REF" =~ ^[0-9A-Za-z][0-9A-Za-z._/-]*$ ]] || { echo "bad osionos_ref"; exit 1; }
+          if [ "$PUBLISH" = true ]; then [[ "$OSIONOS_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "publish needs osionos_ref as a full commit SHA"; exit 1; }; fi
 
       - name: Submodules over anonymous HTTPS
         run: |
@@ -65,6 +76,8 @@ jobs:
           git -C apps/osionos/app checkout -q FETCH_HEAD
           git -C apps/osionos/app submodule update --init --recursive --depth 1
           git -C apps/osionos/app log -1 --format='osionos %H %s'
+          mkdir -p apps/osionos-electron/router-runtime
+          printf 'asap %s\nosionos %s\ngrobase %s\n' "$GITHUB_SHA" "$(git -C apps/osionos/app rev-parse HEAD)" "$GROBASE_REF" > apps/osionos-electron/router-runtime/SOURCES.txt
 
       - name: The files-edition renderer and the .omd codec
         run: bash apps/osionos-electron/build.sh --files --renderer-only
@@ -73,8 +86,8 @@ jobs:
         run: |
           set -euo pipefail
           git submodule update --init --depth 1 apps/grobase
-          git -C apps/grobase fetch --depth 1 origin develop
-          ROUTER_BUILD_DIR="$RUNNER_TEMP/router" GROBASE_REF=origin/develop \
+          git -C apps/grobase fetch --depth 1 origin "$GROBASE_REF"
+          ROUTER_BUILD_DIR="$RUNNER_TEMP/router" \
             bash apps/osionos-electron/build-router.sh apps/osionos-electron/router-runtime/data-plane-router
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -97,7 +110,7 @@ jobs:
           - os: ubuntu-latest
             targets: --linux AppImage deb --x64
           - os: macos-latest
-            targets: --mac dmg zip --arm64 --x64
+            targets: --mac dmg zip --arm64
           - os: windows-latest
             targets: --win nsis --x64
     runs-on: ${{ matrix.os }}
@@ -146,6 +159,20 @@ jobs:
             --config.win.icon=icon.ico "${extra[@]}"
           ls -la dist-files
 
+      # Ruling C3: the fuses after-pack.js turned off are off in the binary that ships.
+      - name: Electron fuses
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Linux) app=dist-files/linux-unpacked/osionos.bin ;;
+            macOS) app=$(ls -d dist-files/mac-arm64/*.app) ;;
+            Windows) app=dist-files/win-unpacked/osionos.exe ;;
+          esac
+          npx --no-install electron-fuses read --app "$app" | tee fuses.txt
+          for f in RunAsNode EnableNodeOptionsEnvironmentVariable EnableNodeCliInspectArguments; do
+            grep -E "$f is Disabled" fuses.txt || { echo "FAIL fuse $f is not disabled"; exit 1; }
+          done
+
       - name: Chromium sandbox helper (Linux), as the .deb installs it
         if: runner.os == 'Linux'
         run: |
@@ -160,7 +187,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$SMOKE_OUT"
           case "$RUNNER_OS" in
-            Linux) bin=dist-files/linux-unpacked/osionos-desktop ;;
+            Linux) bin=dist-files/linux-unpacked/osionos ;;
             macOS) bin=$(ls -d dist-files/mac-arm64/*.app)/Contents/MacOS/osionos ;;
             Windows) bin=dist-files/win-unpacked/osionos.exe ;;
           esac
@@ -194,7 +221,8 @@ jobs:
           retention-days: 7
 
   publish:
-    if: inputs.publish
+    # Ruling C5: only from the two branches the gates run on.
+    if: inputs.publish && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -213,6 +241,11 @@ jobs:
           merge-multiple: true
           path: out
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: files-renderer
+          path: sources
+
       - name: Checksums
         working-directory: out
         run: sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
@@ -226,5 +259,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          { cat apps/osionos-electron/RELEASE-NOTES.md; printf '\nBuilt from:\n```\n'; cat sources/router-runtime/SOURCES.txt; printf '```\n'; } > notes.md
           gh release create "asap-local-v$VERSION" out/* --prerelease --target "$GITHUB_SHA" \
-            --title "ASAP Local $VERSION" --notes-file apps/osionos-electron/RELEASE-NOTES.md
+            --title "ASAP Local $VERSION" --notes-file notes.md
