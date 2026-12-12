@@ -2,7 +2,7 @@
 // The files edition's watcher (groot ADR 0092 F16): outside edits reach the app, the app's own
 // writes do not come back, and a 10 000-file folder still answers within the 2 s target.
 // Needs the bundled codec: CODEC_DEPS=<dir> node native/build-codec.mjs
-const { describe, it, before } = require("node:test");
+const { after, describe, it, before } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -17,8 +17,13 @@ before(async () => {
   ({ openRegistry } = await import(pathToFileURL(path.join(NATIVE, "localWorkspaces.mjs")).href));
 });
 
+// Each rig holds up to 10 000 files; 60 runs left behind filled every inode of / (2026-12-12).
+const homes = [];
+after(() => { for (const home of homes) fs.rmSync(home, { recursive: true, force: true }); });
+
 function rig() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "asap-watch-"));
+  homes.push(home);
   const registry = openRegistry({ configPath: path.join(home, "userData", "workspaces.json"), base: path.join(home, "ASAP"), codec, trash: async (p) => fs.rmSync(p, { recursive: true }) });
   const workspace = registry.list()[0];
   const events = [];
