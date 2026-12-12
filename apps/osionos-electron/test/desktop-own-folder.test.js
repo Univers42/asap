@@ -130,6 +130,17 @@ describe("the offer box", () => {
     assert.match(boxes[0].message, /ASAP found 1 SQLite database/);
     assert.match(boxes[0].detail, /can change them/);
   });
+  it("holds a later box until the window has focus again", async () => {
+    let onFocus = null;
+    const win = { isDestroyed: () => false, isFocused: () => false, once: (_event, fn) => { onFocus = fn; } };
+    const shown = boxes.length;
+    const answer = folderDialogs({ dialog, window: () => win }).offerFolder({ folder: "/x", names: ["a.db"] });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(boxes.length, shown);
+    onFocus();
+    assert.equal(await answer, "later");
+    assert.equal(boxes.length, shown + 1);
+  });
   it("waits for the window's first focus", async () => {
     const docs = documents({ a: ["a.db"] });
     const s = store();

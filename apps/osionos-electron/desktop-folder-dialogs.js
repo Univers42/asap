@@ -30,7 +30,11 @@ function folderDialogs({ dialog, window }) {
     // reflex key press never attaches and never silences the offer for good.
     async offerFolder({ folder, names }) {
       const win = live();
-      if (!win || !win.isFocused()) return "later";
+      if (!win) return "later";
+      // WHY wait and not give up: closing the previous box does not always hand focus straight
+      // back (seen with no window manager, 2026-12-12), and the next folder would go unoffered.
+      if (!win.isFocused()) await new Promise((resolve) => { win.once("focus", resolve); });
+      if (win.isDestroyed()) return "later";
       const more = names.length > NAMES_SHOWN ? `\n… and ${names.length - NAMES_SHOWN} more` : "";
       const { response } = await dialog.showMessageBox(win, {
         type: "question", buttons: ["Attach", "Not now", "Don't ask again"], defaultId: 1, cancelId: 1, title: "Databases found",
