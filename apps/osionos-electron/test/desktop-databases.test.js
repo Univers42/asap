@@ -62,6 +62,19 @@ describe("createDatabases", () => {
     assert.ok(!fs.existsSync(file) || JSON.parse(fs.readFileSync(file, "utf8")).length === 0);
   });
 
+  it("refuses a SQLite path with no file there, before the dialog and before the router", async () => {
+    let asked = false;
+    const { databases, router } = store({ confirm: async () => { asked = true; return true; } });
+    const missing = path.join(dir, "typo.db");
+    await assert.rejects(databases.attachDsn({ engine: "sqlite", name: "Notes", dsn: missing }), (e) => e.status === 422 && /no database file/.test(e.message));
+    await assert.rejects(databases.attach({ id: "5b2f3c1e-0000-4000-8000-000000000009", label: "Notes", engine: "sqlite", file: missing }), (e) => e.status === 422);
+    assert.equal(asked, false);
+    assert.equal(router.restarts.length, 0);
+    assert.equal(fs.existsSync(missing), false);
+    fs.writeFileSync(missing, "");
+    assert.equal((await databases.attachDsn({ engine: "sqlite", name: "Notes", dsn: missing })).mount.engine, "sqlite");
+  });
+
   it("refuses the app's attach when the owner declines the dialog", async () => {
     let asked = null;
     const { databases, router } = store({ confirm: async (q) => { asked = q; return false; } });

@@ -4,9 +4,19 @@
 // introspect the database; otherwise it is undone. Callers see id, name and engine, never a DSN.
 const { performance } = require("node:perf_hooks");
 const crypto = require("node:crypto");
+const fs = require("node:fs");
 const { validMount, fieldsFromDsn, loadMounts, saveMounts, trustsLocalSqlServerCertificate } = require("./desktop-mounts");
 
 const CERTIFICATE_HINT = " ASAP checks a SQL Server's certificate unless every attached SQL Server is on this computer (127.0.0.1, localhost or ::1); one that signs its own certificate fails that check.";
+
+// WHY: the router creates a missing SQLite file (and in WAL mode), so a mistyped path
+// would attach an empty database of ASAP's making instead of the owner's file.
+function requireExistingSqliteFile({ engine, file }) {
+  if (engine !== "sqlite" || !file) return;
+  if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+    throw Object.assign(new Error(`There is no database file at ${file}.`), { status: 422 });
+  }
+}
 
 const listed = (m) => ({ id: m.id, label: m.label, engine: m.engine });
 
@@ -39,6 +49,7 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
   // no field for it (measured 2026-12-11: MongoDB 7, user created in admin, first try refused).
   const attempts = (input) => (input.engine === "mongodb" && input.user && !input.authSource ? [input, { ...input, authSource: "admin" }] : [input]);
   const attach = queued(async (input) => {
+    requireExistingSqliteFile(input);
     const current = records();
     let mount, probe;
     for (const attempt of attempts(input)) {
@@ -65,6 +76,7 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
     async attachDsn({ engine, name, dsn, systemId }) {
       const fields = { ...fieldsFromDsn(String(engine ?? ""), dsn), ...(systemId === undefined ? {} : { systemId }) };
       const mount = validMount({ ...fields, id: crypto.randomUUID(), label: name }, reservedPorts());
+      requireExistingSqliteFile({ engine: mount.engine, file: fields.file });
       const where = fields.file ?? `${fields.host}:${fields.port || "default port"}`;
       if (!(await confirm({ engine: mount.engine, name: mount.label, where }))) {
         throw Object.assign(new Error("The attach was declined in ASAP's dialog."), { status: 403 });
