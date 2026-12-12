@@ -37,6 +37,22 @@ export function createFacadeCore({ routerUrl, key, mounts }) {
     }
     return new Response(await upstream.arrayBuffer(), { status: upstream.status, headers: { "Content-Type": upstream.headers.get("content-type") || "application/json" } });
   };
+  // The nano router's schema names the engine but not what it can do; the renderer branches on
+  // `schema.capabilities` (row counts, windowed reads), so the engine's entry from
+  // /v1/capabilities is added here. A router that does not answer leaves the schema as it came.
+  const engineCapabilities = async (engine) => {
+    const answer = await forward("GET", "/v1/capabilities");
+    if (!answer.ok) return null;
+    const { engines } = await answer.json();
+    return (Array.isArray(engines) ? engines : []).find((e) => e.engine === engine)?.capabilities ?? null;
+  };
+  const schemaWithCapabilities = async (id) => {
+    const answer = await forward("POST", "/data/v1/schema", { dbId: id });
+    if (!answer.ok) return answer;
+    const schema = await answer.json();
+    if (schema.capabilities) return json(200, schema);
+    return json(200, { ...schema, capabilities: await engineCapabilities(schema.engine) });
+  };
   const listed = (m) => ({ id: m.id, name: m.label || m.id, engine: m.engine });
   const handlers = {
     mounts: () => json(200, mounts().map(listed)),
@@ -45,7 +61,7 @@ export function createFacadeCore({ routerUrl, key, mounts }) {
       return m ? json(200, { ...listed(m), location: "local" }) : json(404, { error: "not_found", message: "No such database." });
     },
     capabilities: () => forward("GET", "/v1/capabilities"),
-    schema: ([id]) => forward("POST", "/data/v1/schema", { dbId: id }),
+    schema: ([id]) => schemaWithCapabilities(id),
     query: async ([id, table], readBody) => {
       const { resource: _resource, ...operation } = await readBody();
       return forward("POST", "/data/v1/query", { dbId: id, operation: { ...operation, resource: decodeURIComponent(table) } });

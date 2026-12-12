@@ -10,6 +10,10 @@ const { pathToFileURL } = require("node:url");
 const KEY = "k".repeat(64);
 const ID = "0b6f1c2a-4c1e-4f7e-9a3b-111111111111";
 const MOUNTS = [{ id: ID, engine: "sqlite", label: "Notes", dsn: "/home/me/secret-path.db" }];
+const ANSWERS = {
+  "/data/v1/schema": { engine: "sqlite", tables: [] },
+  "/v1/capabilities": { engines: [{ engine: "postgresql", capabilities: {} }, { engine: "sqlite", capabilities: { window: true } }] },
+};
 const seen = [];
 let router;
 let serve;
@@ -20,7 +24,7 @@ before(async () => {
     req.on("data", (c) => { body += c; });
     req.on("end", () => {
       seen.push({ method: req.method, url: req.url, key: req.headers["x-baas-api-key"], body: body ? JSON.parse(body) : null });
-      res.writeHead(200, { "Content-Type": "application/json" }).end('{"rows":[],"affected_rows":0}');
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(ANSWERS[req.url] ?? { rows: [], affected_rows: 0 }));
     });
   });
   const port = await new Promise((resolve) => router.listen(0, "127.0.0.1", () => resolve(router.address().port)));
@@ -52,10 +56,15 @@ describe("createFacadeCore", () => {
     assert.deepEqual(seen.map(({ method, url, body }) => [method, url, body]), [
       ["POST", "/data/v1/query", { dbId: ID, operation: { op: "insert", data: { title: "hi" }, resource: "notes" } }],
       ["POST", "/data/v1/schema", { dbId: ID }],
+      ["GET", "/v1/capabilities", null],
       ["POST", "/data/v1/schema/ddl", { dbId: ID, ddl: { op: "add_column", table: "notes" } }],
       ["GET", "/v1/capabilities", null],
     ]);
     assert.ok(seen.every((s) => s.key === KEY));
+  });
+
+  it("adds the engine's capabilities to a schema that names none", async () => {
+    assert.deepEqual((await call("GET", `/${ID}/schema`)).body, { engine: "sqlite", tables: [], capabilities: { window: true } });
   });
 
   it("answers what it does not serve with 404, and a body error with its status", async () => {
