@@ -1,4 +1,5 @@
-// The two native dialogs of "Attach a folder" (ruling attach-folder AF7, AF8). Both hang on the
+// The native dialogs of "Attach a folder" (ruling attach-folder AF7, AF8) and of the launch offer
+// (ruling own-folder-offer). All hang on the
 // app's window; script in the page can open them but cannot answer them.
 const NAMES_SHOWN = 12;
 
@@ -24,6 +25,19 @@ function folderDialogs({ dialog, window }) {
         detail: `${folder}\n\n${names.slice(0, NAMES_SHOWN).join("\n")}${more}\n\nASAP will open these files and can change them when you edit their tables.`,
       });
       return response === 0;
+    },
+    // The launch offer (ruling own-folder-offer OF5): Escape and Enter both mean "Not now", so a
+    // reflex key press never attaches and never silences the offer for good.
+    async offerFolder({ folder, names }) {
+      const win = live();
+      if (!win || !win.isFocused()) return "later";
+      const more = names.length > NAMES_SHOWN ? `\n… and ${names.length - NAMES_SHOWN} more` : "";
+      const { response } = await dialog.showMessageBox(win, {
+        type: "question", buttons: ["Attach", "Not now", "Don't ask again"], defaultId: 1, cancelId: 1, title: "Databases found",
+        message: `ASAP found ${names.length} SQLite ${names.length === 1 ? "database" : "databases"} in its databases folder. Attach ${names.length === 1 ? "it" : "them"}?`,
+        detail: `${folder}\n\n${names.slice(0, NAMES_SHOWN).join("\n")}${more}\n\nASAP will open these files and can change them when you edit their tables.`,
+      });
+      return ["attach", "later", "never"][response] ?? "later";
     },
   };
 }

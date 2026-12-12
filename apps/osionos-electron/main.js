@@ -271,6 +271,7 @@ app.whenReady().then(async () => {
     console.error("[desktop] tailnet proxy exception not applied; every request uses the system proxy:", e && e.message ? e.message : e);
   }
   createWindow();
+  if (filesEdition && filesEdition.databases) require("./desktop-own-folder").offerWhenFocused({ win: mainWindow, dialog, documentsDir: app.getPath("documents"), userDataDir: app.getPath("userData"), databases: filesEdition.databases });
   // OS-level recovery that works even if the renderer is completely dead (a black
   // screen can't receive in-page keystrokes): Ctrl/Cmd+Shift+R reloads to the app home.
   globalShortcut.register("CommandOrControl+Shift+R", () => {

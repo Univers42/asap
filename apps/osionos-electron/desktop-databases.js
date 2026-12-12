@@ -76,16 +76,40 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
     const sealed = saveMounts(file, [...current, mount], safeStorage);
     return { mount: listed(mount), tables: probe.tables, sealed };
   });
-  let picking = false;
-  // Queued like attach and detach; the limit is checked again here because another attach
-  // may have landed while the owner was reading the dialog.
+  // One flag for the picker, the folder confirm and the launch offer (own-folder-offer OF7): two
+  // boxes answered yes for one folder would otherwise both reach the queue.
+  let asking = false;
+  const whileAsking = async (fn) => {
+    if (asking) refuse(409, "ASAP is already asking which folder to attach.");
+    asking = true;
+    try { return await fn(); } finally { asking = false; }
+  };
+  // Queued like attach and detach. The limit and the already-attached files are checked again
+  // here because another attach may have landed while the owner was reading the dialog (OF8).
   const attachMany = queued(async (mounts, skipped) => {
     const current = records();
-    if (current.length + mounts.length > MOUNTS_MAX) refuse(422, `ASAP keeps at most ${MOUNTS_MAX} attached databases.`);
-    const { opened, refused } = await openBatch(running(), current, mounts);
+    const have = new Set(current.map((m) => m.dsn));
+    const fresh = mounts.filter((m) => !have.has(m.dsn));
+    const twice = mounts.filter((m) => have.has(m.dsn)).map((m) => ({ name: m.label, reason: "already_attached" }));
+    if (current.length + fresh.length > MOUNTS_MAX) refuse(422, `ASAP keeps at most ${MOUNTS_MAX} attached databases.`);
+    if (fresh.length === 0) return { attached: [], skipped: [...skipped, ...twice] };
+    const { opened, refused } = await openBatch(running(), current, fresh);
     if (opened.length > 0) saveMounts(file, [...current, ...opened], safeStorage);
-    return { attached: opened.map(listed), skipped: [...skipped, ...refused.map((m) => ({ name: m.label, reason: "could_not_open" }))] };
+    return { attached: opened.map(listed), skipped: [...skipped, ...twice, ...refused.map((m) => ({ name: m.label, reason: "could_not_open" }))] };
   });
+  // The SQLite files of dir that are not attached yet, as mounts ready for attachMany.
+  const newIn = (dir, systemId) => {
+    const mounted = new Set(records().map((m) => m.dsn));
+    const skipped = [];
+    const mounts = [];
+    for (const { name, file: path } of sqliteFilesIn(dir)) {
+      if (mounted.has(path)) { skipped.push({ name, reason: "already_attached" }); continue; }
+      try {
+        mounts.push(validMount({ id: crypto.randomUUID(), engine: "sqlite", label: name, file: path, ...(systemId === undefined ? {} : { systemId }) }, []));
+      } catch { skipped.push({ name, reason: "bad_name" }); }
+    }
+    return { mounts, skipped, fits: mounted.size + mounts.length <= MOUNTS_MAX, attachedCount: mounted.size };
+  };
   return {
     records,
     list: () => records().map(listed),
@@ -105,28 +129,27 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
     },
     // "Attach a folder" (ruling attach-folder): the owner picks the folder in the system dialog
     // (the page sends no path), sees the file names, and says yes once for all of them.
-    async attachFolder({ systemId } = {}) {
-      if (picking) refuse(409, "ASAP is already asking which folder to attach.");
-      picking = true;
-      let dir;
-      try { dir = await chooseFolder(); } finally { picking = false; }
+    attachFolder: ({ systemId } = {}) => whileAsking(async () => {
+      const dir = await chooseFolder();
       if (!dir) refuse(403, "No folder was chosen.");
-      const mounted = new Set(records().map((m) => m.dsn));
-      const skipped = [];
-      const mounts = [];
-      for (const { name, file } of sqliteFilesIn(dir)) {
-        if (mounted.has(file)) { skipped.push({ name, reason: "already_attached" }); continue; }
-        try {
-          mounts.push(validMount({ id: crypto.randomUUID(), engine: "sqlite", label: name, file, ...(systemId === undefined ? {} : { systemId }) }, []));
-        } catch { skipped.push({ name, reason: "bad_name" }); }
-      }
+      const { mounts, skipped, fits, attachedCount } = newIn(dir, systemId);
       if (mounts.length === 0) return { attached: [], skipped };
-      if (mounted.size + mounts.length > MOUNTS_MAX) {
-        refuse(422, `This folder holds ${mounts.length} new SQLite files and ${mounted.size} databases are attached; ASAP keeps at most ${MOUNTS_MAX}. Pick a smaller folder or detach some.`);
+      if (!fits) {
+        refuse(422, `This folder holds ${mounts.length} new SQLite files and ${attachedCount} databases are attached; ASAP keeps at most ${MOUNTS_MAX}. Pick a smaller folder or detach some.`);
       }
       if (!(await confirmFolder({ folder: dir, names: mounts.map((m) => m.label) }))) refuse(403, "The attach was declined in ASAP's dialog.");
       return attachMany(mounts, skipped);
-    },
+    }),
+    // The launch offer (ruling own-folder-offer): dir comes from the main process, never from the
+    // page. ask({folder, names}) answers "attach", "later" or "never" in a native box.
+    // Answers {answer}: "nothing" (no new file, no box), "over" (would pass the limit, no box) or ask's.
+    offerFolder: (dir, ask) => whileAsking(async () => {
+      const { mounts, skipped, fits } = newIn(dir);
+      if (mounts.length === 0) return { answer: "nothing" };
+      if (!fits) return { answer: "over", count: mounts.length };
+      const answer = await ask({ folder: dir, names: mounts.map((m) => m.label) });
+      return answer === "attach" ? { answer, ...(await attachMany(mounts, skipped)) } : { answer };
+    }),
     detach: queued(async (id) => {
       const next = records().filter((m) => m.id !== String(id));
       await running().setMounts(next);

@@ -19,6 +19,13 @@ function startsAsSqlite(file) {
   }
 }
 
+// Caveat: "bytes but no blocks" is how a file evicted by iCloud looks, and reading one would stall
+// the main process on its download (own-folder-offer OF9). A fully sparse local file looks the
+// same and is skipped too; Windows reports no block count, so nothing is skipped there.
+function isLocalFile(stat) {
+  return Boolean(stat?.isFile()) && !(stat.size > 0 && stat.blocks === 0);
+}
+
 // [{name, file}] sorted by name: regular files directly in dir (a link is never followed, a
 // subfolder never entered) that start as SQLite. name is the file name cut to 80 characters.
 function sqliteFilesIn(dir) {
@@ -26,7 +33,7 @@ function sqliteFilesIn(dir) {
   return fs.readdirSync(real, { withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => ({ name: entry.name.slice(0, NAME_MAX), file: path.join(real, entry.name) }))
-    .filter(({ file }) => fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() && startsAsSqlite(file))
+    .filter(({ file }) => isLocalFile(fs.lstatSync(file, { throwIfNoEntry: false })) && startsAsSqlite(file))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
