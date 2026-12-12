@@ -33,7 +33,7 @@ it("passes the unverified-certificate switch to the router only when the caller'
   const { createRouterChild } = await import(pathToFileURL(path.join(__dirname, "..", "native", "routerChild.mjs")).href);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "router-tls-"));
   const binary = path.join(dir, "fake-router.sh");
-  fs.writeFileSync(binary, "#!/bin/sh\necho \"switch=${DATA_PLANE_TLS_INSECURE:-unset} journal=${DATA_PLANE_SQLITE_PRESERVE_JOURNAL:-unset}\"\n", { mode: 0o700 });
+  fs.writeFileSync(binary, "#!/bin/sh\necho \"switch=${DATA_PLANE_TLS_INSECURE:-unset} journal=${DATA_PLANE_SQLITE_PRESERVE_JOURNAL:-unset} window=${DATA_PLANE_WINDOW:-unset}\"\n", { mode: 0o700 });
   for (const [answer, expected, words] of [[true, "switch=1", "accepted unverified"], [false, "switch=unset", "certificates verified"]]) {
     const router = createRouterChild({ binary, dataDir: path.join(dir, String(answer)), readyTimeoutMs: 600, acceptsUnverifiedSqlServer: () => answer });
     await assert.rejects(router.setMounts([{ id: "m", engine: "mssql", dsn: "mssql://x" }]), /did not answer/);
@@ -41,6 +41,7 @@ it("passes the unverified-certificate switch to the router only when the caller'
     assert.match(log, new RegExp(expected));
     assert.match(log, new RegExp(words));
     assert.match(log, /journal=1/);
+    assert.match(log, /window=1/);
     assert.doesNotMatch(log, /mssql:\/\//);
   }
   fs.rmSync(dir, { recursive: true });

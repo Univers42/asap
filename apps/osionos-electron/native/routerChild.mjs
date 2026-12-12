@@ -92,6 +92,8 @@ export function createRouterChild({ binary, dataDir, key = randomBytes(32).toStr
         // The owner's SQLite files keep their journal mode and get no side files from a read
         // (ruling sqlite-attach-no-wal SW1; a router without the switch ignores it).
         DATA_PLANE_SQLITE_PRESERVE_JOURNAL: "1",
+        // Keyset pages for huge tables (ruling huge-tables HT9: off unless asked; an older router ignores it).
+        DATA_PLANE_WINDOW: "1",
         DATA_PLANE_ROUTER_HOST: LOOPBACK, DATA_PLANE_ROUTER_PORT: String(port),
         NANO_DATA_DIR: join(dataDir, "router"), NANO_ADMIN_KEY: key,
         NANO_MOUNTS: routerMounts(mounts), RUST_LOG: "warn" }) });
