@@ -63,6 +63,14 @@ describe("createFacadeCore", () => {
     assert.ok(seen.every((s) => s.key === KEY));
   });
 
+  it("asks the router for the database's change token with nothing but the op", async () => {
+    seen.length = 0;
+    await call("GET", `/${ID}/changes`);
+    assert.deepEqual(seen.map(({ method, url, body }) => [method, url, body]), [
+      ["POST", "/data/v1/query", { dbId: ID, operation: { op: "changes" } }],
+    ]);
+  });
+
   it("adds the engine's capabilities to a schema that names none", async () => {
     assert.deepEqual((await call("GET", `/${ID}/schema`)).body, { engine: "sqlite", tables: [], capabilities: { window: true } });
   });

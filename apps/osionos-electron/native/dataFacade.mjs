@@ -11,6 +11,7 @@ const ROUTES = [
   ["GET", new RegExp(`^/(${UUID})/schema$`), "schema"],
   ["POST", new RegExp(`^/(${UUID})/tables/([^/]+)$`), "query"],
   ["POST", new RegExp(`^/(${UUID})/schema/ddl$`), "ddl"],
+  ["GET", new RegExp(`^/(${UUID})/changes$`), "changes"],
   ["POST", new RegExp("^/graph/overview$"), "graph"],
   ["GET", new RegExp(`^/(${UUID})/automations$`), "automationsGet"],
 ];
@@ -66,6 +67,9 @@ export function createFacadeCore({ routerUrl, key, mounts }) {
       const { resource: _resource, ...operation } = await readBody();
       return forward("POST", "/data/v1/query", { dbId: id, operation: { ...operation, resource: decodeURIComponent(table) } });
     },
+    // A token that differs once the database file was written since the last ask (SQLite only;
+    // the router refuses the op elsewhere). The page polls it to reload a table changed outside.
+    changes: ([id]) => forward("POST", "/data/v1/query", { dbId: id, operation: { op: "changes" } }),
     ddl: async ([id], readBody) => forward("POST", "/data/v1/schema/ddl", { dbId: id, ddl: await readBody() }),
     graph: async (_m, readBody) => forward("POST", "/data/v1/graph/overview", await readBody()),
     // ponytail: no automation store locally; an empty rule list, add one when automations ship locally.

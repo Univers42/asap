@@ -68,6 +68,7 @@ export function databaseRoutes({ databases, serve, readBody, systems = null }) {
     "GET /api/databases/:id/probe": (req, url, id) => { known(id); return json(200, { available: false }); },
     "GET /api/databases/:id/descriptor": (req, url, id) => viaFacade("GET", `/mounts/${id}/descriptor`)(req),
     "GET /api/databases/:id/schema": (req, url, id) => viaFacade("GET", `/${id}/schema`)(req),
+    "GET /api/databases/:id/changes": (req, url, id) => viaFacade("GET", `/${id}/changes`)(req),
     "POST /api/databases/:id/schema/ddl": (req, url, id) => viaFacade("POST", `/${id}/schema/ddl`)(req),
     "POST /api/databases/:id/tables/:table": (req, url, id, table) => viaFacade("POST", `/${id}/tables/${encodeURIComponent(table)}`)(req),
     "GET /api/databases/:id/automations": (req, url, id) => viaFacade("GET", `/${id}/automations`)(req),
