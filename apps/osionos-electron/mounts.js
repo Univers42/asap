@@ -29,8 +29,13 @@ function showEngineFields() {
   document.getElementById("sqlite").hidden = !isFile;
 }
 
-api.list().then(({ engines, mounts, sealed }) => {
+api.list().then(({ engines, mounts, sealed, prefill }) => {
   for (const name of engines) engine.append(new Option(name, name));
+  if (prefill) {
+    engine.value = prefill.engine;
+    document.getElementById("host").value = prefill.host;
+    document.getElementById("port").value = prefill.port;
+  }
   engine.addEventListener("change", showEngineFields);
   showEngineFields();
   list.replaceChildren(...mounts.map(row));

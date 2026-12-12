@@ -43,6 +43,20 @@ function folderDialogs({ dialog, window }) {
       });
       return ["attach", "later", "never"][response] ?? "later";
     },
+    // The engine offer (ruling local-engine-offer LE5): the same three answers and the same
+    // reflex-safe default. The wording claims an answering port, never the engine itself.
+    async offerEngine({ name, port }) {
+      const win = live();
+      if (!win) return "later";
+      if (!win.isFocused()) await new Promise((resolve) => { win.once("focus", resolve); });
+      if (win.isDestroyed()) return "later";
+      const { response } = await dialog.showMessageBox(win, {
+        type: "question", buttons: ["Attach", "Not now", "Don't ask again"], defaultId: 1, cancelId: 1, title: "Database engine found",
+        message: `A program is answering on port ${port} of this computer, the usual port of ${name}. Attach it?`,
+        detail: "ASAP will open \"Attach a database\" with the engine, host and port filled in. You type the database, user and password there; nothing is attached before you press \"Test and attach\".",
+      });
+      return ["attach", "later", "never"][response] ?? "later";
+    },
   };
 }
 

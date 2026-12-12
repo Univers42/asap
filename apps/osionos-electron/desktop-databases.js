@@ -5,7 +5,7 @@
 const { performance } = require("node:perf_hooks");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
-const { validMount, fieldsFromDsn, loadMounts, saveMounts, trustsLocalSqlServerCertificate } = require("./desktop-mounts");
+const { validMount, fieldsFromDsn, loadMounts, saveMounts, trustsLocalSqlServerCertificate, loopbackPortOf } = require("./desktop-mounts");
 
 const { sqliteFilesIn } = require("./desktop-sqlite-folder");
 const { openBatch } = require("./desktop-databases-batch");
@@ -150,6 +150,10 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
       const answer = await ask({ folder: dir, names: mounts.map((m) => m.label) });
       return answer === "attach" ? { answer, ...(await attachMany(mounts, skipped)) } : { answer };
     }),
+    // For the launch offers of main (ruling local-engine-offer LE3, LE10): one native box at a
+    // time across folders and engines, and the loopback ports a mount or ASAP itself already uses.
+    whileAsking,
+    loopbackPorts: () => [...reservedPorts(), ...records().map((m) => loopbackPortOf(m.dsn)).filter(Boolean)],
     detach: queued(async (id) => {
       const next = records().filter((m) => m.id !== String(id));
       await running().setMounts(next);

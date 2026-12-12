@@ -82,7 +82,7 @@ const confirmSystem = async ({ label, host }) => (await dialog.showMessageBox(..
   message: `Save the system "${label}"?`, detail: `ASAP will remember ${host} under this name. It connects to nothing now.`,
 })).response === 0;
 const EDITION = editionOf({ isFiles: IS_FILES, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
-let filesEdition = null, stopFolderGuard = null, filesHost = null;
+let filesEdition = null, stopFolderGuard = null, filesHost = null, mountsWindow = null;
 const appHome = () => (filesEdition ? filesEdition.homeUrl() : "app://osionos/index.html");
 // Local runs this build's own app; a remote profile loads that server's web app and starts
 // nothing here (ADR 0091 L14/L15). Ctrl/Cmd+Shift+S switches, by relaunch.
@@ -254,7 +254,7 @@ app.whenReady().then(async () => {
       detail: `${dir} was in use on ${host} at ${since}. Editing it on both computers at once can leave conflict copies from your sync client. Close it on ${host} first.`,
     }));
     // Ctrl/Cmd+Shift+D: the owner's own databases, where the package ships the router (F14 D2).
-    if (filesEdition.databases) globalShortcut.register("CommandOrControl+Shift+D", createMountsWindow({ databases: filesEdition.databases }).open);
+    if (filesEdition.databases) globalShortcut.register("CommandOrControl+Shift+D", () => (mountsWindow ??= createMountsWindow({ databases: filesEdition.databases })).open());
     // A host that fails to start leaves app://files a 404; the workspace itself still opens.
     if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
   }
@@ -271,7 +271,7 @@ app.whenReady().then(async () => {
     console.error("[desktop] tailnet proxy exception not applied; every request uses the system proxy:", e && e.message ? e.message : e);
   }
   createWindow();
-  if (filesEdition && filesEdition.databases) require("./desktop-own-folder").offerWhenFocused({ win: mainWindow, dialog, documentsDir: app.getPath("documents"), userDataDir: app.getPath("userData"), databases: filesEdition.databases });
+  if (filesEdition && filesEdition.databases) require("./desktop-engine-offer").launchOffers({ win: mainWindow, dialog, documentsDir: app.getPath("documents"), userDataDir: app.getPath("userData"), databases: filesEdition.databases, openAttach: (fill) => (mountsWindow ??= createMountsWindow({ databases: filesEdition.databases })).open(fill) });
   // OS-level recovery that works even if the renderer is completely dead (a black
   // screen can't receive in-page keystrokes): Ctrl/Cmd+Shift+R reloads to the app home.
   globalShortcut.register("CommandOrControl+Shift+R", () => {

@@ -15,16 +15,24 @@ function fromMountsWindow(event, win) {
 // databases: the attached-databases store (desktop-databases.js), shared with the app's /api/databases.
 function createMountsWindow({ databases }) {
   let win = null;
+  // Set by the engine offer, read once by the window's first list (LE7): no new channel.
+  let prefill = null;
+  const validPrefill = (p) => (p && Object.hasOwn(ENGINES, p.engine) && ["127.0.0.1", "::1"].includes(p.host) && Number.isInteger(p.port) && p.port > 0 && p.port < 65536
+    ? { engine: p.engine, host: p.host, port: p.port } : null);
   const guarded = (fn) => (event, ...args) => (fromMountsWindow(event, win) ? fn(...args) : Promise.reject(new Error("not the databases window")));
+  const takePrefill = () => { const fill = prefill; prefill = null; return fill ? { prefill: fill } : {}; };
   ipcMain.handle("mounts:list", guarded(async () => ({
+    ...takePrefill(),
     engines: Object.keys(ENGINES), mounts: databases.list(),
     sealed: Boolean(safeStorage.isEncryptionAvailable()) && safeStorage.getSelectedStorageBackend?.() !== "basic_text",
   })));
   ipcMain.handle("mounts:attach", guarded((input) => databases.attach({ ...input, id: crypto.randomUUID() })));
   ipcMain.handle("mounts:detach", guarded((id) => databases.detach(id)));
   return {
-    open() {
+    // An open window is only focused: what the owner already typed is never overwritten (LE9).
+    open(fill) {
       if (win) { win.focus(); return; }
+      prefill = validPrefill(fill);
       win = new BrowserWindow({
         width: 520, height: 640, minimizable: false, maximizable: false, autoHideMenuBar: true, title: "Attached databases",
         webPreferences: { partition: "mounts-window", preload: path.join(__dirname, "mounts-preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
