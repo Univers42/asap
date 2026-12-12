@@ -53,7 +53,7 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
   const { databases, serve, systems, stop } = await startRouter({ load, routerBinary, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs });
   const provider = createAiProvider({ file: path.join(userDataDir, "files-edition", "ai-provider.json"), files: sealedFiles(safeStorage), confirm: confirmProvider });
   return {
-    localApi: createLocalApi({ session, registry, databases, serve, ai: { provider }, systems }),
+    localApi: createLocalApi({ session, registry, databases, serve, ai: { provider }, systems, viewsFile: path.join(userDataDir, "files-edition", "live-views.json") }),
     databases,
     stop,
     // listener({workspaceId, changed, removed}): pages changed on disk by another program (F16).
