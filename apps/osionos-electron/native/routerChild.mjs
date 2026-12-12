@@ -13,6 +13,10 @@ import { join } from "node:path";
 
 const LOOPBACK = "127.0.0.1";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Caveat: a router that dies more than MAX_REVIVALS times in REVIVAL_WINDOW_MS stays down until
+// the next attach or app start, so a database that crashes it on every read cannot spin the CPU.
+const MAX_REVIVALS = 3;
+const REVIVAL_WINDOW_MS = 60000;
 
 // The only parent variables a child sees; every secret a child needs is passed explicitly.
 const INHERITED_ENV = ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR", "SYSTEMROOT", "WINDIR"];
@@ -47,8 +51,26 @@ export function createRouterChild({ binary, dataDir, key = randomBytes(32).toStr
   let child = null;
   let url = null;
   let port = null;
+  let reviving = null;
+  let revivals = [];
+
+  // WHY: the router is built with panic = "abort", so one bad row ended it and every attached
+  // database answered 503 until the app was restarted (reproduced 4 times, 2026-12-12).
+  function reviveOnExit(spawned, mounts) {
+    spawned.once("exit", (code, signal) => {
+      if (child !== spawned) return; // stopped on purpose, or already replaced
+      child = null;
+      url = null;
+      const now = Date.now();
+      revivals = revivals.filter((at) => now - at < REVIVAL_WINDOW_MS);
+      if (revivals.length >= MAX_REVIVALS) { console.error(`[router] exited (${signal ?? `code ${code}`}) ${MAX_REVIVALS + 1} times in a minute; left stopped`); return; }
+      revivals.push(now);
+      reviving = start(mounts).catch((e) => console.error(`[router] restart failed: ${e.message}`)).finally(() => { reviving = null; });
+    });
+  }
 
   async function stop() {
+    await reviving;
     const running = child;
     child = null;
     url = null;
@@ -77,7 +99,7 @@ export function createRouterChild({ binary, dataDir, key = randomBytes(32).toStr
     const origin = `http://${LOOPBACK}:${port}`;
     for (const deadline = Date.now() + readyTimeoutMs; Date.now() < deadline; await sleep(200)) {
       if (failed) break;
-      try { if ((await fetch(`${origin}/v1/health`)).ok) { child = spawned; url = origin; return; } } catch { /* not up yet */ }
+      try { if ((await fetch(`${origin}/v1/health`)).ok) { child = spawned; url = origin; reviveOnExit(spawned, mounts); return; } } catch { /* not up yet */ }
     }
     spawned.kill("SIGKILL");
     port = null;
