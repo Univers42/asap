@@ -137,6 +137,8 @@ describe("/api/databases on the files edition (contract)", () => {
     const id = created.body.database.id;
     assert.deepEqual((await call("GET", "/api/databases?plane=external&workspaceId=w")).body, { databases: [{ id, name: "Shop", engine: "postgresql" }] });
     assert.equal((await call("POST", `/api/databases/${id}/test`)).body.ok, true);
+    assert.deepEqual(await call("GET", `/api/databases/${id}/probe`), { status: 200, body: { available: false } });
+    assert.equal((await call("GET", "/api/databases/00000000-0000-4000-8000-000000000000/probe")).status, 404);
     for (const [m, p] of [["GET", "descriptor"], ["GET", "schema"], ["POST", "schema/ddl"], ["POST", "tables/my%20table"], ["GET", "automations"]]) {
       assert.equal((await call(m, `/api/databases/${id}/${p}`, m === "POST" ? {} : undefined)).status, 200, `${m} ${p}`);
     }

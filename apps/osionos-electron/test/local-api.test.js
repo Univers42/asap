@@ -220,9 +220,9 @@ describe("the app's route table (F10)", () => {
     // Where a router ships (Linux files edition), /api/databases and /api/systems are served too.
     // Ruling systems-p1 S8: the app lists no systems routes yet; these three are the whole gap.
     const routes = createLocalApi({ session, registry, databases: {}, systems: {}, serve: async () => null, ai: { provider: {} } }).routes;
-    // "Attach a folder" ships in the app and here in separate repositories; either order of landing passes.
-    const FOLDER = "POST /api/databases/folder";
-    const listed = [...new Set([...JSON.parse(fs.readFileSync(table, "utf8")), FOLDER])];
+    // These ship in the app and here in separate repositories; either order of landing passes.
+    const EITHER_ORDER = ["POST /api/databases/folder", "GET /api/databases/:id/probe"];
+    const listed = [...new Set([...JSON.parse(fs.readFileSync(table, "utf8")), ...EITHER_ORDER])];
     assert.deepEqual([...routes].filter((r) => !listed.includes(r)).sort(), ["DELETE /api/systems/:id", "GET /api/systems", "POST /api/systems"]);
     assert.deepEqual(listed.filter((r) => !routes.includes(r)), []);
   });
