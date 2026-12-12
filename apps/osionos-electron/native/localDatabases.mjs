@@ -46,6 +46,14 @@ export function databaseRoutes({ databases, serve, readBody, systems = null }) {
         return json(201, { database: { id: mount.id, name: mount.label, engine: mount.engine } });
       } catch (e) { return failed(e); }
     },
+    // No path is read from the body: the owner names the folder in the system dialog.
+    "POST /api/databases/folder": async (req) => {
+      const body = await readBody(req);
+      try {
+        const { attached, skipped } = await databases.attachFolder(pickOf(body));
+        return json(200, { attached: attached.map((m) => ({ id: m.id, name: m.label, engine: m.engine })), skipped });
+      } catch (e) { return failed(e); }
+    },
     "DELETE /api/databases/:id": async (req, url, id) => {
       known(id);
       try { await databases.detach(id); } catch (e) { return failed(e); }

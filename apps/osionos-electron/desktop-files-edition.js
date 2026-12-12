@@ -21,13 +21,13 @@ function wantsFilesEdition(env, configFile) {
 
 // The router's attach and probe work for the databases store, or null when no binary ships.
 // The systems store (Systems & data P1) lives beside mounts.json and is served only with it.
-async function startRouter({ load, routerBinary, userDataDir, safeStorage, confirmAttach, confirmSystem }) {
+async function startRouter({ load, routerBinary, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs }) {
   if (!routerBinary || !existsSync(routerBinary)) return { databases: null, serve: null, systems: null, stop: async () => {} };
   const { createRouterChild } = await load("routerChild.mjs");
   const { createFacadeCore } = await load("dataFacade.mjs");
   const dataDir = path.join(userDataDir, "files-edition");
   const router = createRouterChild({ binary: routerBinary, dataDir, acceptsUnverifiedSqlServer: trustsLocalSqlServerCertificate });
-  const databases = createDatabases({ file: path.join(dataDir, "mounts.json"), safeStorage, router: () => router, reservedPorts: () => [router.port()].filter(Boolean), confirm: confirmAttach });
+  const databases = createDatabases({ file: path.join(dataDir, "mounts.json"), safeStorage, router: () => router, reservedPorts: () => [router.port()].filter(Boolean), confirm: confirmAttach, ...folderDialogs });
   const attached = databases.records();
   // A router that will not start leaves the workspace usable; the databases answer 503 until an attach retries.
   if (attached.length > 0) await router.setMounts(attached).catch((e) => console.error("[files] database router:", e.message));
@@ -38,8 +38,9 @@ async function startRouter({ load, routerBinary, userDataDir, safeStorage, confi
 // trash: (absolutePath) => Promise, Electron's shell.trashItem (F4). routerBinary, safeStorage and
 // confirmAttach({engine, name, where}) => Promise<boolean> serve the attached databases (F14 D2).
 // confirmProvider({host, loopback}) => Promise<boolean> is the owner's yes to an AI provider (ADR 0094 L4).
+// folderDialogs {chooseFolder, confirmFolder}: the owner's pick and yes for "Attach a folder" (ruling attach-folder).
 // confirmSystem({label, host}) => Promise<boolean> is the owner's yes to a named system (systems-p1 S1).
-async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, routerBinary = null, safeStorage = null, confirmAttach = async () => false, confirmProvider = async () => false, confirmSystem = async () => false }) {
+async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, routerBinary = null, safeStorage = null, confirmAttach = async () => false, confirmProvider = async () => false, confirmSystem = async () => false, folderDialogs = {} }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const codec = await load(path.join(".generated", "omdCodec.mjs"));
   const { openRegistry } = await load("localWorkspaces.mjs");
@@ -49,7 +50,7 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
   const { createAiProvider } = await load("aiProvider.mjs");
   const registry = openRegistry({ configPath: path.join(userDataDir, "files-edition", "workspaces.json"), base: path.join(documentsDir, "ASAP"), codec, trash });
   const session = createLocalSession({ ownerId: registry.ownerId, ownerName: registry.ownerName, workspaces: registry.list });
-  const { databases, serve, systems, stop } = await startRouter({ load, routerBinary, userDataDir, safeStorage, confirmAttach, confirmSystem });
+  const { databases, serve, systems, stop } = await startRouter({ load, routerBinary, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs });
   const provider = createAiProvider({ file: path.join(userDataDir, "files-edition", "ai-provider.json"), files: sealedFiles(safeStorage), confirm: confirmProvider });
   return {
     localApi: createLocalApi({ session, registry, databases, serve, ai: { provider }, systems }),

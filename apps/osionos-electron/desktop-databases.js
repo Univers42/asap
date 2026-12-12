@@ -7,6 +7,14 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const { validMount, fieldsFromDsn, loadMounts, saveMounts, trustsLocalSqlServerCertificate } = require("./desktop-mounts");
 
+const { sqliteFilesIn } = require("./desktop-sqlite-folder");
+const { openBatch } = require("./desktop-databases-batch");
+
+// Caveat: 40 is the ruling's ceiling (attach-folder AF6), not a measured limit of the router;
+// its open-file count at 40 SQLite mounts is measured per platform before a release (AF9).
+const MOUNTS_MAX = 40;
+const refuse = (status, message) => { throw Object.assign(new Error(message), { status }); };
+
 const CERTIFICATE_HINT = " ASAP checks a SQL Server's certificate unless every attached SQL Server is on this computer (127.0.0.1, localhost or ::1); one that signs its own certificate fails that check.";
 
 // WHY: the router creates a missing SQLite file (and in WAL mode), so a mistyped path
@@ -32,7 +40,9 @@ function probeClass(message) {
 // router ({setMounts, probeMount}) or null. reservedPorts(): loopback ports ASAP itself holds.
 // confirm({engine, name, where}): the owner's yes in a native dialog, for attaches the app's
 // page asks for; script in that page cannot answer it, so it cannot make the router dial a host.
-function createDatabases({ file, safeStorage, router, reservedPorts = () => [], confirm = async () => false }) {
+// chooseFolder(): the folder the owner picked in the system dialog, or null.
+// confirmFolder({folder, names}): the owner's yes to attaching those files.
+function createDatabases({ file, safeStorage, router, reservedPorts = () => [], confirm = async () => false, chooseFolder = async () => null, confirmFolder = async () => false }) {
   let last = Promise.resolve();
   const queued = (fn) => (...args) => {
     const run = last.then(() => fn(...args));
@@ -66,6 +76,16 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
     const sealed = saveMounts(file, [...current, mount], safeStorage);
     return { mount: listed(mount), tables: probe.tables, sealed };
   });
+  let picking = false;
+  // Queued like attach and detach; the limit is checked again here because another attach
+  // may have landed while the owner was reading the dialog.
+  const attachMany = queued(async (mounts, skipped) => {
+    const current = records();
+    if (current.length + mounts.length > MOUNTS_MAX) refuse(422, `ASAP keeps at most ${MOUNTS_MAX} attached databases.`);
+    const { opened, refused } = await openBatch(running(), current, mounts);
+    if (opened.length > 0) saveMounts(file, [...current, ...opened], safeStorage);
+    return { attached: opened.map(listed), skipped: [...skipped, ...refused.map((m) => ({ name: m.label, reason: "could_not_open" }))] };
+  });
   return {
     records,
     list: () => records().map(listed),
@@ -82,6 +102,30 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
         throw Object.assign(new Error("The attach was declined in ASAP's dialog."), { status: 403 });
       }
       return attach({ ...fields, id: mount.id, label: mount.label });
+    },
+    // "Attach a folder" (ruling attach-folder): the owner picks the folder in the system dialog
+    // (the page sends no path), sees the file names, and says yes once for all of them.
+    async attachFolder({ systemId } = {}) {
+      if (picking) refuse(409, "ASAP is already asking which folder to attach.");
+      picking = true;
+      let dir;
+      try { dir = await chooseFolder(); } finally { picking = false; }
+      if (!dir) refuse(403, "No folder was chosen.");
+      const mounted = new Set(records().map((m) => m.dsn));
+      const skipped = [];
+      const mounts = [];
+      for (const { name, file } of sqliteFilesIn(dir)) {
+        if (mounted.has(file)) { skipped.push({ name, reason: "already_attached" }); continue; }
+        try {
+          mounts.push(validMount({ id: crypto.randomUUID(), engine: "sqlite", label: name, file, ...(systemId === undefined ? {} : { systemId }) }, []));
+        } catch { skipped.push({ name, reason: "bad_name" }); }
+      }
+      if (mounts.length === 0) return { attached: [], skipped };
+      if (mounted.size + mounts.length > MOUNTS_MAX) {
+        refuse(422, `This folder holds ${mounts.length} new SQLite files and ${mounted.size} databases are attached; ASAP keeps at most ${MOUNTS_MAX}. Pick a smaller folder or detach some.`);
+      }
+      if (!(await confirmFolder({ folder: dir, names: mounts.map((m) => m.label) }))) refuse(403, "The attach was declined in ASAP's dialog.");
+      return attachMany(mounts, skipped);
     },
     detach: queued(async (id) => {
       const next = records().filter((m) => m.id !== String(id));
