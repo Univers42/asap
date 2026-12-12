@@ -89,6 +89,9 @@ export function createRouterChild({ binary, dataDir, key = randomBytes(32).toStr
       writeSync(log, `${new Date().toISOString()} router start: SQL Server certificates ${unverified ? "accepted unverified (every SQL Server is on this computer)" : "verified"}\n`);
       spawned = spawn(binary, [], { stdio: ["ignore", log, log], env: childEnv({
         ...(unverified ? { DATA_PLANE_TLS_INSECURE: "1" } : {}),
+        // The owner's SQLite files keep their journal mode and get no side files from a read
+        // (ruling sqlite-attach-no-wal SW1; a router without the switch ignores it).
+        DATA_PLANE_SQLITE_PRESERVE_JOURNAL: "1",
         DATA_PLANE_ROUTER_HOST: LOOPBACK, DATA_PLANE_ROUTER_PORT: String(port),
         NANO_DATA_DIR: join(dataDir, "router"), NANO_ADMIN_KEY: key,
         NANO_MOUNTS: routerMounts(mounts), RUST_LOG: "warn" }) });
