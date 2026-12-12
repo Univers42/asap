@@ -7,6 +7,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { execFileSync } = require("node:child_process");
 
 const root = path.join(__dirname, "..");
@@ -19,7 +20,7 @@ describe("the Connector's fs modules in the files edition (LF10)", () => {
   let modules;
   before(async () => {
     build();
-    ({ HOSTFS_MODULES: modules } = await import(builder));
+    ({ HOSTFS_MODULES: modules } = await import(pathToFileURL(builder).href));
   });
 
   it("copies every module byte-identical to the app's source", () => {
