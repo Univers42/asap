@@ -26,6 +26,16 @@ export function childEnv(own, parent = process.env) {
   return { ...env, ...own };
 }
 
+// The sorted-order cache for huge tables (ruling order-index OI24: off until its measurements pass).
+// Its sort spills go beside the router's data, not the system temp directory, which may be memory (OI13).
+// Caveat: SQLite reads SQLITE_TMPDIR on Unix only; on Windows the spill stays in the user's temp folder.
+export function orderIndexEnv(dataDir, parent = process.env) {
+  if (parent.ASAP_ORDER_INDEX !== "1") return {};
+  const spill = join(dataDir, "router", "tmp");
+  mkdirSync(spill, { recursive: true, mode: 0o700 });
+  return { DATA_PLANE_ORDER_INDEX: "1", SQLITE_TMPDIR: spill };
+}
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const probe = createServer();
@@ -94,6 +104,7 @@ export function createRouterChild({ binary, dataDir, key = randomBytes(32).toStr
         DATA_PLANE_SQLITE_PRESERVE_JOURNAL: "1",
         // Keyset pages for huge tables (ruling huge-tables HT9: off unless asked; an older router ignores it).
         DATA_PLANE_WINDOW: "1",
+        ...orderIndexEnv(dataDir),
         DATA_PLANE_ROUTER_HOST: LOOPBACK, DATA_PLANE_ROUTER_PORT: String(port),
         NANO_DATA_DIR: join(dataDir, "router"), NANO_ADMIN_KEY: key,
         NANO_MOUNTS: routerMounts(mounts), RUST_LOG: "warn" }) });

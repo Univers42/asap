@@ -72,3 +72,16 @@ require("node:http").createServer((q, r) => { if (q.url === "/die") process.exit
     assert.equal(router.url(), null, "a stopped router stays stopped");
   } finally { await router.stop(); fs.rmSync(dir, { recursive: true }); }
 });
+
+it("turns the sorted-order cache on only when asked, with its spill directory beside the router's data", async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const { orderIndexEnv } = await import(pathToFileURL(path.join(__dirname, "..", "native", "routerChild.mjs")).href);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "router-order-"));
+  assert.deepEqual(orderIndexEnv(dir, {}), {});
+  assert.equal(fs.existsSync(path.join(dir, "router")), false);
+  const spill = path.join(dir, "router", "tmp");
+  assert.deepEqual(orderIndexEnv(dir, { ASAP_ORDER_INDEX: "1" }), { DATA_PLANE_ORDER_INDEX: "1", SQLITE_TMPDIR: spill });
+  assert.equal(fs.statSync(spill).isDirectory(), true);
+  fs.rmSync(dir, { recursive: true });
+});
