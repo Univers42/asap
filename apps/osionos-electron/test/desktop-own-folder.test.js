@@ -73,7 +73,7 @@ describe("offerOwnFolders", () => {
     const s = store();
     await offer({ docs, s, answers: ["later", "never"] });
     assert.equal(fs.existsSync(s.file), false);
-    assert.equal((fs.statSync(s.declinedFile).mode & 0o777).toString(8), "600");
+    if (process.platform !== "win32") assert.equal((fs.statSync(s.declinedFile).mode & 0o777).toString(8), "600");
     const again = await offer({ docs, s, answers: [] });
     assert.deepEqual(again.asked.map((q) => path.basename(q.folder)), ["a"]);
   });

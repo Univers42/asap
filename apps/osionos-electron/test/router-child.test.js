@@ -129,8 +129,9 @@ it("hands the binary to the shell as argv[2] only, with the script as a constant
 it("the script raises a 1024 soft limit to 4096 before it execs (ND10)", { skip: noShellScripts }, () => {
   const { spawnSync } = require("node:child_process");
   return childModule().then(({ ROUTER_SCRIPT }) => {
-    const hard = Number(spawnSync("/bin/sh", ["-c", "ulimit -Hn"], { encoding: "utf8" }).stdout);
-    if (!(hard >= 4096)) return assert.fail(`this machine's hard limit ${hard} is under 4096`);
+    const rawHard = spawnSync("/bin/sh", ["-c", "ulimit -Hn"], { encoding: "utf8" }).stdout.trim();
+    const hard = rawHard === "unlimited" ? Infinity : Number(rawHard);
+    if (!(hard >= 4096)) return assert.fail(`this machine's hard limit ${rawHard} is under 4096`);
     const parent = 'ulimit -Sn 1024; echo "parent: $(ulimit -Sn)" >&2; exec /bin/sh -c "$1" /bin/true';
     const run = spawnSync("/bin/sh", ["-c", parent, "sh", ROUTER_SCRIPT], { encoding: "utf8", timeout: 5000 });
     assert.equal(run.status, 0);
