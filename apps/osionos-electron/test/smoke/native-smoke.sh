@@ -3,7 +3,8 @@
 # (NATIVE_SMOKE_WORK, default ${TMPDIR:-/tmp}/asap-native-smoke): the app files, the files renderer
 # and Electron. Then it runs Electron under Xvfb in a container with its own network namespace.
 # Prerequisites: native/.generated/omdCodec.mjs (native/build-codec.mjs) and the image
-# osionos-electron-frontend:files (VITE_API_URL=app://osionos).
+# osionos-electron-frontend:files (VITE_API_URL=app://osionos), and the folder view app://files
+# serves, as build.sh step 2c builds it (scripts/docker-run.sh build-editor in the app).
 # Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh [files|files-db|rows|profile]   (exit 1 if any check FAILs)
 #   files (default): no backend, pages as .omd in ~/Documents/ASAP, the RAM budget.
 #   files-db: a Postgres sidecar attached through Ctrl+Shift+D (F14 D2/D3). Also needs the router:
@@ -17,8 +18,11 @@ OUT="${SMOKE_OUT:-$WORK/out}"
 MODE="${1:-files}"
 # NATIVE_SMOKE_FRONTEND: another renderer image (a branch's build) without retagging :files.
 FRONTEND="${NATIVE_SMOKE_FRONTEND:-osionos-electron-frontend:files}"
+# NATIVE_SMOKE_EDITOR: that folder view's build (build/editor of the renderer checkout).
+EDITOR="${NATIVE_SMOKE_EDITOR:-$EL/../osionos/app/build/editor}"
 [ -f "$EL/native/.generated/omdCodec.mjs" ] || { echo "FAIL prerequisites — no omd codec: run native/build-codec.mjs"; exit 1; }
 docker image inspect "$FRONTEND" >/dev/null 2>&1 || { echo "FAIL prerequisites — no $FRONTEND image"; exit 1; }
+[ -f "$EDITOR/index.html" ] || { echo "FAIL prerequisites — no folder view at $EDITOR: run build-editor"; exit 1; }
 docker build -q -t asap-native-smoke -f "$EL/test/smoke/native.Dockerfile" "$EL/test/smoke" >/dev/null
 mkdir -p "$WORK/app" "$OUT"
 rsync -a --delete --exclude node_modules --exclude 'dist*' --exclude renderer \
@@ -28,6 +32,7 @@ cid="$(docker create "$FRONTEND")"
 rm -rf "$WORK/app/renderer" && mkdir -p "$WORK/app/renderer"
 docker cp "$cid:/usr/share/nginx/html/." "$WORK/app/renderer/" >/dev/null
 docker rm -f "$cid" >/dev/null
+cp -R "$EDITOR" "$WORK/app/renderer/editor"
 run() { docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/tmp/.npm --shm-size=1g "$@"; }
 if [ ! -x "$WORK/app/node_modules/electron/dist/electron" ]; then
   run -v "$WORK/app":/app -w /app asap-native-smoke npm ci --no-audit --no-fund >/dev/null
