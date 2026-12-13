@@ -11,6 +11,9 @@ const { pathToFileURL } = require("node:url");
 const { defer } = require("./support/defer.js");
 const { createDatabases } = require("../desktop-databases");
 const { createSystems } = require("../desktop-systems");
+const { createFakeSpawn, serveSftp, failWith, byHost } = require("./support/fake-ssh-child.js");
+const { createFakeClock, flush } = require("./support/fake-clock.js");
+const { REFUSED, MISMATCH, DENIED } = require("./support/machine-link-harness.js");
 
 const ED = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDZUu+S7r1cAf+020w26EUpKY+8txxQ/Kz35q5zdtX56";
 const EC = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBA92nLGtTzTh7J41lGyGVXQstAoRIt1Js1Z1awxq5Fizukm84nLoG55palOemzHSXjuuuKyehLTEzxTbeziVjNY=";
@@ -29,21 +32,30 @@ const no = async () => false;
 const answered = (...lines) => async ({ routes }) => routes.map(({ name }) => ({ name, result: "keys", keys: lines }));
 const office = { kind: "ssh", label: "Studio", user: "alice", routes: [{ name: "Office", host: "10.0.0.5" }, { name: "VPN", host: "nas.local" }] };
 
-async function rig(t, machine = {}) {
+const native = (name) => import(pathToFileURL(path.join(__dirname, "..", "native", name)).href);
+
+async function rig(t, machine = {}, script = serveSftp({})) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "local-machines-"));
   defer(t, () => fs.rmSync(dir, { recursive: true, force: true }));
-  const { createLocalApi } = await import(pathToFileURL(path.join(__dirname, "..", "native", "localApi.mjs")).href);
+  const [{ createLocalApi }, { createMachineRegistry }] = await Promise.all([native("localApi.mjs"), native("machineRegistry.mjs")]);
   const databases = createDatabases({ file: path.join(dir, "mounts.json"), safeStorage: null, router: () => ({}), confirm: no });
   const systems = createSystems({ file: path.join(dir, "systems.json"), safeStorage: keychain, confirm: yes, machine: { localUser: () => "alice", confirmRoutes: yes, confirmKey: yes, scanKeys: answered(ED), ...machine } });
-  const api = createLocalApi({ session, registry: { stores: () => [] }, databases, serve: async () => new Response("{}"), systems });
+  const fake = createFakeSpawn(script);
+  const clock = createFakeClock();
+  const linkOptions = { spawn: fake.spawn, timers: clock, env: { PATH: "/usr/bin" }, sshPath: "/usr/bin/ssh" };
+  const machines = await createMachineRegistry({ systems, dataDir: dir, reap: async () => [], linkOptions });
+  defer(t, () => machines.stopAll());
+  const api = createLocalApi({ session, registry: { stores: () => [] }, databases, serve: async () => new Response("{}"), systems, machines });
   const call = async (method, p, body) => {
     const res = await api(new Request(`app://osionos${p}`, { method, headers: { authorization: "Bearer t", "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }));
     const text = await res.text();
     assert.doesNotMatch(text, LEAK, `${method} ${p} leaked a host, user, key or path: ${text}`);
     return { status: res.status, body: JSON.parse(text) };
   };
-  return { api, call, dir, systems };
+  return { api, call, dir, systems, machines, fake, clock };
 }
+
+const rowOf = async (call, id) => (await call("GET", "/api/systems")).body.systems.find((row) => row.id === id);
 
 test("POST /api/systems adds a machine: 201 with id, label and kind only", async (t) => {
   const { call } = await rig(t);
@@ -75,4 +87,76 @@ test("every refusal of a machine add has its own error and quotes no host, user 
   await twice.call("POST", "/api/systems", office);
   const again = await twice.call("POST", "/api/systems", { ...office, label: "Again" });
   assert.deepEqual([again.status, again.body.error], [409, "system_exists"]);
+});
+
+test("GET /api/systems reads an ssh row's state, its route's name and its route names; POST starts the first connection (MS35)", async (t) => {
+  const { call, fake } = await rig(t);
+  const { id } = (await call("POST", "/api/systems", office)).body.system;
+  assert.equal(fake.calls.length, 1, "the first connection starts with the 201");
+  await flush();
+  assert.deepEqual(await rowOf(call, id), { id, label: "Studio", kind: "ssh", state: "ready", route: "Office", routes: ["Office", "VPN"], databases: 0 });
+});
+
+test("POST /api/systems/:id/connect answers {state, route}, 404 for anything but a stored machine, and 20 rapid connects dial twice (MS16)", async (t) => {
+  const { call, fake } = await rig(t, {}, failWith(REFUSED));
+  const { id } = (await call("POST", "/api/systems", { ...office, routes: [office.routes[0]] })).body.system;
+  await flush();
+  for (let i = 0; i < 20; i += 1) {
+    const answer = await call("POST", `/api/systems/${id}/connect`);
+    assert.deepEqual([answer.status, Object.keys(answer.body)], [200, ["state", "route"]]);
+    await flush();
+  }
+  assert.equal(fake.calls.length, 2, "the first sweep and one reset, then the 10 s limit");
+  assert.deepEqual(await call("POST", `/api/systems/${id}/connect`), { status: 200, body: { state: "offline", route: null } });
+  const address = (await call("POST", "/api/systems", { kind: "address", label: "NAS", host: "nas.local" })).body.system;
+  for (const other of [address.id, "local", "unsorted", "0f8e4a52-6f1c-4b8e-9d55-2a7c1e9b3d40"]) {
+    assert.deepEqual((await call("POST", `/api/systems/${other}/connect`)).status, 404, other);
+  }
+});
+
+test("DELETE /api/systems/:id forgets the machine: its link stops, nothing reaches it after, machines/ is empty (MS17)", async (t) => {
+  const { call, fake, machines, dir } = await rig(t);
+  const { id } = (await call("POST", "/api/systems", office)).body.system;
+  await flush();
+  assert.equal(fs.readdirSync(path.join(dir, "machines")).length > 0, true);
+  assert.deepEqual(await call("DELETE", `/api/systems/${id}`), { status: 200, body: { ok: true } });
+  assert.equal(machines.link(id), null, "an op finds no link: NotFound");
+  assert.equal((await call("POST", `/api/systems/${id}/connect`)).status, 404);
+  assert.equal(fake.children().every((child) => child.exitCode !== null || child.signalCode !== null), true);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "machines")), []);
+  assert.equal(await rowOf(call, id), undefined);
+});
+
+test("a route that answers with another key reaches the page as {route, note} only (MS31, MS32, MS33)", async (t) => {
+  const note = (route) => ({ route, note: "not-this-machine" });
+  const cases = [
+    [{ "10.0.0.5": failWith(MISMATCH), "nas.local": serveSftp({}) }, { state: "ready", route: "VPN", notes: [note("Office")] }, "ready"],
+    [{ "10.0.0.5": failWith(MISMATCH), "nas.local": failWith(DENIED) }, { state: "needs-key", route: null }, "connecting"],
+    [{ "10.0.0.5": failWith(MISMATCH), "nas.local": failWith(MISMATCH) }, { state: "key-changed", route: null, notes: [note("Office"), note("VPN")] }, "connecting"],
+  ];
+  // connect() on a refused login or a changed key sweeps again: the owner may have fixed either.
+  for (const [scripts, expected, afterConnect] of cases) {
+    const { call, clock } = await rig(t, {}, byHost(scripts));
+    const { id } = (await call("POST", "/api/systems", office)).body.system;
+    await clock.advance(500);
+    const { state, route, notes } = await rowOf(call, id);
+    assert.deepEqual({ state, route, ...(expected.notes ? { notes } : {}) }, expected);
+    assert.equal((await call("POST", `/api/systems/${id}/connect`)).body.state, afterConnect);
+  }
+});
+
+test("h6Machines is on only with the machine registry wired and off Windows; h6Systems stays", async (t) => {
+  const { api, systems, machines } = await rig(t);
+  const { createLocalApi } = await native("localApi.mjs");
+  const caps = async (options) => {
+    const local = createLocalApi({ session, registry: { stores: () => [] }, databases: { records: () => [] }, serve: async () => null, systems, ...options });
+    return (await (await local(new Request("app://osionos/api/capabilities", { headers: { authorization: "Bearer t" } }))).json()).capabilities;
+  };
+  const wired = (await (await api(new Request("app://osionos/api/capabilities", { headers: { authorization: "Bearer t" } }))).json()).capabilities;
+  assert.deepEqual([wired.h6Machines, wired.h6Systems], [process.platform === "win32" ? undefined : true, true]);
+  assert.deepEqual([(await caps({ machines, platform: "linux" })).h6Machines, (await caps({ machines, platform: "darwin" })).h6Machines], [true, true]);
+  for (const options of [{ machines, platform: "win32" }, { platform: "linux" }]) {
+    const answer = await caps(options);
+    assert.deepEqual([Object.hasOwn(answer, "h6Machines"), answer.h6Systems], [false, true], JSON.stringify(Object.keys(options)));
+  }
 });

@@ -218,13 +218,13 @@ describe("the app's route table (F10)", () => {
     const table = ROUTE_TABLE;
     const { registry, session } = rig();
     // Where a router ships (Linux files edition), /api/databases and /api/systems are served too.
-    // Ruling systems-p1 S8: the app lists no systems routes yet. The saved-view routes stay unlisted
-    // on purpose: listing them would switch on the app's own object-database sync (liveViews.mjs).
+    // The saved-view routes stay unlisted on purpose: listing them would switch on the app's own
+    // object-database sync (liveViews.mjs).
     const routes = createLocalApi({ session, registry, databases: {}, systems: {}, serve: async () => null, ai: { provider: {} }, viewsFile: "unused" }).routes;
     // These ship in the app and here in separate repositories; either order of landing passes.
     const EITHER_ORDER = ["POST /api/databases/folder", "GET /api/databases/:id/probe", "GET /api/databases/:id/changes"];
     const listed = [...new Set([...JSON.parse(fs.readFileSync(table, "utf8")), ...EITHER_ORDER])];
-    assert.deepEqual([...routes].filter((r) => !listed.includes(r)).sort(), ["DELETE /api/systems/:id", "GET /api/object-databases", "GET /api/systems", "POST /api/object-databases", "POST /api/systems"]);
+    assert.deepEqual([...routes].filter((r) => !listed.includes(r)).sort(), ["GET /api/object-databases", "POST /api/object-databases"]);
     assert.deepEqual(listed.filter((r) => !routes.includes(r)), []);
   });
 });

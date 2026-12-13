@@ -72,8 +72,11 @@ const patternOf = (route) => new RegExp(`^${route.replace(/:[^/]+/g, "([^/]+)")}
 // dataFacade.mjs); absent where no router ships, and then /api/databases is not served.
 // ai: { provider } from aiProvider.mjs (ADR 0094); absent, /api/ai/local/* is not served.
 // systems: the store desktop-systems.js makes (Systems & data P1); served only beside databases.
-export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, systems = null, viewsFile = null, whenReady = async () => {} }) {
+// machines: the machine registry (machineRegistry.mjs); h6Machines needs it and stays off on Windows
+// until a Windows-runner test passes against a loopback sshd (ruling machines-ssh MS27).
+export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, systems = null, machines = null, platform = process.platform, viewsFile = null, whenReady = async () => {} }) {
   const withSystems = Boolean(databases && systems);
+  const withMachines = Boolean(withSystems && machines && platform !== "win32");
   function storeOf(workspaceId) {
     const store = registry.store(String(workspaceId ?? ""));
     if (!store) throw new ApiError(404, { error: "workspace_not_found" });
@@ -100,12 +103,12 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
     "POST /api/auth/bridge/logout": (req) => { session.logout(req.headers.get("authorization")); return new Response(null, { status: 204 }); },
     "POST /api/auth/login": () => json(403, { error: "local_owner_only" }),
     "POST /api/auth/register": () => json(403, { error: "local_owner_only" }),
-    "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: Boolean(databases), aiLocal: Boolean(ai), ...(withSystems ? { h6Systems: true } : {}) } }),
+    "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: Boolean(databases), aiLocal: Boolean(ai), ...(withSystems ? { h6Systems: true } : {}), ...(withMachines ? { h6Machines: true } : {}) } }),
   };
 
   const lockedRoutes = {
     ...(databases ? databaseRoutes({ databases, serve, readBody: bodyOf, systems: withSystems ? systems : null }) : {}),
-    ...(withSystems ? systemRoutes({ systems, databases, readBody: bodyOf }) : {}),
+    ...(withSystems ? systemRoutes({ systems, databases, machines, readBody: bodyOf }) : {}),
   };
   const sealed = {
     ...lockedRoutes,
@@ -172,7 +175,7 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
     }
   }
   // The app holds the same list (osionos src/shared/api/localFilesRoutes.json). A test holds the
-  // difference to the three /api/systems routes and the two saved-view routes (liveViews.mjs).
+  // difference to the two saved-view routes (liveViews.mjs).
   localApi.routes = [...Object.keys(open), ...Object.keys(signedIn)];
   return localApi;
 }

@@ -236,7 +236,7 @@ describe("POST /api/databases and the owner's system pick", () => {
 });
 
 describe("the guards and the capability", () => {
-  const ROUTES = ["GET /api/systems", "POST /api/systems", "DELETE /api/systems/:id"];
+  const ROUTES = ["GET /api/systems", "POST /api/systems", "POST /api/systems/:id/connect", "DELETE /api/systems/:id"];
 
   it("needs the session, a JSON body, and the app's own origin", async () => {
     const { api } = await rig();

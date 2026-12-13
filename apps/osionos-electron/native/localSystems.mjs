@@ -2,6 +2,7 @@
 // cards of Settings → Systems & data, derived from the attached databases and the systems the
 // owner named (desktop-systems.js). A system answers id, label and kind, never its host (F10).
 // Only stored systems can be removed; a derived server or Unsorted goes when its databases do.
+// A machine (kind "ssh") adds its link's face, route names only (ruling machines-ssh MS35).
 import { LOCAL_SYSTEM, groupMounts } from "./systemGroups.mjs";
 
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -25,8 +26,8 @@ function inUse(count) {
 }
 
 // systems: the store (records, find, add, remove). databases: the attached databases (records).
-// readBody(request): the size-capped JSON body reader localApi uses.
-export function systemRoutes({ systems, databases, readBody }) {
+// machines: the machine registry, or null. readBody(request): localApi's size-capped JSON reader.
+export function systemRoutes({ systems, databases, machines = null, readBody }) {
   // A store refusal may name its own error (a machine add's busy, unreachable, routes_disagree,
   // system_exists) and carry route-name details; otherwise the status decides.
   const failed = (e) => {
@@ -34,24 +35,34 @@ export function systemRoutes({ systems, databases, readBody }) {
     return json(e.status, { error: e.error ?? ERRORS[e.status] ?? "system_refused", message: e.message, ...(e.details ? { details: e.details } : {}) });
   };
   const groups = () => groupMounts(databases.records(), systems.records());
+  const row = (g) => ({ ...g.system, ...(g.system.kind === "ssh" ? machines?.face(g.system.id) : null), databases: countOf(g) });
   return {
     "GET /api/systems": () => {
       try {
-        return json(200, { systems: groups().map((g) => ({ ...g.system, databases: countOf(g) })) });
+        return json(200, { systems: groups().map(row) });
       } catch (e) { return failed(e); }
     },
     "POST /api/systems": async (req) => {
       const body = await readBody(req);
       try {
         const { id, label, kind } = await systems.add(body);
+        // The first connection starts now, in the background (DESIGN §4.2).
+        if (kind === "ssh") machines?.link(id);
         return json(201, { system: { id, label, kind } });
       } catch (e) { return failed(e); }
     },
-    "DELETE /api/systems/:id": (req, url, id) => {
+    // The link shares its own 10 s reset limit (MS16), so a page that hammers this dials once.
+    "POST /api/systems/:id/connect": (req, url, id) => {
+      const answer = machines?.connect(id);
+      return answer ? json(200, answer) : json(404, { error: "not_found" });
+    },
+    "DELETE /api/systems/:id": async (req, url, id) => {
       try {
-        const group = id !== LOCAL_SYSTEM.id && systems.find(id) ? groups().find((g) => g.system.id === id) : null;
+        const stored = id !== LOCAL_SYSTEM.id ? systems.find(id) : null;
+        const group = stored ? groups().find((g) => g.system.id === id) : null;
         if (group && countOf(group) > 0) return inUse(countOf(group));
         systems.remove(id);
+        if (stored?.kind === "ssh") await machines?.forget(id);
         return json(200, { ok: true });
       } catch (e) { return failed(e); }
     },
