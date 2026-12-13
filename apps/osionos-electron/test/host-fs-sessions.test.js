@@ -1,6 +1,7 @@
-// The sessions behind app://files/api/fs (ADR 0098): one frame key holds them (LF4), roots reach
-// the page by label only (LF25), the picker is focus-bound and rate-capped (LF11), a removed root
-// stops answering everywhere (LF17), and every queue is capped (LF19, LF21).
+// The sessions behind app://files/api/fs (ADR 0098): each belongs to the frame that opened it
+// (LF4), a bounded number of files frames hold them (ruling 2026-12-13 disk file tabs), roots reach
+// the page by label only (LF25), the picker is focus-bound and rate-capped across frames (LF11), a
+// removed root stops answering everywhere (LF17), and every queue is capped (LF19, LF21).
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
@@ -51,19 +52,37 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
     sessions = open();
   });
 
-  it("mints a 32-hex session for the first frame and refuses a second live frame (LF4)", () => {
-    const id = sessions.hello("1:1");
-    assert.match(id, /^[a-f0-9]{32}$/);
-    assert.notEqual(sessions.hello("1:1"), id);
-    assert.throws(() => sessions.hello("1:2"), { status: 403 });
+  it("mints a 32-hex session per hello, for the tree's frame and for a file pane's frame alike", async () => {
+    const tree = sessions.hello("1:1");
+    assert.match(tree, /^[a-f0-9]{32}$/);
+    assert.notEqual(sessions.hello("1:1"), tree);
+    const pane = sessions.hello("1:2");
+    assert.equal((await sessions.call(tree, "1:1", { op: "roots" })).ok, true);
+    assert.equal((await sessions.call(pane, "1:2", { op: "roots" })).ok, true);
   });
 
-  it("re-pins to a new frame once the pinned one is gone, dropping the old sessions (LF4)", async () => {
+  it("closes a gone frame's sessions at the next hello and keeps the live frame's", async () => {
     const old = sessions.hello("1:1");
+    const kept = sessions.hello("1:2");
     live.delete("1:1");
-    const fresh = sessions.hello("1:2");
+    sessions.hello("1:2");
     await assert.rejects(sessions.call(old, "1:1", { op: "roots" }), { status: 403 });
-    assert.equal((await sessions.call(fresh, "1:2", { op: "roots" })).ok, true);
+    assert.equal((await sessions.call(kept, "1:2", { op: "roots" })).ok, true);
+  });
+
+  it("serves at most 16 frames at once, and a closed pane frees its place (LF28)", () => {
+    for (let frame = 1; frame <= 16; frame += 1) { live.add(`2:${frame}`); sessions.hello(`2:${frame}`); }
+    live.add("2:17");
+    assert.throws(() => sessions.hello("2:17"), { status: 429 });
+    assert.match(sessions.hello("2:16"), /^[a-f0-9]{32}$/);
+    live.delete("2:1");
+    assert.match(sessions.hello("2:17"), /^[a-f0-9]{32}$/);
+  });
+
+  it("gives one frame at most 4 sessions (LF28)", () => {
+    for (let count = 0; count < 4; count += 1) sessions.hello("1:1");
+    assert.throws(() => sessions.hello("1:1"), { status: 429 });
+    assert.match(sessions.hello("1:2"), /^[a-f0-9]{32}$/);
   });
 
   it("refuses a session used from another frame, and an unknown session (LF4)", async () => {
@@ -125,7 +144,7 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
     assert.ok(sessions.events(two, "1:1", 0).events.some((event) => event.op === "roots"));
   });
 
-  it("opens the picker only with focus, one at a time, at most 3 per 10 s (LF11)", async () => {
+  it("opens the picker only with focus, one at a time, at most 3 per 10 s across every frame (LF11)", async () => {
     let clock = 0;
     const gate = deferred();
     let opened = 0;
@@ -142,8 +161,11 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
     assert.deepEqual(await sessions.call(id, "1:1", { op: "chooseRoot" }), { ok: true, root: null });
     assert.deepEqual(await sessions.call(id, "1:1", { op: "chooseRoot" }), { error: "Interrupted" });
     assert.equal(opened, 3);
+    const pane = sessions.hello("1:2");
+    assert.deepEqual(await sessions.call(pane, "1:2", { op: "chooseRoot" }), { error: "Interrupted" });
+    assert.equal(opened, 3);
     clock = 10_001;
-    assert.deepEqual(await sessions.call(id, "1:1", { op: "chooseRoot" }), { ok: true, root: null });
+    assert.deepEqual(await sessions.call(pane, "1:2", { op: "chooseRoot" }), { ok: true, root: null });
   });
 
   it("adds the chosen folder and tells every session the roots changed", async () => {
@@ -193,8 +215,12 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
     sessions = open({ now: () => clock });
     const first = sessions.hello("1:1");
     await sessions.call(first, "1:1", { op: "watch", root: ID_A, rel: "" });
-    for (let i = 1; i < 64; i += 1) sessions.hello("1:1");
-    assert.throws(() => sessions.hello("1:1"), { status: 429 });
+    for (let frame = 1; frame <= 16; frame += 1) {
+      live.add(`3:${frame}`);
+      for (let count = frame === 1 ? 1 : 0; count < 4; count += 1) sessions.hello(frame === 1 ? "1:1" : `3:${frame}`);
+    }
+    assert.equal(sessions.size(), 64);
+    assert.throws(() => sessions.hello("3:2"), { status: 429 });
     clock = 60_001;
     sessions.sweep();
     assert.equal(sessions.size(), 0);

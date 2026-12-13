@@ -1,7 +1,8 @@
-// The sessions behind app://files/api/fs (groot ADR 0098), read-only this round. One frame key
-// holds every session (LF4: the page can make a second files frame, so "is a files frame" is not
-// enough), roots reach the page by label only (LF25), the folder dialog is focus-bound and
-// rate-capped (LF11), a removed root stops answering everywhere (LF17), every queue is capped
+// The sessions behind app://files/api/fs (groot ADR 0098), read-only this round. A session belongs
+// to the frame that opened it (LF4), and main serves a bounded number of files frames of its own
+// window: the Explorer's tree and one per file pane (ruling 2026-12-13 disk file tabs). Roots
+// reach the page by label only (LF25), the folder dialog is focus-bound and rate-capped across
+// every frame (LF11), a removed root stops answering everywhere (LF17), every queue is capped
 // (LF19, LF21). The ops themselves are the Connector's (fs-ops), copied byte-identical (LF10).
 import { randomBytes } from "node:crypto";
 import * as fsOps from "./.generated/hostfs/fs-ops.mjs";
@@ -14,10 +15,12 @@ import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 // retry. maxEvents 256: past it the queue collapses to one `overflow` and the page rescans every
 // open folder, so a burst costs a full re-list instead of memory. idleMs 60 s: a session with no
 // request and no pending poll for that long loses its watches, so a page frozen by the OS for a
-// minute rescans on wake. picks 3 per 10 s per session: a person choosing folders faster is told
-// Interrupted.
+// minute rescans on wake. picks 3 per 10 s for the whole app: a person choosing folders faster is
+// told Interrupted. maxFrames 16: the tree plus fifteen panes showing a file at once; one more
+// pane gets 429 and says so until another closes. perFrame 4: a frame that reconnects more than
+// three times within idleMs waits for its old sessions to be swept (LF28).
 export const SESSION_LIMITS = Object.freeze({
-  maxSessions: 64, idleMs: 60_000, inFlight: 8, queued: 64, maxEvents: 256, picks: 3, pickWindowMs: 10_000,
+  maxSessions: 64, maxFrames: 16, perFrame: 4, idleMs: 60_000, inFlight: 8, queued: 64, maxEvents: 256, picks: 3, pickWindowMs: 10_000,
 });
 
 /** A refusal the HTTP gate answers with its status (403 or 429), never an op error. */
@@ -60,7 +63,7 @@ export function createFsSessions({
 }) {
   const sessions = new Map();
   const limiter = createLimiter(nodeWide);
-  let pinned = null;
+  let picks = [];
   let dialogOpen = false;
 
   function close(session) {
@@ -94,16 +97,14 @@ export function createFsSessions({
   }
 
   function hello(frameKey) {
-    if (pinned !== frameKey) {
-      if (pinned !== null && isLive(pinned)) throw new GateRefusal(403);
-      for (const session of [...sessions.values()]) close(session);
-      pinned = frameKey;
-    }
     sweep();
-    if (sessions.size >= limits.maxSessions) throw new GateRefusal(429);
+    const held = new Map();
+    for (const session of sessions.values()) held.set(session.frameKey, (held.get(session.frameKey) ?? 0) + 1);
+    if (!held.has(frameKey) && held.size >= limits.maxFrames) throw new GateRefusal(429);
+    if ((held.get(frameKey) ?? 0) >= limits.perFrame || sessions.size >= limits.maxSessions) throw new GateRefusal(429);
     const session = {
       id: newSecret(), frameKey, seen: now(), running: 0, queue: [], events: [], seq: 0,
-      waiters: new Set(), picks: [], watchRoots: new Map(),
+      waiters: new Set(), watchRoots: new Map(),
     };
     session.watches = hub.forSocket((message) => push(session, message));
     sessions.set(session.id, session);
@@ -178,12 +179,12 @@ export function createFsSessions({
   }
 
   // Outside the queue: the dialog waits on a person, and the op deadline must not cut it short.
-  async function choose(session) {
+  async function choose() {
     const at = now();
-    session.picks = session.picks.filter((time) => at - time < limits.pickWindowMs);
-    if (!isFocused() || dialogOpen || session.picks.length >= limits.picks) return { error: "Interrupted" };
+    picks = picks.filter((time) => at - time < limits.pickWindowMs);
+    if (!isFocused() || dialogOpen || picks.length >= limits.picks) return { error: "Interrupted" };
     dialogOpen = true;
-    session.picks.push(at);
+    picks.push(at);
     try {
       const chosen = await chooseFolder();
       if (!chosen) return { ok: true, root: null };
@@ -201,7 +202,7 @@ export function createFsSessions({
   async function call(id, frameKey, request) {
     const session = sessionOf(id, frameKey);
     if (WRITES.has(request.op)) return { error: "ReadOnly" };
-    if (request.op === "chooseRoot") return choose(session);
+    if (request.op === "chooseRoot") return choose();
     if (CONNECTOR_ONLY.has(request.op) || !Object.hasOwn(PERFORM, request.op)) return { error: "Unsupported" };
     if (session.running + session.queue.length >= limits.inFlight + limits.queued) throw new GateRefusal(429);
     return new Promise((resolve) => {

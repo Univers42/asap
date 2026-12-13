@@ -96,7 +96,7 @@ const TERMINAL_PAGE = /^app:\/\/terminal\/index\.html(\?[^#\\]*)?$/;
 // Exact: the view takes no query, so no app page can steer what the frame opens (LF2, ADR 0098).
 const FILES_PAGE = "app://files/index.html";
 
-// filesFrame: main serves app://files (files edition, folders on), so the app may frame its one page.
+// filesFrame: main serves app://files (files edition, folders on), so the app may frame its one page, as the tree and as each file pane.
 function isAllowedSubframeUrl(url, { filesFrame = false } = {}) {
   if (url === FILES_PAGE) return filesFrame;
   // WHY: subframes may only embed remote http(s) pages; frame-src narrows further.

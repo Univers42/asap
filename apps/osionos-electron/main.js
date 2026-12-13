@@ -59,7 +59,7 @@ app.commandLine.appendSwitch("disable-smooth-scrolling");
 // OSIONOS_LOCAL_COMPOSE reads as FULL and gets the stricter settings (fails toward
 // enforcement; its :4000 calls then rely on the bridge's CORS). Escape hatch: set the env.
 const IS_FILES = wantsFilesEdition(process.env, path.join(__dirname, "desktop-config.json"));
-// "This computer" in the Explorer (groot ADR 0098): app://files and its one frame, FILES only (LF22).
+// "This computer" in the Explorer (groot ADR 0098): app://files, framed by the tree and by each file pane, FILES only (LF22).
 const LOCAL_FOLDERS = IS_FILES && wantsLocalFolders(process.env, path.join(__dirname, "desktop-config.json"));
 // The packaged router (build.sh --files), else one next to a dev checkout; absent → no databases.
 const routerBinary = () => [process.resourcesPath, __dirname].filter(Boolean)

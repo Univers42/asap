@@ -1,5 +1,5 @@
 // The gate in front of app://files/api/fs (ADR 0098 LF3): POST only, JSON only, from the files
-// origin and the pinned files frame only, a body capped on the bytes that arrive, no CORS header
+// origin and a files frame of the main window only, a body capped on the bytes that arrive, no CORS header
 // on any answer, and an events long-poll that ends by its deadline or its stream's cancel (U2).
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
