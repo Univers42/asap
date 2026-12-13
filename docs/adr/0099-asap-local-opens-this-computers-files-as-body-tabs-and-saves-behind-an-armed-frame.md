@@ -61,3 +61,28 @@ Ruling: `research/rulings/disk-file-tabs.md`, Amendment D (LF49–LF61).
   that is both default and cancel), so "the default is Keep read-only" rests on Escape alone.
 - What this does not do: a tooltip, toast or menu drawn over a pane still closes the gate until
   the next click in the file. That is LF31 working as ruled, and it costs a click.
+
+## Amendment E (2026-12-13): a row moves inside its root; a row dropped on a pane does not exist
+
+A row dragged in the This computer tree moves into another folder of the same root. A row dragged
+onto a pane was allowed only if a packaged measurement passed, and it did not.
+
+- **Drag data (LF62–LF64).** 0.6.20–0.6.23 wrote the row's folder-relative path into the drag,
+  where any document the drag passed over could read it on a drop. A drag now carries a random
+  token; the tree's own document claims it, for the same root, and only if the frame was armed at
+  the start and at the drop.
+- **Move (LF65–LF67).** A wire op of its own, `move {root, rel, toDir}`: main builds the target as
+  `toDir/basename(rel)`, so a frame cannot rename through it; `rename` and `delete` stay refused.
+  It never overwrites, never leaves the root, refuses `.git`, another open root or workspace folder
+  at either end, a page (`.omd`) or a folder holding one in a workspace root, and a folder past
+  10 000 entries or 2 s of reading. A sensitive destination (`.husky`, `.vscode`,
+  `.github/workflows`) asks in main's box. A move across two disks is refused; it is never done as
+  a copy plus delete. Windows refuses every move this round.
+- **Open tabs (LF68).** A moved file's tab follows it and keeps its unsaved text.
+- **Row onto a pane (LF70–LF73): not built.** Measured on packaged 0.6.23 with one real pointer drag
+  from a tree row to a pane (`test/smoke/disk-drag-probe.mjs`): the tree frame saw dragstart, dragenter, dragover and
+  dragend; the app document saw no event at all. The tree is an out-of-process frame, and the
+  browser gives a drag that started in one process of a window no target in another. No fallback
+  and no synthetic drag.
+- What this does not do: move between two roots, drag to or from the Finder, rename, delete.
+  Recorded in `.out-of-scope/asap-local-cross-root-and-os-file-drag.md`.
