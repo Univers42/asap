@@ -45,13 +45,13 @@ function waitForBanner(port, deadline = Date.now() + 5000) {
   });
 }
 
-function writeConfig(dir, port, authorize) {
+function writeConfig(dir, port, { authorize, sftp }) {
   fs.writeFileSync(path.join(dir, "authorized_keys"), authorize ? fs.readFileSync(path.join(dir, "client_key.pub")) : "", { mode: 0o600 });
   fs.writeFileSync(path.join(dir, "sshd_config"), [
     `Port ${port}`, "ListenAddress 127.0.0.1", `HostKey ${path.join(dir, "host_key")}`,
     `AuthorizedKeysFile ${path.join(dir, "authorized_keys")}`, "PasswordAuthentication no",
     "KbdInteractiveAuthentication no", "UsePAM no", "StrictModes no", `PidFile ${path.join(dir, "sshd.pid")}`,
-    "Subsystem sftp internal-sftp", "",
+    sftp ? "Subsystem sftp internal-sftp" : "", "",
   ].join("\n"));
   // The client config the tests hand to ssh with -F: only this key, never the agent.
   fs.writeFileSync(path.join(dir, "client_config"), [
@@ -60,15 +60,15 @@ function writeConfig(dir, port, authorize) {
 }
 
 /**
- * Start sshd. `authorize: false` leaves the client key out (needs-key); `wrongHostKeyLine` is a
- * second host key sshd does not serve (key-changed).
+ * Start sshd. `authorize: false` leaves the client key out (needs-key); `sftp: false` serves no
+ * sftp subsystem (no-sftp); `wrongHostKeyLine` is a second host key sshd does not serve (key-changed).
  */
-async function startSshd({ authorize = true } = {}) {
+async function startSshd({ authorize = true, sftp = true } = {}) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "asap-sshd-"));
   fs.chmodSync(dir, 0o700);
   for (const name of ["host_key", "other_host_key", "client_key"]) keygen(path.join(dir, name));
   const port = await freePort();
-  writeConfig(dir, port, authorize);
+  writeConfig(dir, port, { authorize, sftp });
   const child = spawn(SSHD, ["-D", "-e", "-f", path.join(dir, "sshd_config")], { stdio: ["ignore", "ignore", "pipe"] });
   let log = "";
   child.stderr.on("data", (d) => { log = (log + d).slice(-8192); });

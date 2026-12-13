@@ -75,11 +75,8 @@ const DEFAULT_TREE = {
   "/r/sub": { kind: "dir" },
 };
 
-/** Streams wired to a client: `toClient` is the server's stdout, `fromClient` its stdin. */
-function startFake(createSftpClient, { handlers = {}, tree = DEFAULT_TREE, limits } = {}) {
-  const toClient = new PassThrough();
-  const fromClient = new PassThrough();
-  const fatals = [];
+/** Answer the requests written to `fromClient` on `toClient`; returns the request log and `send`. */
+function serveFake({ toClient, fromClient, handlers = {}, tree = DEFAULT_TREE }) {
   const requests = [];
   const all = { ...treeHandlers(tree), ...handlers };
   const send = (buf) => { if (!toClient.destroyed && !toClient.writableEnded) toClient.write(buf); };
@@ -93,8 +90,17 @@ function startFake(createSftpClient, { handlers = {}, tree = DEFAULT_TREE, limit
       all[req.op]?.(req, send, toClient);
     }
   });
+  return { requests, send };
+}
+
+/** Streams wired to a client: `toClient` is the server's stdout, `fromClient` its stdin. */
+function startFake(createSftpClient, { handlers, tree, limits } = {}) {
+  const toClient = new PassThrough();
+  const fromClient = new PassThrough();
+  const fatals = [];
+  const { requests, send } = serveFake({ toClient, fromClient, handlers, tree });
   const client = createSftpClient({ input: toClient, output: fromClient, onFatal: (r) => fatals.push(r), limits });
   return { client, fatals, requests, send, toClient, fromClient };
 }
 
-module.exports = { startFake, reply, packet, u32, u64, str, attrs, parseRequest, DEFAULT_TREE };
+module.exports = { startFake, serveFake, reply, packet, u32, u64, str, attrs, parseRequest, DEFAULT_TREE };
