@@ -8,6 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createDatabases, MOUNTS_MAX } = require("../desktop-databases");
+const { isLocalFile } = require("../desktop-sqlite-folder");
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "attach-folder-")));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -146,6 +147,23 @@ describe("attachFolder", () => {
     const { databases, router } = store({ dir });
     assert.equal((await databases.attachFolder()).attached.length, 12);
     assert.equal(router.mostProbesAtOnce, 4);
+  });
+
+  it("skips zero-block files only at or above 4096 bytes on Windows and above 0 bytes elsewhere", () => {
+    const cases = [
+      ["win32", true, 100, 0, true],
+      ["win32", true, 4095, 0, true],
+      ["win32", true, 4096, 0, false],
+      ["win32", true, 8192, 16, true],
+      ["win32", true, 0, 0, true],
+      ["win32", false, 100, 0, false],
+      ["linux", true, 100, 0, false],
+      ["linux", true, 100, 8, true],
+      ["darwin", true, 8192, 0, false],
+    ];
+    for (const [platform, isFile, size, blocks, expected] of cases) {
+      assert.equal(isLocalFile({ isFile: () => isFile, size, blocks }, platform), expected, `${platform} isFile=${isFile} size=${size} blocks=${blocks}`);
+    }
   });
 });
 

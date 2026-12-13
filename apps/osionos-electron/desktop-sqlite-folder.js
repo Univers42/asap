@@ -5,6 +5,7 @@ const path = require("node:path");
 
 const MAGIC = Buffer.from("SQLite format 3\0", "latin1");
 const NAME_MAX = 80;
+const RESIDENT_MAX = 4096;
 
 // WHY the header and not the extension: an empty file opens in SQLite as a blank database the
 // router would then write into, and a .db file is not always SQLite.
@@ -19,21 +20,26 @@ function startsAsSqlite(file) {
   }
 }
 
-// Caveat: "bytes but no blocks" is how a file evicted by iCloud looks, and reading one would stall
-// the main process on its download (own-folder-offer OF9). A fully sparse local file looks the
-// same and is skipped too; Windows reports no block count, so nothing is skipped there.
-function isLocalFile(stat) {
-  return Boolean(stat?.isFile()) && !(stat.size > 0 && stat.blocks === 0);
+// Caveat: "bytes but no blocks" is how an evicted iCloud or OneDrive online-only file looks,
+// and reading one would stall the main process on its download (own-folder-offer OF9). A fully
+// sparse local file looks the same and is skipped too. On Windows, NTFS keeps files under 4096
+// bytes inside the MFT record with zero allocation, so files below that are never skipped and
+// an online-only placeholder that small is read (downloading at most 4 KiB). Not measured on a
+// real OneDrive folder: the placeholder's zero allocation size is from Microsoft's documentation.
+function isLocalFile(stat, platform = process.platform) {
+  if (!stat?.isFile()) return false;
+  if (platform === "win32") return !(stat.size >= RESIDENT_MAX && stat.blocks === 0);
+  return !(stat.size > 0 && stat.blocks === 0);
 }
 
 // [{name, file}] sorted by name: regular files directly in dir (a link is never followed, a
 // subfolder never entered) that start as SQLite. name is the file name cut to 80 characters.
-function sqliteFilesIn(dir) {
+function sqliteFilesIn(dir, platform = process.platform) {
   const real = fs.realpathSync(dir);
   return fs.readdirSync(real, { withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => ({ name: entry.name.slice(0, NAME_MAX), file: path.join(real, entry.name) }))
-    .filter(({ file }) => isLocalFile(fs.lstatSync(file, { throwIfNoEntry: false })) && startsAsSqlite(file))
+    .filter(({ file }) => isLocalFile(fs.lstatSync(file, { throwIfNoEntry: false }), platform) && startsAsSqlite(file))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
