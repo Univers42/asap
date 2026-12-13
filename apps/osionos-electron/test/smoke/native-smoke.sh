@@ -15,7 +15,8 @@ EL="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="${NATIVE_SMOKE_WORK:-${TMPDIR:-/tmp}/asap-native-smoke}"
 OUT="${SMOKE_OUT:-$WORK/out}"
 MODE="${1:-files}"
-FRONTEND=osionos-electron-frontend:files
+# NATIVE_SMOKE_FRONTEND: another renderer image (a branch's build) without retagging :files.
+FRONTEND="${NATIVE_SMOKE_FRONTEND:-osionos-electron-frontend:files}"
 [ -f "$EL/native/.generated/omdCodec.mjs" ] || { echo "FAIL prerequisites — no omd codec: run native/build-codec.mjs"; exit 1; }
 docker image inspect "$FRONTEND" >/dev/null 2>&1 || { echo "FAIL prerequisites — no $FRONTEND image"; exit 1; }
 docker build -q -t asap-native-smoke -f "$EL/test/smoke/native.Dockerfile" "$EL/test/smoke" >/dev/null
