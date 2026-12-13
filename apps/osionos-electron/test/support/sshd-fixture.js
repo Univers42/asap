@@ -45,13 +45,13 @@ function waitForBanner(port, address, deadline = Date.now() + 5000) {
   });
 }
 
-function writeConfig(dir, { port, address, authorize, sftp }) {
+function writeConfig(dir, { port, address, authorize, sftp, logFile }) {
   fs.writeFileSync(path.join(dir, "authorized_keys"), authorize ? fs.readFileSync(path.join(dir, "client_key.pub")) : "", { mode: 0o600 });
   fs.writeFileSync(path.join(dir, "sshd_config"), [
     `Port ${port}`, `ListenAddress ${address}`, `HostKey ${path.join(dir, "host_key")}`,
     `AuthorizedKeysFile ${path.join(dir, "authorized_keys")}`, "PasswordAuthentication no",
     "KbdInteractiveAuthentication no", "UsePAM no", "StrictModes no", `PidFile ${path.join(dir, "sshd.pid")}`,
-    sftp ? "Subsystem sftp internal-sftp" : "", "",
+    sftp ? "Subsystem sftp internal-sftp" : "", logFile ? "LogLevel DEBUG1" : "", "",
   ].join("\n"));
   // The client config the tests hand to ssh with -F: only this key, never the agent.
   fs.writeFileSync(path.join(dir, "client_config"), [
@@ -63,15 +63,16 @@ function writeConfig(dir, { port, address, authorize, sftp }) {
  * Start sshd. `authorize: false` leaves the client key out (needs-key); `sftp: false` serves no
  * sftp subsystem (no-sftp); `wrongHostKeyLine` is a second host key sshd does not serve (key-changed).
  * `address` and `port` put a second sshd on another loopback address at the first one's port, so
- * one machine's two routes reach two different host keys.
+ * one machine's two routes reach two different host keys. `logFile` writes sshd's DEBUG1 log
+ * there instead of stderr, whole, for a caller that must read every line (`log()` keeps 8 KiB).
  */
-async function startSshd({ authorize = true, sftp = true, address = "127.0.0.1", port = null } = {}) {
+async function startSshd({ authorize = true, sftp = true, address = "127.0.0.1", port = null, logFile = null } = {}) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "asap-sshd-"));
   fs.chmodSync(dir, 0o700);
   for (const name of ["host_key", "other_host_key", "client_key"]) keygen(path.join(dir, name));
   const listen = port ?? await freePort(address);
-  writeConfig(dir, { port: listen, address, authorize, sftp });
-  const child = spawn(SSHD, ["-D", "-e", "-f", path.join(dir, "sshd_config")], { stdio: ["ignore", "ignore", "pipe"] });
+  writeConfig(dir, { port: listen, address, authorize, sftp, logFile });
+  const child = spawn(SSHD, ["-D", ...(logFile ? ["-E", logFile] : ["-e"]), "-f", path.join(dir, "sshd_config")], { stdio: ["ignore", "ignore", "pipe"] });
   let log = "";
   child.stderr.on("data", (d) => { log = (log + d).slice(-8192); });
   const exited = new Promise((resolve) => child.once("exit", resolve));
