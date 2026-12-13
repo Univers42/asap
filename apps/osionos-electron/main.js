@@ -6,7 +6,7 @@
 // the background, and provides a window whose chrome is the app's own top bar
 // (its window controls call the preload bridge; macOS keeps the system's buttons).
 // ===========================================================================
-const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain, safeStorage, screen, webFrameMain } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain, safeStorage, screen, webFrameMain, powerMonitor } = require("electron");
 const path = require("node:path");
 const { existsSync, readFileSync } = require("node:fs");
 const crypto = require("node:crypto");
@@ -20,7 +20,7 @@ const { wireWindowKeys } = require("./desktop-keys");
 const { activeProfile, customOrigin, partitionFor, isSameOrigin } = require("./desktop-profiles");
 const { startRemoteProfile, createServerChooser } = require("./desktop-server-window");
 const { createMountsWindow } = require("./desktop-mounts-window");
-const { wantsFilesEdition, startFilesEdition } = require("./desktop-files-edition");
+const { wantsFilesEdition, startFilesEdition, watchMachines } = require("./desktop-files-edition");
 const { wantsLocalFolders, startFilesHost, askOver, trashFolderBox } = require("./desktop-files-host");
 const { titleBarOptions, hasNativeButtons, reportMaximized, reportFullScreen, registerWindowIpc } = require("./desktop-window");
 
@@ -64,7 +64,7 @@ const LOCAL_FOLDERS = IS_FILES && wantsLocalFolders(process.env, path.join(__dir
 // The packaged router (build.sh --files), else one next to a dev checkout; absent → no databases.
 const routerBinary = () => [process.resourcesPath, __dirname].filter(Boolean)
   .map((dir) => path.join(dir, "router-runtime", process.platform === "win32" ? "data-plane-router.exe" : "data-plane-router")).find(existsSync) ?? null;
-const { confirmAttach, confirmProvider, confirmSystem } = require("./desktop-confirms").createConfirms({ dialog, window: () => mainWindow });
+const { confirmAttach, confirmProvider, confirmSystem, confirmRoutes, confirmKey } = require("./desktop-confirms").createConfirms({ dialog, window: () => mainWindow });
 const EDITION = editionOf({ isFiles: IS_FILES, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
 let filesEdition = null, stopFolderGuard = null, filesHost = null, mountsWindow = null;
 const appHome = () => (filesEdition ? filesEdition.homeUrl() : "app://osionos/index.html");
@@ -228,8 +228,9 @@ app.whenReady().then(async () => {
   }
   if (IS_FILES) {
     try {
-      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider, confirmSystem, confirmTrashFolder: (q) => askOver(dialog, mainWindow && !mainWindow.isDestroyed() ? mainWindow : null, trashFolderBox(q)), folderDialogs: require("./desktop-folder-dialogs").folderDialogs({ dialog, window: () => mainWindow }) });
+      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider, confirmSystem, confirmTrashFolder: (q) => askOver(dialog, mainWindow && !mainWindow.isDestroyed() ? mainWindow : null, trashFolderBox(q)), folderDialogs: require("./desktop-folder-dialogs").folderDialogs({ dialog, window: () => mainWindow }), machine: { confirmRoutes, confirmKey, isFocused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) } });
     } catch (e) { dialog.showErrorBox("ASAP could not open its workspace folders", e && e.message ? e.message : String(e)); app.exit(1); return; }
+    if (filesEdition.machines) watchMachines({ machines: filesEdition.machines, powerMonitor, app });
     filesEdition.watchPages((change) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("asap:pages-changed", change); });
     filesEdition.openStores();
     stopFolderGuard = filesEdition.guardFolders(({ dir, host, since }) => dialog.showMessageBox({

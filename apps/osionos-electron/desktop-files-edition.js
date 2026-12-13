@@ -19,18 +19,34 @@ function wantsFilesEdition(env, configFile) {
   try { return JSON.parse(readFileSync(configFile, "utf8")).localStore === "files"; } catch { return false; }
 }
 
+// Caveat: 5 s is MS40's bound on one link's stop, not a measured quit; a link still waiting for its
+// ssh to close past it is quit anyway and left to the next launch's reaper (MS10).
+const MACHINES_QUIT_MS = 5000;
+
+// The machine boxes take their turn in a box limiter of their own; the files host keeps its own
+// instance, so one of each kind can be open at once. The reaper runs before any link (MS10).
+async function startMachines({ load, file, safeStorage, confirmSystem, dataDir, machine }) {
+  const { createBoxLimiter } = await load("hostFsBoxes.mjs");
+  const { SESSION_LIMITS } = await load("hostFsLimits.mjs");
+  const { createMachineRegistry } = await load("machineRegistry.mjs");
+  const { isFocused = () => false, linkOptions = {}, ...boxes } = machine;
+  const inOneBox = createBoxLimiter({ isFocused, now: Date.now, limits: SESSION_LIMITS });
+  const systems = createSystems({ file, safeStorage, confirm: confirmSystem, machine: { ...boxes, inOneBox } });
+  return { systems, machines: await createMachineRegistry({ systems, dataDir, linkOptions }) };
+}
+
 // The router's attach and probe work for the databases store, or null when no binary ships.
-// The systems store (Systems & data P1) lives beside mounts.json and is served only with it.
-async function startRouter({ load, routerBinary, router = null, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs }) {
+// The systems store (Systems & data P1) and the machines live beside mounts.json and are served only with it.
+async function startRouter({ load, routerBinary, router = null, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs, machine }) {
   if (!router && (!routerBinary || !existsSync(routerBinary))) {
-    return { databases: null, serve: null, systems: null, stop: async () => {}, open: async () => ({ locked: false, count: 0 }) };
+    return { databases: null, serve: null, systems: null, machines: null, stop: async () => {}, open: async () => ({ locked: false, count: 0 }) };
   }
   const { createRouterChild } = await load("routerChild.mjs");
   const { createFacadeCore } = await load("dataFacade.mjs");
   const dataDir = path.join(userDataDir, "files-edition");
   const child = router ?? createRouterChild({ binary: routerBinary, dataDir, acceptsUnverifiedSqlServer: trustsLocalSqlServerCertificate });
   const databases = createDatabases({ file: path.join(dataDir, "mounts.json"), safeStorage, router: () => child, reservedPorts: () => [child.port()].filter(Boolean), confirm: confirmAttach, ...folderDialogs });
-  const systems = createSystems({ file: path.join(dataDir, "systems.json"), safeStorage, confirm: confirmSystem });
+  const { systems, machines } = await startMachines({ load, file: path.join(dataDir, "systems.json"), safeStorage, confirmSystem, dataDir, machine });
   const open = async () => {
     let attached;
     try { attached = databases.records(); } catch (e) {
@@ -42,7 +58,8 @@ async function startRouter({ load, routerBinary, router = null, userDataDir, saf
     if (attached.length > 0) await child.setMounts(attached).catch((e) => console.error("[files] database router:", e.message));
     return { locked: false, count: attached.length };
   };
-  return { databases, serve: createFacadeCore({ routerUrl: child.url, key: child.key, mounts: databases.records }), systems, stop: child.stop, open };
+  const stop = async () => { await Promise.all([machines.stopAll(), child.stop()]); };
+  return { databases, serve: createFacadeCore({ routerUrl: child.url, key: child.key, mounts: databases.records }), systems, machines, stop, open };
 }
 
 // Sequence the one keychain read after the window is visible (KA1-KA3), then run launch offers.
@@ -75,7 +92,9 @@ function openAfterWindow({ win, openDatabases, onUnlocked = () => {}, delayMs = 
 // confirmSystem({label, host}) => Promise<boolean> is the owner's yes to a named system (systems-p1 S1).
 // confirmTrashFolder({name, count}) => Promise<boolean> is the owner's yes to trash a page's folder
 // of pages with it in a folder they attached (ADR 0100 LF44).
-async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, routerBinary = null, router = null, safeStorage = null, confirmAttach = async () => false, confirmProvider = async () => false, confirmSystem = async () => false, confirmTrashFolder = async () => false, folderDialogs = {} }) {
+// machine {confirmRoutes, confirmKey, isFocused, linkOptions}: the owner's two yeses to a machine,
+// whether the window may open a box now, and createMachineLink's extra options (machines-ssh MS14).
+async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, routerBinary = null, router = null, safeStorage = null, confirmAttach = async () => false, confirmProvider = async () => false, confirmSystem = async () => false, confirmTrashFolder = async () => false, folderDialogs = {}, machine = {} }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const codec = await load(path.join(".generated", "omdCodec.mjs"));
   const { openRegistry } = await load("localWorkspaces.mjs");
@@ -85,7 +104,7 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
   const { createAiProvider } = await load("aiProvider.mjs");
   const registry = openRegistry({ configPath: path.join(userDataDir, "files-edition", "workspaces.json"), base: path.join(documentsDir, "ASAP"), codec, trash, confirmTrashFolder });
   const session = createLocalSession({ ownerId: registry.ownerId, ownerName: registry.ownerName, workspaces: registry.list });
-  const { databases, serve, systems, stop, open } = await startRouter({ load, routerBinary, router, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs });
+  const { databases, serve, systems, machines, stop, open } = await startRouter({ load, routerBinary, router, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs, machine });
   let opening = null;
   let resolveReady;
   const ready = new Promise((resolve) => { resolveReady = resolve; });
@@ -95,8 +114,9 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
   }).then((result) => { resolveReady(result); return result; }));
   const provider = createAiProvider({ file: path.join(userDataDir, "files-edition", "ai-provider.json"), files: sealedFiles(safeStorage), confirm: confirmProvider });
   return {
-    localApi: createLocalApi({ session, registry, databases, serve, ai: { provider }, systems, viewsFile: path.join(userDataDir, "files-edition", "live-views.json"), whenReady: () => ready }),
+    localApi: createLocalApi({ session, registry, databases, serve, ai: { provider }, systems, machines, viewsFile: path.join(userDataDir, "files-edition", "live-views.json"), whenReady: () => ready }),
     databases,
+    machines,
     openDatabases,
     whenReady: () => ready,
     stop,
@@ -119,4 +139,25 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
   };
 }
 
-module.exports = { wantsFilesEdition, startFilesEdition, openAfterWindow };
+// A machine asleep with the laptop is pinged on wake (MS13), and every machine's ssh is stopped
+// before the app quits: before-quit is held once, for at most quitBudgetMs (MS10, MS40).
+function watchMachines({ machines, powerMonitor, app, quitBudgetMs = MACHINES_QUIT_MS }) {
+  const log = (e) => console.error("[machines]", e?.message ?? e);
+  powerMonitor.on("resume", () => { machines.resumeAll().catch(log); });
+  let stopping = null;
+  let stopped = false;
+  app.on("before-quit", (event) => {
+    if (stopped) return;
+    event.preventDefault();
+    if (stopping) return;
+    let timer;
+    const budget = new Promise((resolve) => { timer = setTimeout(resolve, quitBudgetMs); });
+    stopping = Promise.race([machines.stopAll().catch(log), budget]).then(() => {
+      clearTimeout(timer);
+      stopped = true;
+      app.quit();
+    });
+  });
+}
+
+module.exports = { wantsFilesEdition, startFilesEdition, openAfterWindow, watchMachines };

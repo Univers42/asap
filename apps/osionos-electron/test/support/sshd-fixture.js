@@ -1,6 +1,6 @@
 "use strict";
-// A private sshd of the current user on 127.0.0.1 for the machine tests: its own host keys, client
-// key and authorized_keys in a temp tree, never the real ~/.ssh and never the system sshd. The
+// A private sshd of the current user on a loopback address for the machine tests: its own host
+// keys, client key and authorized_keys in a temp tree, never the real ~/.ssh nor the system sshd. The
 // client side is pointed at the temp tree through an `ssh -F` config the test passes as extra args,
 // because ssh reads ~/.ssh/config from the passwd entry, not from $HOME (probed: HOME=<tmp> ssh -G
 // still printed the real config's port).
@@ -20,11 +20,11 @@ function sshdSkipReason() {
   return null;
 }
 
-function freePort() {
+function freePort(address) {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => resolve(port)); });
+    server.listen(0, address, () => { const { port } = server.address(); server.close(() => resolve(port)); });
   });
 }
 
@@ -33,10 +33,10 @@ const pubLine = (file) => fs.readFileSync(`${file}.pub`, "utf8").trim().split(/\
 
 // Caveat: readiness is "the banner arrived", polled every 50 ms for 5 s; a host so loaded that
 // sshd needs longer fails the fixture (a false failure, never a false pass).
-function waitForBanner(port, deadline = Date.now() + 5000) {
+function waitForBanner(port, address, deadline = Date.now() + 5000) {
   return new Promise((resolve, reject) => {
     const attempt = () => {
-      const socket = net.connect(port, "127.0.0.1");
+      const socket = net.connect(port, address);
       socket.once("data", (d) => { socket.destroy(); if (String(d).startsWith("SSH-2.0")) resolve(); else retry(); });
       socket.once("error", () => { socket.destroy(); retry(); });
     };
@@ -45,10 +45,10 @@ function waitForBanner(port, deadline = Date.now() + 5000) {
   });
 }
 
-function writeConfig(dir, port, { authorize, sftp }) {
+function writeConfig(dir, { port, address, authorize, sftp }) {
   fs.writeFileSync(path.join(dir, "authorized_keys"), authorize ? fs.readFileSync(path.join(dir, "client_key.pub")) : "", { mode: 0o600 });
   fs.writeFileSync(path.join(dir, "sshd_config"), [
-    `Port ${port}`, "ListenAddress 127.0.0.1", `HostKey ${path.join(dir, "host_key")}`,
+    `Port ${port}`, `ListenAddress ${address}`, `HostKey ${path.join(dir, "host_key")}`,
     `AuthorizedKeysFile ${path.join(dir, "authorized_keys")}`, "PasswordAuthentication no",
     "KbdInteractiveAuthentication no", "UsePAM no", "StrictModes no", `PidFile ${path.join(dir, "sshd.pid")}`,
     sftp ? "Subsystem sftp internal-sftp" : "", "",
@@ -62,13 +62,15 @@ function writeConfig(dir, port, { authorize, sftp }) {
 /**
  * Start sshd. `authorize: false` leaves the client key out (needs-key); `sftp: false` serves no
  * sftp subsystem (no-sftp); `wrongHostKeyLine` is a second host key sshd does not serve (key-changed).
+ * `address` and `port` put a second sshd on another loopback address at the first one's port, so
+ * one machine's two routes reach two different host keys.
  */
-async function startSshd({ authorize = true, sftp = true } = {}) {
+async function startSshd({ authorize = true, sftp = true, address = "127.0.0.1", port = null } = {}) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "asap-sshd-"));
   fs.chmodSync(dir, 0o700);
   for (const name of ["host_key", "other_host_key", "client_key"]) keygen(path.join(dir, name));
-  const port = await freePort();
-  writeConfig(dir, port, { authorize, sftp });
+  const listen = port ?? await freePort(address);
+  writeConfig(dir, { port: listen, address, authorize, sftp });
   const child = spawn(SSHD, ["-D", "-e", "-f", path.join(dir, "sshd_config")], { stdio: ["ignore", "ignore", "pipe"] });
   let log = "";
   child.stderr.on("data", (d) => { log = (log + d).slice(-8192); });
@@ -78,13 +80,13 @@ async function startSshd({ authorize = true, sftp = true } = {}) {
     fs.rmSync(dir, { recursive: true, force: true });
   };
   try {
-    await waitForBanner(port);
+    await waitForBanner(listen, address);
   } catch (error) {
     await stop();
     throw new Error(`${error.message}: ${log}`);
   }
   return {
-    port, dir, stop,
+    port: listen, address, dir, stop,
     hostKeyLine: pubLine(path.join(dir, "host_key")),
     wrongHostKeyLine: pubLine(path.join(dir, "other_host_key")),
     clientKey: path.join(dir, "client_key"),
