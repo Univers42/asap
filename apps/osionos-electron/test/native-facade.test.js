@@ -83,6 +83,66 @@ describe("createFacadeCore", () => {
 
   it("answers 503 while no router runs", async () => {
     const idle = (await import(pathToFileURL(path.join(__dirname, "..", "native", "dataFacade.mjs")).href)).createFacadeCore({ routerUrl: () => null, key: KEY, mounts: () => MOUNTS });
-    assert.equal((await idle("GET", `/${ID}/schema`, async () => ({}))).status, 503);
+    const r = await idle("GET", `/${ID}/schema`, async () => ({}));
+    const body = await r.json();
+    assert.equal(r.status, 503);
+    assert.equal(body.error, "engine_unavailable");
+    assert.equal(body.reason, "router_down");
+    assert.equal(body.message, "The local database router is not answering.");
+  });
+});
+
+describe("createFacadeCore timeout classification", () => {
+  const PG_ID = "0b6f1c2a-4c1e-4f7e-9a3b-333333333333";
+  const MIXED_MOUNTS = [
+    { id: ID, engine: "sqlite", label: "Notes", dsn: "/Users/me/Documents/secret-path.db" },
+    { id: PG_ID, engine: "postgresql", label: "Warehouse", dsn: "postgres://user:pass@localhost/db" },
+  ];
+  let hang;
+  let hangUrl;
+  let createFacadeCore;
+
+  before(async () => {
+    hang = http.createServer(() => {});
+    const port = await new Promise((resolve) => hang.listen(0, "127.0.0.1", () => resolve(hang.address().port)));
+    hangUrl = `http://127.0.0.1:${port}`;
+    ({ createFacadeCore } = await import(pathToFileURL(path.join(__dirname, "..", "native", "dataFacade.mjs")).href));
+  });
+  after(() => { hang.closeAllConnections(); hang.close(); });
+
+  it("reports router_down when no router URL is set", async () => {
+    const facade = createFacadeCore({ routerUrl: () => null, key: KEY, mounts: () => MIXED_MOUNTS, timeoutMs: 50, platform: "darwin" });
+    const r = await facade("GET", `/${ID}/schema`, async () => ({}));
+    const body = await r.json();
+    assert.equal(r.status, 503);
+    assert.equal(body.reason, "router_down");
+    assert.ok(!JSON.stringify(body).includes("secret-path"));
+  });
+
+  it("reports permission_wait when a sqlite mount times out on darwin", async () => {
+    const facade = createFacadeCore({ routerUrl: hangUrl, key: KEY, mounts: () => MIXED_MOUNTS, timeoutMs: 50, platform: "darwin" });
+    const r = await facade("POST", `/${ID}/tables/notes`, async () => ({ op: "select" }));
+    const body = await r.json();
+    assert.equal(r.status, 503);
+    assert.equal(body.reason, "permission_wait");
+    assert.match(body.message, /Files and Folders/);
+    assert.ok(!JSON.stringify(body).includes("secret-path"));
+  });
+
+  it("reports timeout for non-darwin sqlite or non-sqlite mounts", async () => {
+    const linuxFacade = createFacadeCore({ routerUrl: hangUrl, key: KEY, mounts: () => MIXED_MOUNTS, timeoutMs: 50, platform: "linux" });
+    const rLinux = await linuxFacade("GET", `/${ID}/changes`, async () => ({}));
+    const bodyLinux = await rLinux.json();
+    assert.equal(rLinux.status, 503);
+    assert.equal(bodyLinux.reason, "timeout");
+    assert.equal(bodyLinux.message, "The database did not answer within 0.05 seconds.");
+    assert.ok(!JSON.stringify(bodyLinux).includes("secret-path"));
+
+    const darwinFacade = createFacadeCore({ routerUrl: hangUrl, key: KEY, mounts: () => MIXED_MOUNTS, timeoutMs: 50, platform: "darwin" });
+    const rPg = await darwinFacade("POST", `/${PG_ID}/schema/ddl`, async () => ({ op: "add_column" }));
+    const bodyPg = await rPg.json();
+    assert.equal(rPg.status, 503);
+    assert.equal(bodyPg.reason, "timeout");
+    assert.ok(!JSON.stringify(bodyPg).includes("postgres://"));
   });
 });

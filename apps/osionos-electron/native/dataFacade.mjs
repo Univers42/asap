@@ -22,19 +22,30 @@ const json = (status, body) => new Response(JSON.stringify(body), { status, head
 // (method, path, readBody) => Response. routerUrl: the router's loopback origin,
 // or a function giving it (null while no router runs). key: what the router verifies.
 // mounts(): the attached databases [{id, engine, label}].
-export function createFacadeCore({ routerUrl, key, mounts }) {
+export function createFacadeCore({ routerUrl, key, mounts, timeoutMs = 30000, platform = process.platform }) {
   const origin = typeof routerUrl === "function" ? routerUrl : () => routerUrl;
-  const forward = async (method, path, body) => {
+  // Caveat: a SQLite timeout on macOS is read as a pending permission window because that is the
+  // measured cause; a file on a stalled network volume or a query longer than the timeout gets
+  // the same text, hence "may be".
+  const unavailable = (error, id) => {
+    if (error?.name !== "TimeoutError") return json(503, { error: "engine_unavailable", reason: "router_down", message: "The local database router is not answering." });
+    const mount = id ? mounts().find((m) => m.id === id) : null;
+    if (platform === "darwin" && mount?.engine === "sqlite") {
+      return json(503, { error: "engine_unavailable", reason: "permission_wait", message: "macOS may be waiting for you to allow ASAP to read this folder. Answer its permission window, or allow ASAP under System Settings → Privacy & Security → Files and Folders, then retry." });
+    }
+    return json(503, { error: "engine_unavailable", reason: "timeout", message: `The database did not answer within ${timeoutMs / 1000} seconds.` });
+  };
+  const forward = async (method, path, body, id) => {
     const base = origin();
     let upstream;
     try {
       if (!base) throw new Error("no router");
       upstream = await fetch(`${base}${path}`, {
         method, headers: { "Content-Type": "application/json", "X-Baas-Api-Key": key },
-        body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30000),
+        body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
       });
-    } catch {
-      return json(503, { error: "engine_unavailable", message: "The local database router is not answering." });
+    } catch (error) {
+      return unavailable(error, id);
     }
     return new Response(await upstream.arrayBuffer(), { status: upstream.status, headers: { "Content-Type": upstream.headers.get("content-type") || "application/json" } });
   };
@@ -48,7 +59,7 @@ export function createFacadeCore({ routerUrl, key, mounts }) {
     return (Array.isArray(engines) ? engines : []).find((e) => e.engine === engine)?.capabilities ?? null;
   };
   const schemaWithCapabilities = async (id) => {
-    const answer = await forward("POST", "/data/v1/schema", { dbId: id });
+    const answer = await forward("POST", "/data/v1/schema", { dbId: id }, id);
     if (!answer.ok) return answer;
     const schema = await answer.json();
     if (schema.capabilities) return json(200, schema);
@@ -65,12 +76,12 @@ export function createFacadeCore({ routerUrl, key, mounts }) {
     schema: ([id]) => schemaWithCapabilities(id),
     query: async ([id, table], readBody) => {
       const { resource: _resource, ...operation } = await readBody();
-      return forward("POST", "/data/v1/query", { dbId: id, operation: { ...operation, resource: decodeURIComponent(table) } });
+      return forward("POST", "/data/v1/query", { dbId: id, operation: { ...operation, resource: decodeURIComponent(table) } }, id);
     },
     // A token that differs once the database file was written since the last ask (SQLite only;
     // the router refuses the op elsewhere). The page polls it to reload a table changed outside.
-    changes: ([id]) => forward("POST", "/data/v1/query", { dbId: id, operation: { op: "changes" } }),
-    ddl: async ([id], readBody) => forward("POST", "/data/v1/schema/ddl", { dbId: id, ddl: await readBody() }),
+    changes: ([id]) => forward("POST", "/data/v1/query", { dbId: id, operation: { op: "changes" } }, id),
+    ddl: async ([id], readBody) => forward("POST", "/data/v1/schema/ddl", { dbId: id, ddl: await readBody() }, id),
     graph: async (_m, readBody) => forward("POST", "/data/v1/graph/overview", await readBody()),
     // ponytail: no automation store locally; an empty rule list, add one when automations ship locally.
     automationsGet: () => json(200, { rules: [] }),
