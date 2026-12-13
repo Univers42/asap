@@ -132,7 +132,7 @@ it("the script raises a 1024 soft limit to 4096 before it execs (ND10)", { skip:
     const rawHard = spawnSync("/bin/sh", ["-c", "ulimit -Hn"], { encoding: "utf8" }).stdout.trim();
     const hard = rawHard === "unlimited" ? Infinity : Number(rawHard);
     if (!(hard >= 4096)) return assert.fail(`this machine's hard limit ${rawHard} is under 4096`);
-    const parent = 'ulimit -Sn 1024; echo "parent: $(ulimit -Sn)" >&2; exec /bin/sh -c "$1" /bin/true';
+    const parent = 'ulimit -Sn 1024; echo "parent: $(ulimit -Sn)" >&2; exec /bin/sh -c "$1" /usr/bin/true';
     const run = spawnSync("/bin/sh", ["-c", parent, "sh", ROUTER_SCRIPT], { encoding: "utf8", timeout: 5000 });
     assert.equal(run.status, 0);
     assert.match(run.stderr, /parent: 1024\nrouter fd limit: 4096\n/);
