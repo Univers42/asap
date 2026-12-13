@@ -149,6 +149,18 @@ describe("/api/databases on the files edition (contract)", () => {
     assert.equal((await api(new Request("app://osionos/api/databases"))).status, 401);
   });
 
+  it("answers 404 not_found for an unknown database id on DELETE, POST test, and GET probe", async () => {
+    const { createLocalApi } = await import(pathToFileURL(path.join(__dirname, "..", "native", "localApi.mjs")).href);
+    const { databases } = store();
+    const api = createLocalApi({ session: { verify: (h) => h === "Bearer t" }, registry: { stores: () => [] }, databases, serve: async () => new Response("{}", { status: 200 }) });
+    const missing = "00000000-0000-4000-8000-000000000000";
+    for (const [method, p] of [["DELETE", `/api/databases/${missing}`], ["POST", `/api/databases/${missing}/test`], ["GET", `/api/databases/${missing}/probe`]]) {
+      const res = await api(new Request(`app://osionos${p}`, { method, headers: { authorization: "Bearer t" } }));
+      assert.equal(res.status, 404, `${method} ${p}`);
+      assert.equal((await res.json()).error, "not_found", `${method} ${p}`);
+    }
+  });
+
   it("writes nothing to mounts.json on attach, attachFolder, offerFolder or detach while locked, and loadMounts throws (KA5)", async () => {
     const file = path.join(dir, "locked-mounts.json");
     const dbFile = path.join(dir, "locked-sample.db");

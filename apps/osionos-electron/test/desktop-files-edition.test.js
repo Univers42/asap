@@ -283,3 +283,17 @@ describe("openAfterWindow", () => {
     assert.equal(unlocked, 0);
   });
 });
+
+describe("main.js quit wiring", () => {
+  // Caveat: reads main.js as text without running Electron; a handler registered dynamically would pass unseen.
+  it("stops filesHost, filesEdition, folder guard and shortcuts on will-quit, not before-quit", () => {
+    const main = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
+    const willQuit = main.match(/app\.on\("will-quit",\s*\(\)\s*=>\s*\{([\s\S]*?)\n\}\);/);
+    assert.ok(willQuit, "expected app.on(\"will-quit\", ...) in main.js");
+    for (const token of ["globalShortcut.unregisterAll()", "stopFolderGuard()", "filesHost.stop()", "filesEdition.stop()"]) {
+      assert.ok(willQuit[1].includes(token), `expected ${token} inside will-quit`);
+    }
+    const beforeQuit = main.match(/app\.on\("before-quit",\s*\(\)\s*=>\s*\{([\s\S]*?)\n\}\);/);
+    if (beforeQuit) assert.doesNotMatch(beforeQuit[1], /filesHost|filesEdition|stopFolderGuard/);
+  });
+});

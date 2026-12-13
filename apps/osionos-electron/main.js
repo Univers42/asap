@@ -284,7 +284,7 @@ app.whenReady().then(async () => {
 });
 
 // Stop the files edition (watchers, folder locks, the router child) on exit.
-app.on("before-quit", () => {
+app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   if (stopFolderGuard) { stopFolderGuard(); stopFolderGuard = null; }
   if (filesHost) { filesHost.stop(); filesHost = null; }

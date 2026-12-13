@@ -58,17 +58,17 @@ export function databaseRoutes({ databases, serve, readBody, systems = null }) {
       } catch (e) { return failed(e); }
     },
     "DELETE /api/databases/:id": async (req, url, id) => {
-      try { known(id); await databases.detach(id); } catch (e) { return failed(e); }
+      known(id);
+      try { await databases.detach(id); } catch (e) { return failed(e); }
       return json(200, { ok: true });
     },
     "POST /api/databases/:id/test": async (req, url, id) => {
-      try { known(id); return json(200, await databases.probe(id)); } catch (e) { return failed(e); }
+      known(id);
+      try { return json(200, await databases.probe(id)); } catch (e) { return failed(e); }
     },
     // The desktop router runs no connection probe (server version, TLS posture): say so, so the
     // page stops asking on every table open and the console stays clean.
-    "GET /api/databases/:id/probe": (req, url, id) => {
-      try { known(id); return json(200, { available: false }); } catch (e) { return failed(e); }
-    },
+    "GET /api/databases/:id/probe": (req, url, id) => { known(id); return json(200, { available: false }); },
     "GET /api/databases/:id/descriptor": (req, url, id) => viaFacade("GET", `/mounts/${id}/descriptor`)(req),
     "GET /api/databases/:id/schema": (req, url, id) => viaFacade("GET", `/${id}/schema`)(req),
     "GET /api/databases/:id/changes": (req, url, id) => viaFacade("GET", `/${id}/changes`)(req),
