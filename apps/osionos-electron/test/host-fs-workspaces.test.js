@@ -88,11 +88,23 @@ describe("folder-as-workspace ops (ADR 0100)", { skip: process.platform === "win
     assert.equal(w.settings.rootId, ROOT);
   });
 
+  it("LF40 a yes tells every session the roots changed", async () => {
+    const other = sessions.hello("1:2");
+    await call({ op: "asWorkspace", root: ROOT });
+    assert.ok(sessions.events(other, "1:2", 0).events.some((event) => event.op === "roots"));
+  });
+
+  it("LF40 a no leaves the roots as they were, with no roots event", async () => {
+    answer = () => false;
+    await call({ op: "asWorkspace", root: ROOT });
+    assert.equal(sessions.events(id, "1:1", 0).events.some((event) => event.op === "roots"), false);
+  });
+
   for (const [why, no] of [["response 0", () => false], ["Escape", () => undefined]]) {
     it(`LF40 ${why} attaches nothing and leaves workspaces.json byte-identical`, async () => {
       answer = no;
       const before = config();
-      assert.deepEqual(await call({ op: "asWorkspace", root: ROOT }), { ok: true, workspaceId: null });
+      assert.deepEqual(await call({ op: "asWorkspace", root: ROOT }), { ok: true, workspaceId: null, refused: "declined" });
       assert.equal(config(), before);
       assert.equal(registry.list().some((w) => w.settings.external), false);
     });
@@ -103,7 +115,7 @@ describe("folder-as-workspace ops (ADR 0100)", { skip: process.platform === "win
     sessions = open({ confirmEdits: () => edits.promise });
     id = sessions.hello("1:1");
     const pending = call({ op: "allowEdits", root: ROOT });
-    assert.deepEqual(await call({ op: "asWorkspace", root: ROOT }), { error: "Interrupted" });
+    assert.deepEqual(await call({ op: "asWorkspace", root: ROOT }), { ok: true, workspaceId: null, refused: "busy" });
     assert.deepEqual(asked, []);
     edits.resolve(false);
     await pending;
@@ -115,10 +127,27 @@ describe("folder-as-workspace ops (ADR 0100)", { skip: process.platform === "win
     assert.equal(asked.length, 1);
   });
 
-  it("LF40 refuses with a readable reason on an overlap (LF39), before any box", async () => {
-    roots.refusals.set(ROOT, "a workspace");
-    assert.deepEqual(await call({ op: "asWorkspace", root: ROOT }), { error: "PermissionDenied", reason: "a workspace" });
-    assert.deepEqual(asked, []);
+  for (const [reason, refused] of [["a workspace", "overlap"], ["ASAP's own folder", "overlap"], ["a system folder", "unavailable"], ["another root", "unavailable"], ["not a served folder", "unavailable"]]) {
+    it(`LF40 answers "${reason}" as refused "${refused}", before any box`, async () => {
+      roots.refusals.set(ROOT, reason);
+      assert.deepEqual(await call({ op: "asWorkspace", root: ROOT }), { ok: true, workspaceId: null, refused });
+      assert.deepEqual(asked, []);
+    });
+  }
+
+  it("LF39 answers the registry's own overlap as refused overlap, and records nothing", async () => {
+    roots.map.set(OTHER, path.join(dir, "sub"));
+    await call({ op: "asWorkspace", root: OTHER });
+    const before = config();
+    assert.deepEqual(await call({ op: "asWorkspace", root: ROOT }), { ok: true, workspaceId: null, refused: "overlap" });
+    assert.equal(config(), before);
+  });
+
+  it("LF40 answers unavailable for a root that is gone and in an edition with no workspaces", async () => {
+    assert.deepEqual(await call({ op: "asWorkspace", root: OTHER }), { ok: true, workspaceId: null, refused: "unavailable" });
+    sessions = open({ workspaces: null });
+    id = sessions.hello("1:1");
+    assert.deepEqual(await call({ op: "asWorkspace", root: ROOT }), { ok: true, workspaceId: null, refused: "unavailable" });
   });
 
   it("LF40 refuses a folder past the LF41 caps with the counts, and records nothing", async () => {
@@ -129,8 +158,8 @@ describe("folder-as-workspace ops (ADR 0100)", { skip: process.platform === "win
     }
     const before = config();
     const reply = await call({ op: "asWorkspace", root: ROOT });
-    assert.equal(reply.error, "PermissionDenied");
-    assert.match(reply.reason, /50000 entries/);
+    assert.deepEqual({ ...reply, counts: undefined }, { ok: true, workspaceId: null, refused: "too_large", counts: undefined });
+    assert.ok(reply.counts.entries > 50000, JSON.stringify(reply.counts));
     assert.equal(config(), before);
   });
 

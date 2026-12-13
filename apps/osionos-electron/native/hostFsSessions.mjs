@@ -38,7 +38,6 @@ export function createFsSessions({
   const limiter = createLimiter(nodeWide);
   const oneSavePerFile = createKeyedQueue();
   const inOneBox = createBoxLimiter({ isFocused, now, limits });
-  const spaces = createWorkspaceOps({ roots, workspaces, confirmWorkspace, inOneBox });
 
   function close(session) {
     sessions.delete(session.id);
@@ -62,6 +61,7 @@ export function createFsSessions({
   }
 
   const broadcast = (message) => { for (const session of sessions.values()) push(session, message); };
+  const spaces = createWorkspaceOps({ roots, workspaces, confirmWorkspace, inOneBox, broadcast });
 
   function sweep() {
     const cutoff = now() - limits.idleMs;
