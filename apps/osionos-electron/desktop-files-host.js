@@ -10,6 +10,7 @@ const path = require("node:path");
 const { readFileSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
 const { isFilesPage } = require("./desktop-guards");
+const { sealedFiles } = require("./desktop-seal");
 
 const FRAME_HEADER = "x-asap-frame";
 const FILES_API = "app://files/api/fs";
@@ -91,9 +92,31 @@ const trashFolderBox = ({ name, count }) => ({
   detail: `It holds ${count} ${count === 1 ? "page" : "pages"}. You can restore it from the Trash.`,
 });
 
+// MS22: the folder is named as the page shows it, never by its remote path; the machine by its label.
+const showBox = ({ label, machine }) => ({
+  buttons: ["Cancel", "Show"],
+  message: `Show “${label}” of “${machine}” in the Explorer?`,
+  detail: "ASAP will be able to read files in that folder on that machine. Nothing there can be changed.",
+});
+
+// The machines' side of the Explorer (MS18, MS19): only with the files edition's machine registry.
+// The two root stores check each other so one id names one kind.
+async function machineSide({ load, userDataDir, registry, systems, safeStorage, rootIds, confirmShow }) {
+  if (!registry) return { machines: null, isTaken: () => false };
+  const { openMachineRoots } = await load("machineRoots.mjs");
+  const { createMachineFs } = await load("hostFsMachines.mjs");
+  const store = openMachineRoots({
+    file: path.join(userDataDir, "files-edition", "machine-folders.json"),
+    files: sealedFiles(safeStorage),
+    isTaken: async (id) => (await rootIds()).includes(id),
+  });
+  return { machines: createMachineFs({ registry, systems, store, confirmShow }), isTaken: (id) => store.has(id) };
+}
+
 // window() is the app's BrowserWindow or null; workspaceDirs() lists the workspace folders (LF14).
 // workspaces is the files edition's registry, so a root can open as a workspace (LF40, LF45, LF46).
-async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, session, webFrameMain, dialog, window, log = console.error }) {
+// registry and systems are its machines and stored systems, null when it has none.
+async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, session, webFrameMain, dialog, window, log = console.error }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const { openHostRoots } = await load("hostRoots.mjs");
   const { createFsSessions } = await load("hostFsSessions.mjs");
@@ -107,9 +130,14 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
     const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
     return canceled || filePaths.length === 0 ? null : filePaths[0];
   };
-  const roots = openHostRoots({ userData: userDataDir, home, appPaths, asapDir, workspaceDirs });
+  let roots = null;
+  const side = await machineSide({
+    load, userDataDir, registry, systems, safeStorage, rootIds: () => roots.ids(),
+    confirmShow: (box) => askOver(dialog, live(), showBox(box)),
+  });
+  roots = openHostRoots({ userData: userDataDir, home, appPaths, asapDir, workspaceDirs, isTaken: side.isTaken });
   const sessions = createFsSessions({
-    roots, chooseFolder, workspaces,
+    roots, chooseFolder, workspaces, machines: side.machines,
     confirmWorkspace: (root) => askOver(dialog, live(), workspaceBox(root)),
     confirmEdits: (root) => askOver(dialog, live(), editsBox(root)),
     confirmSensitive: (file) => askOver(dialog, live(), sensitiveBox(file)),
@@ -133,4 +161,4 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   };
 }
 
-module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, sensitiveBox, workspaceBox, trashFolderBox, startFilesHost };
+module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox, startFilesHost };
