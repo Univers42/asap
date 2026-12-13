@@ -23,6 +23,7 @@ async function signedIn(routerBinary, confirmSystem) {
   const root = fs.mkdtempSync(path.join(dir, "run-"));
   const userDataDir = path.join(root, "data");
   const edition = await startFilesEdition({ nativeDir: path.join(__dirname, "..", "native"), userDataDir, documentsDir: path.join(root, "docs"), trash: async () => {}, routerBinary, safeStorage: keychain, confirmSystem });
+  await edition.openDatabases();
   const send = (method, p, headers, body) => edition.localApi(new Request(`app://osionos${p}`, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }));
   const handoff = new URL(edition.homeUrl()).hash.replace("#bridge_token=", "");
   const { session } = await (await send("POST", "/api/auth/bridge/consume", {}, { token: handoff })).json();

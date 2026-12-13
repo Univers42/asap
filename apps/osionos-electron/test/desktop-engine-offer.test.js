@@ -201,4 +201,14 @@ describe("the attach window", () => {
     assert.deepEqual(block.match(/getElementById\("(\w+)"\)/g), ['getElementById("host")', 'getElementById("port")']);
     assert.doesNotMatch(block, /user|password|database|innerHTML/);
   });
+
+  it("mounts:list while locked answers locked: true with an empty list instead of rejecting", async () => {
+    const loaded = loadWindow();
+    const databases = { list: () => { throw Object.assign(new Error("The keychain did not open ASAP's saved databases. Quit ASAP, open it again and choose Allow."), { code: "KEYCHAIN_LOCKED", status: 503 }); } };
+    loaded.createMountsWindow({ databases }).open();
+    const res = await list(loaded);
+    assert.equal(res.locked, true);
+    assert.deepEqual(res.mounts, []);
+    assert.match(res.message, /Quit ASAP/);
+  });
 });

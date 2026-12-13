@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createDatabases, probeClass } = require("../desktop-databases");
-const { fieldsFromDsn } = require("../desktop-mounts");
+const { fieldsFromDsn, loadMounts, saveMounts } = require("../desktop-mounts");
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "databases-"));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -147,5 +147,31 @@ describe("/api/databases on the files edition (contract)", () => {
     assert.equal((await call("DELETE", `/api/databases/${id}`)).status, 200);
     assert.equal((await call("GET", "/api/capabilities")).body.capabilities.h6Attach, true);
     assert.equal((await api(new Request("app://osionos/api/databases"))).status, 401);
+  });
+
+  it("writes nothing to mounts.json on attach, attachFolder, offerFolder or detach while locked, and loadMounts throws (KA5)", async () => {
+    const file = path.join(dir, "locked-mounts.json");
+    const dbFile = path.join(dir, "locked-sample.db");
+    fs.writeFileSync(dbFile, "");
+    const keychain = {
+      isEncryptionAvailable: () => true,
+      getSelectedStorageBackend: () => "keychain",
+      encryptString: (t) => Buffer.from(`enc(${t})`),
+      decryptString: (b) => b.toString().replace(/^enc\((.*)\)$/s, "$1"),
+    };
+    const id = "5b2f3c1e-0000-4000-8000-000000000042";
+    saveMounts(file, [{ id, engine: "sqlite", label: "Sample", dsn: dbFile }], keychain);
+    const before = fs.readFileSync(file);
+    const locked = { ...keychain, decryptString: () => { throw new Error("denied"); } };
+    assert.throws(() => loadMounts(file, locked), { code: "KEYCHAIN_LOCKED", status: 503 });
+    const databases = createDatabases({
+      file, safeStorage: locked, router: () => fakeRouter(),
+      confirm: async () => true, chooseFolder: async () => dir, confirmFolder: async () => true,
+    });
+    await assert.rejects(databases.attach({ id: "5b2f3c1e-0000-4000-8000-000000000043", label: "Two", engine: "sqlite", file: dbFile }), { code: "KEYCHAIN_LOCKED" });
+    await assert.rejects(databases.attachFolder(), { code: "KEYCHAIN_LOCKED" });
+    await assert.rejects(databases.offerFolder(dir, async () => "attach"), { code: "KEYCHAIN_LOCKED" });
+    await assert.rejects(databases.detach(id), { code: "KEYCHAIN_LOCKED" });
+    assert.deepEqual(fs.readFileSync(file), before);
   });
 });

@@ -7,6 +7,9 @@ import { databaseRoutes } from "./localDatabases.mjs";
 import { systemRoutes } from "./localSystems.mjs";
 import { aiRoutes } from "./localAi.mjs";
 import { liveViewRoutes } from "./liveViews.mjs";
+import seal from "../desktop-seal.js";
+
+const { LOCKED_MESSAGE } = seal;
 
 const MAX_BODY = 32 * 1024 * 1024;
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -69,7 +72,7 @@ const patternOf = (route) => new RegExp(`^${route.replace(/:[^/]+/g, "([^/]+)")}
 // dataFacade.mjs); absent where no router ships, and then /api/databases is not served.
 // ai: { provider } from aiProvider.mjs (ADR 0094); absent, /api/ai/local/* is not served.
 // systems: the store desktop-systems.js makes (Systems & data P1); served only beside databases.
-export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, systems = null, viewsFile = null }) {
+export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, systems = null, viewsFile = null, whenReady = async () => {} }) {
   const withSystems = Boolean(databases && systems);
   function storeOf(workspaceId) {
     const store = registry.store(String(workspaceId ?? ""));
@@ -100,6 +103,14 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
     "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: Boolean(databases), aiLocal: Boolean(ai), ...(withSystems ? { h6Systems: true } : {}) } }),
   };
 
+  const lockedRoutes = {
+    ...(databases ? databaseRoutes({ databases, serve, readBody: bodyOf, systems: withSystems ? systems : null }) : {}),
+    ...(withSystems ? systemRoutes({ systems, databases, readBody: bodyOf }) : {}),
+  };
+  const sealed = {
+    ...lockedRoutes,
+    ...(ai ? aiRoutes({ ...ai, readBody: bodyOf }) : {}),
+  };
   const signedIn = {
     "GET /api/workspaces": () => json(200, registry.list()),
     "POST /api/workspaces": async (req) => json(200, registry.create(await bodyOf(req))),
@@ -125,21 +136,19 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
       }
       throw new ApiError(404, { error: "not_found" });
     },
-    ...(databases ? databaseRoutes({ databases, serve, readBody: bodyOf, systems: withSystems ? systems : null }) : {}),
-    ...(withSystems ? systemRoutes({ systems, databases, readBody: bodyOf }) : {}),
-    ...(ai ? aiRoutes({ ...ai, readBody: bodyOf }) : {}),
+    ...sealed,
     ...(viewsFile ? liveViewRoutes({ file: viewsFile, readBody: bodyOf }) : {}),
   };
   const patterned = Object.keys(signedIn).filter((r) => r.includes("/:")).map((r) => [r, patternOf(r)]);
 
   function route(method, pathname) {
     const exact = `${method} ${pathname}`;
-    if (open[exact]) return { handler: open[exact], needsSession: false };
-    if (signedIn[exact]) return { handler: signedIn[exact], needsSession: true };
+    if (open[exact]) return { handler: open[exact], needsSession: false, needsKeychain: false, blanketLock: false };
+    if (signedIn[exact]) return { handler: signedIn[exact], needsSession: true, needsKeychain: Object.hasOwn(sealed, exact), blanketLock: Object.hasOwn(lockedRoutes, exact) };
     for (const [pattern, regex] of patterned) {
       const hit = regex.exec(exact);
       if (!hit) continue;
-      try { return { handler: signedIn[pattern], needsSession: true, params: hit.slice(1).map(decodeURIComponent) }; } catch { return null; }
+      try { return { handler: signedIn[pattern], needsSession: true, needsKeychain: Object.hasOwn(sealed, pattern), blanketLock: Object.hasOwn(lockedRoutes, pattern), params: hit.slice(1).map(decodeURIComponent) }; } catch { return null; }
     }
     return null;
   }
@@ -150,6 +159,10 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
     if (!found) return json(404, { error: "not_served" });
     if (found.needsSession && !session.verify(request.headers.get("authorization"))) return json(401, { error: "unauthorized" });
     try {
+      if (found.needsKeychain) {
+        const state = await whenReady();
+        if (found.blanketLock && state?.locked) return json(503, { error: "locked", message: LOCKED_MESSAGE });
+      }
       return await found.handler(request, url, ...(found.params ?? []));
     } catch (e) {
       if (e instanceof ApiError) return json(e.status, e.body);

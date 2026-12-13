@@ -91,7 +91,7 @@ describe("GET /api/databases with systems", () => {
     assert.equal(listed.body.databases.length, 4);
     for (const [method, body] of [["GET"], ["POST", office]]) {
       const refused = await call(method, "/api/systems", body);
-      assert.deepEqual(refused, { status: 500, body: { error: "systems_unreadable", message: "systems.json cannot be opened; ASAP leaves it as it is." } }, method);
+      assert.deepEqual(refused, { status: 503, body: { error: "locked", message: "The keychain did not open ASAP's saved databases. Quit ASAP, open it again and choose Allow." } }, method);
     }
     assert.equal(fs.readFileSync(systemsFile, "utf8"), "safeStorage:v1:AAAA");
   });

@@ -80,7 +80,10 @@ export function createFacadeCore({ routerUrl, key, mounts }) {
     for (const [verb, pattern, name] of ROUTES) {
       const match = pattern.exec(pathname);
       if (match && method === verb) {
-        try { return await handlers[name](match.slice(1), readBody); } catch (error) {
+        try {
+          return await handlers[name](match.slice(1), readBody);
+        } catch (error) {
+          if (error.code === "KEYCHAIN_LOCKED") return json(503, { error: "locked", message: error.message });
           return json(error.status || 500, { error: "invalid_request", message: error.message });
         }
       }

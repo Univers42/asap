@@ -27,7 +27,10 @@ function validSystem(input, id, createdAt) {
 // replaced before anything can log it; so is the keychain's, when it cannot open the file (S2).
 function loadSystems(file, safeStorage) {
   let read;
-  try { read = sealedFiles(safeStorage).read(file); } catch { refuse(500, "systems.json cannot be opened; ASAP leaves it as it is."); }
+  try { read = sealedFiles(safeStorage).read(file); } catch (e) {
+    if (e?.code === "KEYCHAIN_LOCKED") throw e;
+    refuse(500, "systems.json cannot be opened; ASAP leaves it as it is.");
+  }
   if (!read) return [];
   let stored;
   try { stored = JSON.parse(read.text); } catch { refuse(500, "systems.json is not valid JSON; ASAP leaves it as it is."); }

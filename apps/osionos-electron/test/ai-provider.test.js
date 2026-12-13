@@ -208,11 +208,12 @@ describe("/api/ai/local/provider", () => {
     r.setRefuse(true);
     assert.deepEqual(await r.call("DELETE", "/api/ai/local/provider"), { status: 423, body: { error: "locked" } });
     assert.deepEqual(fs.readFileSync(r.file), before);
-    r.setRefuse(false);
-    const got = await r.call("GET", "/api/ai/local/provider");
-    assert.equal(got.body.configured, true);
-    assert.equal(got.body.locked, false);
-    assert.equal((await r.call("DELETE", "/api/ai/local/provider")).status, 204);
+    // A relaunch (fresh safeStorage object) still finds the sealed provider intact and can forget it.
+    const relaunched = createAiProvider({ file: r.file, files: sealedFiles(keychain) });
+    assert.equal(relaunched.status().configured, true);
+    assert.equal(relaunched.status().locked, false);
+    relaunched.clear();
+    assert.equal(fs.existsSync(r.file), false);
   });
 
   it("says locked: false when nothing is saved and when a provider is saved", async (t) => {

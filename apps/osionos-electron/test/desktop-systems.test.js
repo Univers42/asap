@@ -172,7 +172,18 @@ describe("an unreadable systems.json", () => {
     const file = fresh("unsealable");
     fs.writeFileSync(file, "safeStorage:v1:AAAA", { mode: 0o600 });
     const locked = { ...keychain, decryptString: () => { throw new Error("Error while decrypting the ciphertext provided to safeStorage.decryptString. 10.9.8.7"); } };
-    assert.throws(() => loadSystems(file, locked), (e) => e.status === 500 && e.message === "systems.json cannot be opened; ASAP leaves it as it is.");
+    assert.throws(() => loadSystems(file, locked), (e) => e.status === 503 && e.code === "KEYCHAIN_LOCKED" && !e.message.includes("10.9.8.7"));
     assert.equal(fs.readFileSync(file, "utf8"), "safeStorage:v1:AAAA");
+  });
+
+  it("leaves systems.json byte-identical on add and remove when locked (KA5)", async () => {
+    const file = fresh("locked-writes");
+    saveSystems(file, [validSystem({ kind: "address", label: "NAS", host: "10.9.8.7" }, ID, AT)], keychain);
+    const before = fs.readFileSync(file);
+    const locked = { ...keychain, decryptString: () => { throw new Error("denied"); } };
+    const store = createSystems({ file, safeStorage: locked, confirm: yes });
+    await assert.rejects(store.add({ kind: "address", label: "VPS", host: "10.0.0.5" }), { status: 503, code: "KEYCHAIN_LOCKED" });
+    assert.throws(() => store.remove(ID), { status: 503, code: "KEYCHAIN_LOCKED" });
+    assert.deepEqual(fs.readFileSync(file), before);
   });
 });

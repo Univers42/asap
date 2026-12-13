@@ -29,7 +29,7 @@ function showEngineFields() {
   document.getElementById("sqlite").hidden = !isFile;
 }
 
-api.list().then(({ engines, mounts, sealed, prefill }) => {
+api.list().then(({ engines, mounts, sealed, prefill, locked, message }) => {
   for (const name of engines) engine.append(new Option(name, name));
   if (prefill) {
     engine.value = prefill.engine;
@@ -38,6 +38,15 @@ api.list().then(({ engines, mounts, sealed, prefill }) => {
   }
   engine.addEventListener("change", showEngineFields);
   showEngineFields();
+  if (locked) {
+    const item = document.createElement("li");
+    item.textContent = message;
+    list.replaceChildren(item);
+    form.querySelector("fieldset").disabled = true;
+    submit.disabled = true;
+    storage.textContent = "";
+    return;
+  }
   list.replaceChildren(...mounts.map(row));
   storage.textContent = sealed ? "Passwords are kept in your system keychain."
     : "No system keychain is available: passwords are kept in a file only your account can read.";

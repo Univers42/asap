@@ -5,7 +5,7 @@
 import { LOCAL_SYSTEM, groupMounts } from "./systemGroups.mjs";
 
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-const ERRORS = { 403: "system_declined", 404: "not_found", 500: "systems_unreadable" };
+const ERRORS = { 403: "system_declined", 404: "not_found", 500: "systems_unreadable", 503: "locked" };
 
 // The stored systems, or none when systems.json cannot be read: the databases still list, placed
 // by their address alone, and /api/systems answers the failure.
