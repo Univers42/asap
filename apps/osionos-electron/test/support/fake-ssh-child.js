@@ -21,6 +21,8 @@ function createChild() {
     child.signalCode = signal;
     child.emit("exit", code, signal);
     child.stdout.end();
+    // A grandchild that still holds stderr keeps 'close' from ever firing (MS40).
+    if (child.holdsStderr) return;
     child.stderr.end();
     setImmediate(() => child.emit("close", code, signal));
   };
@@ -28,13 +30,13 @@ function createChild() {
   return child;
 }
 
-/** `spawn` that records every call and hands each new child to `script`. */
+/** `spawn` that records every call and hands each new child to `script(child, index, args)`. */
 function createFakeSpawn(script) {
   const calls = [];
   const spawn = (command, args, options) => {
     const child = createChild();
     calls.push({ command, args, options, child });
-    script(child, calls.length - 1);
+    script(child, calls.length - 1, args);
     return child;
   };
   return { spawn, calls, children: () => calls.map((call) => call.child) };
@@ -49,5 +51,7 @@ const serveSftp = (handlers) => (child) => {
 const failWith = (text) => (child) => setImmediate(() => { child.stderr.write(text); child.exit(255); });
 // Never answers: a route that drops packets or a server stalled after its banner.
 const stall = () => () => {};
+// One script per route, picked by the host the ruled argv dials (`-- <host> sftp`).
+const byHost = (scripts) => (child, index, args) => scripts[args[args.length - 2]](child, index, args);
 
-module.exports = { createFakeSpawn, serveSftp, failWith, stall };
+module.exports = { createFakeSpawn, serveSftp, failWith, stall, byHost };

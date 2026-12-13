@@ -9,9 +9,13 @@ import { childEnv } from "./routerChild.mjs";
 // Caveat: only the first 8 KiB are kept. A failure line printed after 8 KiB of other text (a long
 // server banner) is not seen and the attempt reads as offline, which retries instead of refusing.
 export const STDERR_CAP = 8192;
-// Caveat: a child that ignores stdin EOF and SIGTERM holds its stop for the full 2 s.
+// Caveat: a child that ignores stdin EOF and SIGTERM holds its stop for the full 2 s. One whose
+// stderr a grandchild keeps open (an owner `Match exec` that backgrounds) is given 2 s more for
+// 'close' and then let go (MS40): its last stderr bytes go unread, which only matters to a child
+// the link is already stopping.
 const STOP_TERM_MS = 1000;
 const STOP_KILL_MS = 2000;
+const STOP_CLOSE_MS = 2000;
 
 // The system copy before PATH, so a writable PATH entry cannot swap the binary that holds the
 // pins. Relative PATH entries are dropped: they resolve against whatever folder the app runs in.
@@ -96,16 +100,18 @@ export function startAttempt({ spawn, command, args, env, onLost = () => {} }) {
 }
 
 // MS10: EOF first so ssh closes the session cleanly, then the signals for one that does not.
+// Settles on 'close', or STOP_CLOSE_MS after 'exit' when the pipes stay open (MS40).
 export function stopChild(child, timers = globalThis) {
   return new Promise((resolve) => {
     if (exited(child)) { resolve(); return; }
-    const term = timers.setTimeout(() => child.kill("SIGTERM"), STOP_TERM_MS);
-    const hard = timers.setTimeout(() => child.kill("SIGKILL"), STOP_KILL_MS);
-    child.once("exit", () => {
-      timers.clearTimeout(term);
-      timers.clearTimeout(hard);
-      resolve();
-    });
+    const pending = [
+      timers.setTimeout(() => child.kill("SIGTERM"), STOP_TERM_MS),
+      timers.setTimeout(() => child.kill("SIGKILL"), STOP_KILL_MS),
+    ];
+    const clear = () => { for (const id of pending.splice(0)) timers.clearTimeout(id); };
+    const settle = () => { clear(); resolve(); };
+    child.once("close", settle);
+    child.once("exit", () => { clear(); pending.push(timers.setTimeout(settle, STOP_CLOSE_MS)); });
     if (!child.stdin.writableEnded) child.stdin.end();
   });
 }

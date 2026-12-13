@@ -4,34 +4,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
-const { createFakeSpawn, serveSftp, failWith, stall } = require("./support/fake-ssh-child.js");
+const { serveSftp, failWith, stall } = require("./support/fake-ssh-child.js");
 const { createFakeClock, flush } = require("./support/fake-clock.js");
-const { defer } = require("./support/defer.js");
 const { packet, reply } = require("./support/fake-sftp-server.js");
 
-const load = () => import("../native/machineLink.mjs");
-const KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwmP2ztn5D3cYz5Vt0dB2lFq1nKk8iFV7b3Qd0Q9Ytm";
-const route = (id, host) => ({ id, name: `Route ${id}`, host });
-const machine = (routes = [route("r1", "10.0.0.1")]) => ({ id: "m1", ssh: { user: "alice", port: 22, routes, hostKeys: [KEY] } });
-const isInterrupted = (error) => error?.wireCode === "Interrupted";
-const REFUSED = "ssh: connect to host 10.0.0.1 port 22: Connection refused\r\n";
-
-function dataDirFor(t, name = "data") {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "asap-link-"));
-  defer(t, () => fs.rmSync(base, { recursive: true, force: true }));
-  return path.join(base, name);
-}
-
-async function open(t, { script, routes, env = { PATH: "/usr/bin" }, clock = createFakeClock(), ...rest } = {}) {
-  const { createMachineLink } = await load();
-  const fake = createFakeSpawn(script ?? serveSftp({}));
-  const dataDir = rest.dataDir ?? dataDirFor(t);
-  const link = createMachineLink({ machine: machine(routes), dataDir, spawn: fake.spawn, timers: clock, env, sshPath: "/usr/bin/ssh", ...rest });
-  defer(t, () => link.stop());
-  return { link, clock, fake, dataDir };
-}
+const { route, machine, isInterrupted, REFUSED, dataDirFor, open } = require("./support/machine-link-harness.js");
 
 test("MS11/MS4: the link spawns the ruled argv with the allowlisted env and no shell", async (t) => {
   const parent = { PATH: "/usr/bin", HOME: "/h", SSH_AUTH_SOCK: "/a.sock", SSH_ASKPASS: "/x", SSH_ASKPASS_REQUIRE: "force", DISPLAY: ":0" };
@@ -83,16 +61,6 @@ test("MS8: an op on a link still sweeping waits 5 s, then answers Interrupted", 
   assert.equal(settled, null);
   await clock.advance(1);
   assert.ok(isInterrupted(settled));
-});
-
-test("key-changed is final: ops answer at once, no retry, connect() does nothing", async (t) => {
-  const { link, clock, fake } = await open(t, { script: failWith("Host key verification failed.\r\n") });
-  await flush();
-  assert.deepEqual(link.state(), { state: "key-changed", route: null });
-  await assert.rejects(link.client(), isInterrupted);
-  link.connect();
-  await clock.advance(120_000);
-  assert.equal(fake.calls.length, 1);
 });
 
 test("needs-key waits for connect(): a login that failed is not repeated on its own", async (t) => {

@@ -1,25 +1,26 @@
 // The route sweep of one machine (ruling machines-ssh "Sweep and deadline design", DESIGN §4.3):
 // routes are dialed in stored order and the first to answer the SFTP VERSION carries the link.
 // It never runs inside an op; the link starts it in the background and an op only waits on state.
-// Caveat: "at most 3 in flight" and "6 routes bounded at 2.5 + 8 = 10.5 s" cannot both hold when
-// every route stalls: the 4th route starts only when the 1st is killed at 8 s, so 6 stalled routes
-// end at 17 s, not 10.5 s. The cap is kept (it bounds children and sockets); ops are unaffected
-// because they wait at most 5 s on the link, never on the sweep.
+// A pin mismatch fails its route only (machines-ssh Amendment 1, MS31): OpenSSH checks the pin
+// during key exchange, before any key is offered, so a route that answers with another key has
+// learnt nothing and the next route may still verify.
+// Caveat: 3 in flight makes 6 stalled routes end at 17 s + 1.5 s grace (MS37), not sooner; the
+// cap bounds children and sockets. Ops are unaffected: they wait at most 5 s on the link.
 
 // Caveat: fixed delays. A route that needs more than 8 s to reach VERSION (satellite link, a
 // server doing slow reverse DNS) is always killed: under-connects, never hangs. A preferred route
 // answering more than 1.5 s after a fallback loses to it until the next sweep.
 export const SWEEP_LIMITS = Object.freeze({ stagger: 500, inFlight: 3, versionWait: 8000, grace: 1500 });
 
-// Most telling first. key-changed ends a sweep the moment any route reports it.
-// Caveat: a LAN address reused by another host turns the whole machine key-changed even when its
-// VPN route would verify (over-refusal, the safe direction: the pin is never bypassed).
-const FAILURE_RANK = ["offline", "no-ssh", "no-sftp", "needs-key", "key-changed"];
+// Least telling first. needs-key and no-sftp outrank key-changed because they prove some route
+// verified the pin; no-ssh means nothing can dial at all.
+const FAILURE_RANK = ["offline", "key-changed", "no-sftp", "needs-key", "no-ssh"];
 const worse = (a, b) => (FAILURE_RANK.indexOf(b) > FAILURE_RANK.indexOf(a) ? b : a);
 
 /**
  * `attempt(route, index)` returns `{ outcome, kill }`, where `outcome` resolves to `{ ready: true }`
- * or `{ state }`. `done` resolves to `{ attempt, route, index }` for the winner or `{ state }`.
+ * or `{ state }`. `done` resolves to `{ attempt, route, index, mismatched }` for the winner or
+ * `{ state, mismatched }`; `mismatched` lists the routes that answered with another host key.
  */
 export function sweepRoutes({ routes, attempt, timers, limits = SWEEP_LIMITS }) {
   const slots = routes.map((route, index) => ({ route, index, status: "waiting" }));
@@ -43,7 +44,8 @@ export function sweepRoutes({ routes, attempt, timers, limits = SWEEP_LIMITS }) 
     for (const id of owned) timers.clearTimeout(id);
     owned.clear();
     for (const slot of slots) if (slot.handle && slot !== winner) slot.handle.kill();
-    resolveDone(result);
+    const mismatched = slots.filter((slot) => slot.state === "key-changed").map((slot) => slot.route);
+    resolveDone({ ...result, mismatched });
   };
 
   const lowestReady = () => slots.find((slot) => slot.status === "ready");
@@ -65,7 +67,6 @@ export function sweepRoutes({ routes, attempt, timers, limits = SWEEP_LIMITS }) 
     slot.status = "failed";
     slot.state = state;
     slot.handle.kill();
-    if (state === "key-changed") return finish({ state });
     pickWinner();
     launchNext();
     return settleIfOver();
