@@ -146,7 +146,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       contentVersion: Number.isInteger(meta.version) ? meta.version : 0,
     };
     if (full) page.content = full.content ?? [];
-    if (file?.lossy) page.fileReadOnly = "lossy_file";
+    if (external) page.fileReadOnly = file?.lossy ? "lossy_file" : null;
     return page;
   }
 

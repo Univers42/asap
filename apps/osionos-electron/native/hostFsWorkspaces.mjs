@@ -63,5 +63,8 @@ export function createWorkspaceOps({ roots, workspaces, confirmWorkspace = async
 
   const detachRoot = (rootId) => workspaces?.detachRoot(rootId) ?? [];
 
-  return { asWorkspace, pageOf, refusesSave, detachRoot };
+  /** The roots list with `workspace: true` on each root a workspace is attached from; no key otherwise. */
+  const markWorkspaces = (list) => list.map((root) => (workspaces?.forRoot(root.id) ? { ...root, workspace: true } : root));
+
+  return { asWorkspace, pageOf, refusesSave, detachRoot, markWorkspaces };
 }

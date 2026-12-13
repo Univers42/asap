@@ -101,12 +101,14 @@ describe("an external page whose body a save would change is read-only (ADR 0100
     assert.equal(tree(root), before);
   });
 
-  it("LF43 a file that renders the same after a save stays editable", () => {
+  // The view tells an editable file of an attached folder from an own-workspace page by the key.
+  it("LF43 a file that renders the same after a save stays editable, fileReadOnly null in row and GET", () => {
     const { open, put } = rig();
     put("links.omd", EDITABLE);
     const store = open();
     const id = derivedId("w1", "links.omd");
-    assert.equal(store.get(id).fileReadOnly, undefined);
+    assert.equal(store.list().find((r) => r._id === id).fileReadOnly, null);
+    assert.equal(store.get(id).fileReadOnly, null);
     assert.equal(store.patch(id, { title: "Links" }).ok, true);
   });
 
@@ -114,7 +116,7 @@ describe("an external page whose body a save would change is read-only (ADR 0100
     const { open } = rig();
     const store = open();
     const { page } = store.create({ workspaceId: "w1", title: "Coloured", content: [{ id: "b1", type: "paragraph", content: "x", color: "red" }] });
-    assert.equal(store.get(page._id).fileReadOnly, undefined);
+    assert.equal(store.get(page._id).fileReadOnly, null);
   });
 
   // U6: the codec writes every bullet as `-` with a blank line between items, which renders as two
@@ -129,7 +131,8 @@ describe("an external page whose body a save would change is read-only (ADR 0100
     const root = tempDir("asap-own-");
     fs.writeFileSync(path.join(root, "lossy.omd"), LOSSY);
     const store = openWorkspace({ root, workspaceId: "w1", ownerId: "u1", codec, trash: async () => {} });
-    assert.equal(store.list()[0].fileReadOnly, undefined);
+    assert.equal("fileReadOnly" in store.list()[0], false);
+    assert.equal("fileReadOnly" in store.get(store.list()[0]._id), false);
   });
 });
 

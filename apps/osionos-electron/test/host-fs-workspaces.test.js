@@ -94,6 +94,16 @@ describe("folder-as-workspace ops (ADR 0100)", { skip: process.platform === "win
     assert.ok(sessions.events(other, "1:2", 0).events.some((event) => event.op === "roots"));
   });
 
+  it("LF45 the roots op marks a root with a workspace attached, and only that one", async () => {
+    roots.map.set(OTHER, path.join(home, "other"));
+    const keys = async () => (await call({ op: "roots" })).roots.map((root) => [root.id, root.workspace]);
+    assert.deepEqual(await keys(), [[ROOT, undefined], [OTHER, undefined]]);
+    await call({ op: "asWorkspace", root: ROOT });
+    const listed = (await call({ op: "roots" })).roots;
+    assert.equal(listed.find((root) => root.id === ROOT).workspace, true);
+    assert.equal("workspace" in listed.find((root) => root.id === OTHER), false);
+  });
+
   it("LF40 a no leaves the roots as they were, with no roots event", async () => {
     answer = () => false;
     await call({ op: "asWorkspace", root: ROOT });

@@ -110,7 +110,7 @@ export function createFsSessions({
   }
 
   const PERFORM = {
-    roots: async () => ({ roots: await roots.list() }),
+    roots: async () => ({ roots: spaces.markWorkspaces(await roots.list()) }),
     list: async (_s, { root, rel }) => ops.list(await rootOf(root), rel),
     stat: async (_s, { root, rel }) => ops.stat(await rootOf(root), rel),
     read: async (_s, { root, rel, offset, length }) => ops.read(await rootOf(root), rel, offset, length),
