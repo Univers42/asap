@@ -34,6 +34,9 @@ export function openRegistry({ configPath, base, ownerId, codec, trash, confirmT
     if (!onPagesChanged || watchers.has(w.id) || isGone(w)) return;
     watchers.set(w.id, watchWorkspace({ root: w.dir, store: registry.store(w.id), onChange: (c) => onPagesChanged({ workspaceId: w.id, ...c }) }));
   }
+  // The renderer reloads its workspace list on this (LF40, LF46). A detach names no page ids: the
+  // pages leave with the workspace, and their ids would only invite a lookup in a store now gone.
+  const membershipChanged = (workspaceId, membership) => onPagesChanged?.({ workspaceId, changed: [], removed: [], membership });
 
   function asWorkspace(w) {
     return { _id: w.id, id: w.id, name: w.name, slug: w.slug, ownerId: config.ownerId, plan: "local",
@@ -84,6 +87,7 @@ export function openRegistry({ configPath, base, ownerId, codec, trash, confirmT
       config.workspaces.push(w);
       save();
       startWatch(w);
+      membershipChanged(w.id, "attached");
       return asWorkspace(w);
     },
 
@@ -97,6 +101,7 @@ export function openRegistry({ configPath, base, ownerId, codec, trash, confirmT
       stores.delete(w.id);
       config.workspaces = config.workspaces.filter((x) => x !== w);
       save();
+      membershipChanged(w.id, "detached");
       return true;
     },
 
@@ -113,7 +118,8 @@ export function openRegistry({ configPath, base, ownerId, codec, trash, confirmT
 
     stores: () => config.workspaces.map((w) => registry.store(w.id)).filter(Boolean),
 
-    // listener({workspaceId, changed, removed}) for pages changed on disk by anything but the app.
+    // listener({workspaceId, changed, removed}) for pages changed on disk by anything but the app,
+    // and with membership "attached" | "detached" when an attached folder joins or leaves the list.
     watch(listener) {
       onPagesChanged = listener;
       config.workspaces.forEach(startWatch);

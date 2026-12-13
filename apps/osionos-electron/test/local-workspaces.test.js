@@ -125,13 +125,28 @@ describe("detaching a folder workspace (ADR 0100 LF46)", () => {
     const dir = folder("repo", { "a.omd": "# A\n" });
     const registry = open();
     const seen = [];
-    const stop = registry.watch((change) => seen.push(change.workspaceId));
+    const stop = registry.watch((change) => { if (!change.membership) seen.push(change.workspaceId); });
     const w = await registry.attach({ dir, name: "repo", rootId: ROOT_ID });
     registry.detach(w.id);
     fs.writeFileSync(path.join(dir, "b.omd"), "# B\n");
     await new Promise((resolve) => setTimeout(resolve, 500));
     stop();
     assert.deepEqual(seen.filter((id) => id === w.id), []);
+  });
+
+  it("LF40/LF46 tells the watch listener a folder joined and left the workspace list, with no page ids", async () => {
+    const { open, folder } = rig();
+    const registry = open();
+    const seen = [];
+    const stop = registry.watch((change) => { if (change.membership) seen.push(change); });
+    const w = await registry.attach({ dir: folder("repo", { "a.omd": "# A\n" }), name: "repo", rootId: ROOT_ID });
+    const v = await registry.attach({ dir: folder("notes", { "n.omd": "# N\n" }), name: "notes", rootId: "c".repeat(16) });
+    registry.detach(w.id);
+    assert.deepEqual(registry.detachRoot("c".repeat(16)), [v.id]);
+    assert.equal(registry.detach(registry.list()[0].id), false);
+    stop();
+    const shape = (workspaceId, membership) => ({ workspaceId, changed: [], removed: [], membership });
+    assert.deepEqual(seen, [shape(w.id, "attached"), shape(v.id, "attached"), shape(w.id, "detached"), shape(v.id, "detached")]);
   });
 
   it("LF46 never detaches the app's own workspace", () => {
