@@ -36,6 +36,9 @@ export function createFsSessions({
   // Caveat: an op past this deadline is answered Interrupted, but the fs call cannot be cancelled;
   // it keeps its node-wide slot until the kernel answers, so a hung mount can hold both slots.
   opTimeoutMs = 10_000, nodeWide = 2, limits = SESSION_LIMITS,
+  // The machines' roots (MS19): `({ inOneBox, broadcast, enqueue }) => dispatcher`, null when this
+  // build has no machines. The dispatcher answers every op on a machine root and a scoped session.
+  machines = null,
 }) {
   const sessions = new Map();
   const limiter = createLimiter(nodeWide);
@@ -46,6 +49,7 @@ export function createFsSessions({
     session.saves.drop();
     session.watches.closeAll();
     session.watchRoots.clear();
+    remote?.close(session);
     wake(session);
   }
 
@@ -65,6 +69,7 @@ export function createFsSessions({
   const broadcast = (message) => { for (const session of sessions.values()) push(session, message); };
   const spaces = createWorkspaceOps({ roots, workspaces, confirmWorkspace, inOneBox, broadcast });
   const { allowEdits, sensitiveRefusal, editable, write } = createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue });
+  const remote = machines?.({ inOneBox, broadcast, enqueue }) ?? null;
   const folders = createFolderOps({
     platform, ops, editable, sensitiveRefusal, enqueue,
     claimedDirs: () => roots.claimedDirs(), isWorkspaceRoot: (rootId) => Boolean(workspaces?.forRoot(rootId)),
@@ -78,17 +83,21 @@ export function createFsSessions({
     }
   }
 
-  function hello(frameKey) {
+  /** The new session's id, or null when `machine` names no stored ssh system (MS26). */
+  function hello(frameKey, machine = null) {
     sweep();
     const held = new Map();
     for (const session of sessions.values()) held.set(session.frameKey, (held.get(session.frameKey) ?? 0) + 1);
     if (!held.has(frameKey) && held.size >= limits.maxFrames) throw new GateRefusal(429);
     if ((held.get(frameKey) ?? 0) >= limits.perFrame || sessions.size >= limits.maxSessions) throw new GateRefusal(429);
+    // After the caps: the scope check makes the machine's link, so a hello the caps refuse dials nothing.
+    if (machine !== null && !remote?.scope(machine)) return null;
     const session = {
-      id: newSecret(), frameKey, seen: now(), running: 0, queue: [], events: [], seq: 0,
+      id: newSecret(), frameKey, scope: machine, seen: now(), running: 0, queue: [], events: [], seq: 0,
       waiters: new Set(), watchRoots: new Map(), saves: createStagedSaves(), confirmed: new Set(),
     };
     session.watches = hub.forSocket((message) => push(session, message));
+    remote?.open(session, (message) => push(session, message));
     sessions.set(session.id, session);
     return session.id;
   }
@@ -187,6 +196,8 @@ export function createFsSessions({
   /** One op for a session; resolves to the wire answer, rejects with GateRefusal (403, 429). */
   async function call(id, frameKey, request) {
     const session = sessionOf(id, frameKey);
+    const routed = remote?.route(session, request);
+    if (routed) return routed;
     if (REFUSED_WRITES.has(request.op)) return { error: "ReadOnly" };
     if (request.op === "chooseRoot") return choose();
     if (request.op === "allowEdits") return allowEdits(request.root);

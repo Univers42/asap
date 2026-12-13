@@ -6,6 +6,7 @@
 import { isFsRel, readFsRequest } from "./.generated/hostfs/fs-wire.mjs";
 import { GateRefusal } from "./hostFsSessions.mjs";
 import { FILES_ORIGIN } from "./hostRoots.mjs";
+import guards from "../desktop-guards.js";
 
 const SESSION = /^[a-f0-9]{32}$/;
 const ROOT = /^[a-f0-9]{16}$/;
@@ -47,11 +48,18 @@ async function readCapped(request, max) {
   return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
 }
 
+// A machine's frame names it (MS26); whether it is a stored ssh system is the sessions' to say.
+function readHello(message) {
+  if (keysAre(message, ["op"])) return { op: "hello", machine: null };
+  const named = keysAre(message, ["op", "machine"]) && typeof message.machine === "string" && guards.MACHINE_ID.test(message.machine);
+  return named ? { op: "hello", machine: message.machine } : null;
+}
+
 /** The request as `{ op, session?, fields }`, or null when its shape is not one this API serves. */
 function readCall(message) {
   if (!isObject(message) || typeof message.op !== "string") return null;
   const { op, session, ...fields } = message;
-  if (op === "hello") return keysAre(message, ["op"]) ? { op } : null;
+  if (op === "hello") return readHello(message);
   if (typeof session !== "string" || !SESSION.test(session)) return null;
   if (op === "chooseRoot") return keysAre(fields, []) ? { op, session, fields } : null;
   if (op === "allowEdits" || op === "asWorkspace") return keysAre(fields, ["root"]) && isRoot(fields.root) ? { op, session, fields } : null;
@@ -117,7 +125,10 @@ export function createFsApi({ sessions, frameOf, log = () => {}, pollMs = POLL_M
   }
 
   async function serve(call, frameKey) {
-    if (call.op === "hello") return json(200, { ok: true, session: sessions.hello(frameKey) });
+    if (call.op === "hello") {
+      const session = sessions.hello(frameKey, call.machine);
+      return session ? json(200, { ok: true, session }) : refuse(400, "shape");
+    }
     if (call.op === "events") return poll(call.session, frameKey, call.fields.after);
     return json(200, await sessions.call(call.session, frameKey, { op: call.op, ...call.fields }));
   }

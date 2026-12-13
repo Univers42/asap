@@ -9,7 +9,7 @@
 const path = require("node:path");
 const { readFileSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
-const { FILES_PAGE } = require("./desktop-guards");
+const { isFilesPage } = require("./desktop-guards");
 
 const FRAME_HEADER = "x-asap-frame";
 const FILES_API = "app://files/api/fs";
@@ -42,7 +42,7 @@ function filesFrameKey(key, { fromId, mainFrame }) {
   if (!match) return null;
   let frame = null;
   try { frame = fromId(Number(match[1]), Number(match[2])); } catch { return null; }
-  if (!frame || frame.origin !== "app://files" || frame.url !== FILES_PAGE || frame.parent !== mainFrame) return null;
+  if (!frame || frame.origin !== "app://files" || !isFilesPage(frame.url) || frame.parent !== mainFrame) return null;
   return key;
 }
 
