@@ -3,12 +3,14 @@
 // Usage: node test/smoke/router-probe.mjs <router binary>   (exit 1 on failure; needs Node 22.5+ for node:sqlite)
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createRouterChild } from "../../native/routerChild.mjs";
 
-const binary = process.argv[2];
-if (!binary) { console.error("usage: router-probe.mjs <router binary>"); process.exit(2); }
+if (!process.argv[2]) { console.error("usage: router-probe.mjs <router binary>"); process.exit(2); }
+// The edition always starts the router by an absolute path and refuses any other; the release
+// workflow passes this one relative to the package directory.
+const binary = resolve(process.argv[2]);
 const dir = mkdtempSync(join(tmpdir(), "router-probe-"));
 const file = join(dir, "notes.db");
 const db = new DatabaseSync(file);
