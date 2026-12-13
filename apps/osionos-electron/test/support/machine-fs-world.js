@@ -39,7 +39,9 @@ function fakeRegistry(links) {
   };
 }
 
-async function setup(t, { confirm = true, limits } = {}) {
+// `link` and `clock` replace the fake link and the poll hub's clock, for the real-server and
+// hung-read tests (machine-fs-sshd.test.js, machine-fs-deadline.test.js).
+async function setup(t, { confirm = true, limits, link: given, clock = createFakeClock() } = {}) {
   const { createFsApi } = await import(path.join(native, "hostFsApi.mjs"));
   const { createFsSessions } = await import(path.join(native, "hostFsSessions.mjs"));
   const { createMachineFs } = await import(path.join(native, "hostFsMachines.mjs"));
@@ -51,9 +53,8 @@ async function setup(t, { confirm = true, limits } = {}) {
   fs.mkdirSync(localDir);
   fs.writeFileSync(path.join(localDir, "here.md"), "local");
   const tree = { ...TREE };
-  const link = fakeLink(tree);
+  const link = given ?? fakeLink(tree);
   const registry = fakeRegistry(new Map([[MACHINE, link]]));
-  const clock = createFakeClock();
   const resolved = [];
   const asked = [];
   const roots = {
