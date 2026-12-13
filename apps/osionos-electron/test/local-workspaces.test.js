@@ -3,7 +3,7 @@
 // detaches it without touching a file (LF46). A folder that moved or vanished is listed missing
 // and no store is opened on it (LF18).
 // Needs the bundled codec: CODEC_DEPS=<dir> node native/build-codec.mjs
-const { describe, it, before } = require("node:test");
+const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -19,8 +19,14 @@ before(async () => {
   ({ openRegistry } = await import(pathToFileURL(path.join(NATIVE, "localWorkspaces.mjs")).href));
 });
 
+// Some of these folders hold tens of thousands of files (the LF41 caps); left behind, a few runs
+// use up /tmp's inodes.
+const made = [];
+const tempDir = (prefix) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); made.push(dir); return dir; };
+after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
+
 function rig() {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "asap-registry-")));
+  const home = fs.realpathSync(tempDir("asap-registry-"));
   const configPath = path.join(home, "userData", "workspaces.json");
   const trashed = [];
   const open = () => openRegistry({ configPath, base: path.join(home, "Documents", "ASAP"), ownerId: "u1", codec, trash: async (p) => { trashed.push(p); } });

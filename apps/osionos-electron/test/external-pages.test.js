@@ -4,7 +4,7 @@
 // (LF43), never carries a code folder along with a page (LF44), stops scanning past its caps
 // (LF41) and keeps every name it writes inside the folder (LF48).
 // Needs the bundled codec: CODEC_DEPS=<dir> node native/build-codec.mjs
-const { describe, it, before } = require("node:test");
+const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -24,8 +24,14 @@ before(async () => {
   ({ portableName } = await load("workspaceFs.mjs"));
 });
 
+// Some of these folders hold tens of thousands of files (the LF41 caps); left behind, a few runs
+// use up /tmp's inodes.
+const made = [];
+const tempDir = (prefix) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); made.push(dir); return dir; };
+after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
+
 function rig({ cap, confirmTrashFolder } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "asap-external-"));
+  const root = tempDir("asap-external-");
   const trashed = [];
   const trash = async (abs) => { trashed.push(path.relative(root, abs)); fs.rmSync(abs, { recursive: true }); };
   const open = () => openWorkspace({ root, workspaceId: "w1", ownerId: "u1", codec, trash,
@@ -120,7 +126,7 @@ describe("an external page whose body a save would change is read-only (ADR 0100
   });
 
   it("LF43 an ASAP workspace (not external) never marks a page read-only", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "asap-own-"));
+    const root = tempDir("asap-own-");
     fs.writeFileSync(path.join(root, "lossy.omd"), LOSSY);
     const store = openWorkspace({ root, workspaceId: "w1", ownerId: "u1", codec, trash: async () => {} });
     assert.equal(store.list()[0].fileReadOnly, undefined);
@@ -184,7 +190,7 @@ describe("an external page never takes a folder of other files with it (ADR 0100
   it("LF44 a linked sibling folder counts as other files", async () => {
     const { root, open, put } = rig({ confirmTrashFolder: async () => true });
     put("docs.omd", "docs\n");
-    fs.symlinkSync(fs.mkdtempSync(path.join(os.tmpdir(), "asap-elsewhere-")), path.join(root, "docs"));
+    fs.symlinkSync(tempDir("asap-elsewhere-"), path.join(root, "docs"));
     await assert.rejects(open().remove(derivedId("w1", "docs.omd")), refusal({ error: "sibling_folder_not_pages" }));
   });
 });
@@ -227,7 +233,7 @@ describe("an external workspace keeps every name inside its folder (ADR 0100 LF4
 
   it("LF48 a linked notes.omd is never listed", () => {
     const { root, open, put } = rig();
-    const secret = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "asap-secret-")), "config");
+    const secret = path.join(tempDir("asap-secret-"), "config");
     fs.writeFileSync(secret, "Host *\n");
     fs.symlinkSync(secret, path.join(root, "notes.omd"));
     put("real.omd", "r\n");
@@ -236,7 +242,7 @@ describe("an external workspace keeps every name inside its folder (ADR 0100 LF4
 
   it("LF48 a hard-linked outside file is unchanged after a save", () => {
     const { root, open } = rig();
-    const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "asap-outside-")), "shared.omd");
+    const outside = path.join(tempDir("asap-outside-"), "shared.omd");
     fs.writeFileSync(outside, "shared body\n");
     fs.linkSync(outside, path.join(root, "shared.omd"));
     open().patch(derivedId("w1", "shared.omd"), { content: [{ id: "b1", type: "paragraph", content: "changed" }] });

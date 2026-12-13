@@ -4,7 +4,7 @@
 // removed folder detaches its workspace (LF46), and the folder view takes no .omd save in a
 // workspace root, edits allowed or not (LF39).
 // Needs the bundled codec: CODEC_DEPS=<dir> node native/build-codec.mjs
-const { describe, it, before, beforeEach } = require("node:test");
+const { describe, it, before, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -75,6 +75,9 @@ describe("folder-as-workspace ops (ADR 0100)", { skip: process.platform === "win
     sessions = open();
     id = sessions.hello("1:1");
   });
+
+  // The LF41 caps test fills its folder with 51 000 files; left behind, a few runs use up /tmp's inodes.
+  afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
 
   it("LF40 asks main's own box with the folder's label and path, then attaches it", async () => {
     const reply = await call({ op: "asWorkspace", root: ROOT });
