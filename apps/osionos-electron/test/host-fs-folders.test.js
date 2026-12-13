@@ -113,8 +113,11 @@ describe("New folder in a This computer root (LF49-LF52)", { skip: process.platf
     };
     sessions = open({ ops: { ...fsOps, mkdir: mkdirOne } });
     id = sessions.hello("1:1");
-    const answers = await Promise.all([mkdir("notes"), mkdir("notes"), mkdir("src/a")]);
-    assert.deepEqual(answers, [{ ok: true }, { error: "AlreadyExists" }, { ok: true }]);
+    const [one, two, other] = await Promise.all([mkdir("notes"), mkdir("notes"), mkdir("src/a")]);
+    // Which "notes" wins is the queue's order, not the send order: each call's checks are async
+    // before it queues (6 of 64 loaded runs had the second one first).
+    assert.deepEqual([one, two].sort((a, b) => Number(Boolean(b.ok)) - Number(Boolean(a.ok))), [{ ok: true }, { error: "AlreadyExists" }]);
+    assert.deepEqual(other, { ok: true });
     assert.equal(most, 1);
   });
 
