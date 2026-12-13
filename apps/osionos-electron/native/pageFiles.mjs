@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { posix } from "node:path";
 import { ConflictError, hashOf, portableName, readPage, resolveInside, scanWorkspace, sweepTemps, uniqueName, writePage } from "./workspaceFs.mjs";
 import { parsePage, summaryOf } from "./pageSummary.mjs";
+import { fileTextOf } from "./pageFileText.mjs";
 
 export class ApiError extends Error {
   constructor(status, body) { super(body?.error || body?.code || `http ${status}`); this.status = status; this.body = body; }
@@ -20,14 +21,6 @@ export class ApiError extends Error {
 
 const PAGE_FIELDS = ["title", "icon", "cover", "coverPosition", "coverHeight", "coverWidth", "visibility", "surface", "databaseId",
   "isTemplate", "isDefaultTemplate", "templateSurface", "recurrence", "properties", "sortOrder", "archivedAt"];
-
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).filter((k) => value[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-}
 
 const childDirOf = (rel) => rel.slice(0, -".omd".length);
 const parentRelOf = (rel) => (posix.dirname(rel) === "." ? null : `${posix.dirname(rel)}.omd`);
@@ -145,19 +138,6 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
     return pageOf(entry, full);
   }
 
-  // The codec writes what Markdown can hold; asap_content keeps the rest (see the header).
-  function fileTextOf(page, fileId) {
-    const content = page.content ?? [];
-    let text = codec.pageToFile({ ...page, _id: fileId, content });
-    if (!text.startsWith("---\n")) text = codec.joinFrontMatter({ id: fileId, title: page.title, surface: page.surface }, "");
-    const split = codec.splitFrontMatter(text);
-    const meta = { ...split.meta, id: fileId, sort_order: page.sortOrder ?? 0, updated_at: page.updatedAt, version: page.contentVersion ?? 0 };
-    if (page.archivedAt) meta.archived_at = page.archivedAt;
-    const back = codec.fileToPage(text, { ...page, content }).content;
-    if (canonical(back) !== canonical(content)) Object.assign(meta, { asap_content: content, asap_body_hash: hashOf(split.body) });
-    return codec.joinFrontMatter(meta, split.body);
-  }
-
   function folderFor(parentPageId) {
     if (!parentPageId) return "";
     const parent = entryOf(parentPageId);
@@ -208,7 +188,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
         sortOrder: 0, updatedAt: now(), contentVersion: 0 };
       for (const key of PAGE_FIELDS) if (body[key] !== undefined && key !== "title") page[key] = body[key];
       const rel = joinRel(dir, uniqueName(portableName(page.title), ".omd", siblingsIn(dir)));
-      const text = fileTextOf(page, id);
+      const text = fileTextOf(codec, page, id);
       absorb({ id, fileId: id, rel }, text, writePage(resolveInside(root, rel), text, { expectHash: null }));
       return { status: 201, page: getPage(id) };
     },
@@ -240,7 +220,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       } else if (body.title !== undefined) relocate(entry, posix.dirname(entry.rel) === "." ? "" : posix.dirname(entry.rel), page.title);
       page.updatedAt = now();
       const moved = entries.get(entry.id) ?? entry;
-      const text = fileTextOf(page, moved.fileId);
+      const text = fileTextOf(codec, page, moved.fileId);
       try {
         absorb(moved, text, writePage(resolveInside(root, moved.rel), text, { expectHash: moved.hash }));
       } catch (e) {
