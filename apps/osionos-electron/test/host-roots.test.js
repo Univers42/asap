@@ -173,4 +173,75 @@ describe("hostRoots (ADR 0098 LF14 LF18 LF25)", { skip: process.platform === "wi
     assert.equal(await roots.resolve("0123456789abcdef"), null);
     assert.equal(await roots.resolve("../../etc"), null);
   });
+
+  // One writer per file (ADR 0100 LF39): a root and a workspace never overlap, except the workspace
+  // attached from that very root, at exactly its realpath.
+  describe("a root opened as a workspace (ADR 0100 LF39)", () => {
+    const withSpaces = (spaces) => open({ workspaceDirs: () => spaces });
+
+    it("serves the root its workspace was attached from, realpaths exactly equal (LF39)", async () => {
+      const dir = make("home", "repo");
+      const { id } = await roots.add(dir);
+      const opened = withSpaces([workspaces, { dir, rootId: id }]);
+      assert.equal(await opened.resolve(id), dir);
+      assert.equal((await opened.list())[0].refused, undefined);
+    });
+
+    // Each case: the root to attach, and the workspace records that make it overlap.
+    const cases = [
+      ["a nested folder", async () => {
+        const outer = make("home", "n");
+        const { id } = await roots.add(make("home", "n", "sub"));
+        return { id, spaces: [{ dir: outer, rootId: id }] };
+      }],
+      ["an ancestor folder", async () => {
+        const { id } = await roots.add(make("home", "a"));
+        return { id, spaces: [{ dir: make("home", "a", "sub"), rootId: id }] };
+      }],
+      ["a root holding ~/Documents/ASAP", async () => {
+        const dir = make("home", "Documents");
+        const { id } = await open({ asapDir: path.join(base, "nowhere"), workspaceDirs: () => [] }).add(dir);
+        return { id, spaces: [{ dir, rootId: id }] };
+      }],
+      ["the same folder attached twice through a symlink", async () => {
+        const dir = make("home", "twice");
+        const link = path.join(home, "twice-link");
+        fs.symlinkSync(dir, link);
+        const { id } = await roots.add(link);
+        return { id, spaces: [{ dir, rootId: id }, { dir: link, rootId: id }] };
+      }],
+      ["another root's workspace at the same folder", async () => {
+        const dir = make("home", "other");
+        const { id } = await roots.add(dir);
+        return { id, spaces: [{ dir, rootId: "b".repeat(16) }] };
+      }],
+    ];
+
+    for (const [why, setUp] of cases) {
+      it(`refuses ${why} at open (LF39)`, async () => {
+        const { id, spaces } = await setUp();
+        const opened = withSpaces(spaces);
+        assert.equal(await opened.resolve(id), null);
+        assert.equal((await opened.list()).find((root) => root.id === id).refused, true);
+      });
+
+      it(`refuses ${why} at attach (LF39)`, async () => {
+        const { id, spaces } = await setUp();
+        // The first record stands for the workspace already there; attaching starts with no exemption.
+        assert.match(await withSpaces(spaces.slice(0, 1)).workspaceRefusal(id), /\w/);
+      });
+    }
+
+    it("refuses to attach a root while another root overlaps it (LF39)", async () => {
+      const { id } = await roots.add(make("home", "pair"));
+      await roots.add(make("home", "pair", "inner"));
+      assert.equal(await roots.workspaceRefusal(id), "another root");
+    });
+
+    it("attaches a root nothing overlaps, and refuses an unknown one (LF39)", async () => {
+      const { id } = await roots.add(make("home", "free"));
+      assert.equal(await roots.workspaceRefusal(id), null);
+      assert.match(await roots.workspaceRefusal("0123456789abcdef"), /\w/);
+    });
+  });
 });

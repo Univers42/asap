@@ -21,7 +21,7 @@ const { activeProfile, customOrigin, partitionFor, isSameOrigin } = require("./d
 const { startRemoteProfile, createServerChooser } = require("./desktop-server-window");
 const { createMountsWindow } = require("./desktop-mounts-window");
 const { wantsFilesEdition, startFilesEdition } = require("./desktop-files-edition");
-const { wantsLocalFolders, startFilesHost } = require("./desktop-files-host");
+const { wantsLocalFolders, startFilesHost, askOver, trashFolderBox } = require("./desktop-files-host");
 const { titleBarOptions, hasNativeButtons, reportMaximized, reportFullScreen, registerWindowIpc } = require("./desktop-window");
 
 // The renderer (secure app:// origin) calls the plain-HTTP query-router same-origin via
@@ -244,7 +244,7 @@ app.whenReady().then(async () => {
   }
   if (IS_FILES) {
     try {
-      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider, confirmSystem, folderDialogs: require("./desktop-folder-dialogs").folderDialogs({ dialog, window: () => mainWindow }) });
+      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider, confirmSystem, confirmTrashFolder: (q) => askOver(dialog, mainWindow && !mainWindow.isDestroyed() ? mainWindow : null, trashFolderBox(q)), folderDialogs: require("./desktop-folder-dialogs").folderDialogs({ dialog, window: () => mainWindow }) });
     } catch (e) { dialog.showErrorBox("ASAP could not open its workspace folders", e && e.message ? e.message : String(e)); app.exit(1); return; }
     filesEdition.watchPages((change) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("asap:pages-changed", change); });
     filesEdition.openStores();
@@ -256,7 +256,7 @@ app.whenReady().then(async () => {
     // Ctrl/Cmd+Shift+D: the owner's own databases, where the package ships the router (F14 D2).
     if (filesEdition.databases) globalShortcut.register("CommandOrControl+Shift+D", () => (mountsWindow ??= createMountsWindow({ databases: filesEdition.databases })).open());
     // A host that fails to start leaves app://files a 404; the workspace itself still opens.
-    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
+    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, workspaces: filesEdition.workspaces, session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
   }
   protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi, filesApi: filesHost && filesHost.handle, terminalTopLevel: TERMINAL_VIEW }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.

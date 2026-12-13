@@ -1,6 +1,7 @@
 // A module main.js or pty-host.js requires but the builder's "files" leaves out is missing from the
 // installed app, which then fails at launch. Both builder configs must ship every local module.
-// The files edition loads native/*.mjs by load("x.mjs") (desktop-files-edition.js), and those
+// The files edition and the this-computer host load native/*.mjs by load("x.mjs")
+// (desktop-files-edition.js, desktop-files-host.js), and those
 // import each other by `from "./x.mjs"`: both are followed too.
 // Caveat: reads require("./x"), load("x.mjs") and from "./x.mjs" by regex; a path built from a
 // variable, or the codec's ".generated" join, is not seen (the codec is listed by hand).
@@ -25,7 +26,8 @@ function nativeModules(file, seen = new Set()) {
   for (const name of names) nativeModules(path.posix.join("native", name), seen);
   return seen;
 }
-const nativeShipped = [...nativeModules("desktop-files-edition.js")].filter((f) => f.startsWith("native/"));
+const nativeSeen = nativeModules("desktop-files-host.js", nativeModules("desktop-files-edition.js"));
+const nativeShipped = [...nativeSeen].filter((f) => f.startsWith("native/"));
 const shipped = [...localModules("main.js"), ...localModules("pty-host.js"), "preload.js", ...nativeShipped];
 
 describe("packaged files", () => {

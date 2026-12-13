@@ -25,6 +25,8 @@ const json = (status, body) => new Response(JSON.stringify(body), {
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const keysAre = (value, keys) => Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 const isCursor = (value) => Number.isSafeInteger(value) && value >= 0;
+const isRoot = (value) => typeof value === "string" && ROOT.test(value);
+const isRel = (value) => typeof value === "string" && value.length >= 1 && value.length <= 4096;
 
 /** The body as text, or null past `max` bytes; the reader is cancelled the moment it overflows. */
 async function readCapped(request, max) {
@@ -52,7 +54,8 @@ function readCall(message) {
   if (op === "hello") return keysAre(message, ["op"]) ? { op } : null;
   if (typeof session !== "string" || !SESSION.test(session)) return null;
   if (op === "chooseRoot") return keysAre(fields, []) ? { op, session, fields } : null;
-  if (op === "allowEdits") return keysAre(fields, ["root"]) && typeof fields.root === "string" && ROOT.test(fields.root) ? { op, session, fields } : null;
+  if (op === "allowEdits" || op === "asWorkspace") return keysAre(fields, ["root"]) && isRoot(fields.root) ? { op, session, fields } : null;
+  if (op === "pageOf") return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && isRel(fields.rel) ? { op, session, fields } : null;
   if (op === "events") return keysAre(fields, ["after"]) && isCursor(fields.after) ? { op, session, fields } : null;
   const checked = readFsRequest(JSON.stringify({ id: 1, op, ...fields }));
   if (!checked) return null;

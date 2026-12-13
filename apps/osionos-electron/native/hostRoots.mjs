@@ -22,17 +22,31 @@ const SYSTEM_DIRS = ["/etc", "/usr", "/bin", "/sbin", "/lib", "/var", "/boot", "
 
 const realOr = (dir) => realpath(dir).catch(() => path.resolve(dir));
 const touches = (a, b) => isInside(a, b) || isInside(b, a);
+// A workspace folder is a bare path (ASAP's own workspaces) or the record of one attached from a root.
+const spaceOf = (entry) => (typeof entry === "string" ? { dir: entry, rootId: null } : entry);
 
 export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = () => [], asapDir = path.join(home, "Documents", "ASAP") }) {
   const file = path.join(userData, "files-edition", "folders.json");
   const store = createRootStore({ file, home, nodeHome: userData });
 
-  async function refusal(real) {
+  // LF39: the one overlap allowed is the single workspace attached from this root, at exactly its
+  // realpath. A second workspace on the same folder (through a link, say) refuses it again.
+  async function workspaceOverlap(real, rootId) {
+    const spaces = (await workspaceDirs()).map(spaceOf);
+    const reals = await Promise.all(spaces.map((space) => realOr(space.dir)));
+    const hits = spaces.filter((space, index) => touches(reals[index], real));
+    if (hits.length === 0) return false;
+    const own = hits.length === 1 && rootId !== null && hits[0].rootId === rootId;
+    return !(own && (await realOr(hits[0].dir)) === real);
+  }
+
+  async function refusal(real, rootId = null) {
     const nodeRefusal = await rootRefusal(real, { home, nodeHome: userData });
     if (nodeRefusal) return nodeRefusal;
     const [realHome, realTemp] = await Promise.all([realOr(home), realOr(os.tmpdir())]);
-    const owned = await Promise.all([...appPaths, asapDir, ...(await workspaceDirs())].map(realOr));
+    const owned = await Promise.all([...appPaths, asapDir].map(realOr));
     if (owned.some((dir) => touches(dir, real))) return "ASAP's own folder";
+    if (await workspaceOverlap(real, rootId)) return "a workspace";
     if (isInside(realHome, real) || isInside(realTemp, real)) return null;
     const system = await Promise.all(SYSTEM_DIRS.map(realOr));
     return system.some((dir) => isInside(dir, real)) ? "a system folder" : null;
@@ -56,7 +70,7 @@ export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = (
   async function state(record) {
     const now = await realpath(record.realpath).catch(() => null);
     if (now !== record.realpath) return { missing: true, refused: false };
-    return { missing: false, refused: Boolean(await refusal(now)) };
+    return { missing: false, refused: Boolean(await refusal(now, record.id)) };
   }
 
   async function list() {
@@ -97,6 +111,17 @@ export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = (
     return { id: record.id, label: await label(record.realpath) };
   });
 
+  /** Why this root may not become a workspace now, or null (LF39): no exemption while attaching. */
+  async function workspaceRefusal(id) {
+    const all = await records();
+    const record = all.find((candidate) => candidate.id === id);
+    if (!record || (await state(record)).missing) return "not a served folder";
+    const reason = await refusal(record.realpath);
+    if (reason) return reason;
+    const others = all.filter((other) => other.id !== id);
+    return others.some((other) => touches(other.realpath, record.realpath)) ? "another root" : null;
+  }
+
   const remove = (id) => serial(() => store.remove(id, FILES_ORIGIN));
 
   const allowEdits = (id) => serial(async () => {
@@ -109,5 +134,5 @@ export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = (
     await rename(temp, file);
   });
 
-  return { list, resolve, access, describe, add, remove, allowEdits };
+  return { list, resolve, access, describe, add, remove, allowEdits, workspaceRefusal };
 }

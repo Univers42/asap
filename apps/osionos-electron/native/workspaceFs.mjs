@@ -136,12 +136,37 @@ export function pageIdOf(text) {
 const RACY_NS = 2_000_000_000n;
 const keyOf = (st) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
 
+export const isPageEntry = (entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".omd");
+
+export class TooLargeError extends Error {
+  constructor(cap, counts) {
+    super(`more than ${cap.entries} entries or ${cap.pages} pages: counted ${counts.entries} entries, ${counts.pages} pages before stopping`);
+    this.code = "ETOOLARGE";
+    this.counts = { ...counts };
+  }
+}
+
+// One call per name visited; throws as soon as either count passes its cap.
+// Caveat: counting stops at the first name past a cap, so the counts reported are a floor
+// ("more than"), never the folder's real size.
+export function capCounter(cap) {
+  const counts = { entries: 0, pages: 0 };
+  return (isPage) => {
+    counts.entries += 1;
+    if (isPage) counts.pages += 1;
+    if (counts.entries > cap.entries || counts.pages > cap.pages) throw new TooLargeError(cap, counts);
+  };
+}
+
 // Every .omd under root (no dot-folders, no links followed). A page id found in several files
 // keeps them all (F3): a copied file or a sync "conflicted copy" is shown, never merged away.
 // reuse(rel, key) returns the record a previous pass kept for an unchanged file, so only new or
 // changed files are read; derive(text) adds what the caller keeps of a file it did read. A file
 // modified within RACY_NS of the pass start gets key null, so the next pass reads it again.
-export function scanWorkspace(root, { reuse = () => null, derive = () => ({}) } = {}) {
+// cap {entries, pages} (ADR 0100 LF41) counts every name the walk visits and every .omd among
+// them, and throws TooLargeError past either; no cap walks everything, as before.
+export function scanWorkspace(root, { reuse = () => null, derive = () => ({}), cap = null } = {}) {
+  const count = cap ? capCounter(cap) : () => {};
   const byId = new Map();
   const withoutId = [];
   const files = new Map();
@@ -166,9 +191,10 @@ export function scanWorkspace(root, { reuse = () => null, derive = () => ({}) } 
     if (depth > MAX_DEPTH) return;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.name.startsWith(".") || entry.name === CACHE_DIR) continue;
+      count(isPageEntry(entry));
       const abs = join(dir, entry.name);
       if (entry.isDirectory()) walk(abs, depth + 1);
-      else if (entry.isFile() && entry.name.toLowerCase().endsWith(".omd")) {
+      else if (isPageEntry(entry)) {
         const rel = relative(root, abs).split(sep).join("/");
         const file = fileOf(abs, rel);
         if (!file) continue;

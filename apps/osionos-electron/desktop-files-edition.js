@@ -40,7 +40,9 @@ async function startRouter({ load, routerBinary, userDataDir, safeStorage, confi
 // confirmProvider({host, loopback}) => Promise<boolean> is the owner's yes to an AI provider (ADR 0094 L4).
 // folderDialogs {chooseFolder, confirmFolder}: the owner's pick and yes for "Attach a folder" (ruling attach-folder).
 // confirmSystem({label, host}) => Promise<boolean> is the owner's yes to a named system (systems-p1 S1).
-async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, routerBinary = null, safeStorage = null, confirmAttach = async () => false, confirmProvider = async () => false, confirmSystem = async () => false, folderDialogs = {} }) {
+// confirmTrashFolder({name, count}) => Promise<boolean> is the owner's yes to trash a page's folder
+// of pages with it in a folder they attached (ADR 0100 LF44).
+async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, routerBinary = null, safeStorage = null, confirmAttach = async () => false, confirmProvider = async () => false, confirmSystem = async () => false, confirmTrashFolder = async () => false, folderDialogs = {} }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const codec = await load(path.join(".generated", "omdCodec.mjs"));
   const { openRegistry } = await load("localWorkspaces.mjs");
@@ -48,7 +50,7 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
   const { createLocalApi } = await load("localApi.mjs");
   const { guardFolders } = await load("folderLock.mjs");
   const { createAiProvider } = await load("aiProvider.mjs");
-  const registry = openRegistry({ configPath: path.join(userDataDir, "files-edition", "workspaces.json"), base: path.join(documentsDir, "ASAP"), codec, trash });
+  const registry = openRegistry({ configPath: path.join(userDataDir, "files-edition", "workspaces.json"), base: path.join(documentsDir, "ASAP"), codec, trash, confirmTrashFolder });
   const session = createLocalSession({ ownerId: registry.ownerId, ownerName: registry.ownerName, workspaces: registry.list });
   const { databases, serve, systems, stop } = await startRouter({ load, routerBinary, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs });
   const provider = createAiProvider({ file: path.join(userDataDir, "files-edition", "ai-provider.json"), files: sealedFiles(safeStorage), confirm: confirmProvider });
@@ -64,9 +66,13 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
     openStores: () => registry.stores().forEach((store) => { try { store.reconcile(); } catch (e) { console.error("[files] first pass:", e.message); } }),
     // Each load of the app's home gets a fresh handoff; the app clears it from the URL.
     // onElsewhere({dir, host, since}): a folder is open on another computer too (F15). Returns stop().
-    // The workspace folders, which the folder view refuses as roots (ADR 0098 LF14).
-    workspaceFolders: () => registry.list().map((w) => w.settings.localFolder),
-    guardFolders: (onElsewhere) => guardFolders({ folders: () => registry.list().map((w) => w.settings.localFolder), host: os.hostname(), pid: process.pid, onElsewhere }),
+    // The workspace folders, which the folder view refuses as roots (ADR 0098 LF14) except the
+    // one root each attached folder came from (ADR 0100 LF39).
+    workspaceFolders: () => registry.list().map((w) => ({ dir: w.settings.localFolder, rootId: w.settings.rootId ?? null })),
+    // An attached folder takes no lock file: nothing is written there before the first edit (LF42).
+    guardFolders: (onElsewhere) => guardFolders({ folders: () => registry.list().filter((w) => !w.settings.external).map((w) => w.settings.localFolder), host: os.hostname(), pid: process.pid, onElsewhere }),
+    // The registry's attach side, for the folder view's asWorkspace, pageOf and removeRoot (ADR 0100).
+    workspaces: registry,
     homeUrl: () => `app://osionos/index.html#bridge_token=${session.rearm()}`,
   };
 }

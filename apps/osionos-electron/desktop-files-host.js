@@ -66,8 +66,23 @@ const sensitiveBox = ({ label, name }) => ({
   detail: "Tools on this computer read this file and can run what it says.",
 });
 
+// LF40: the four effects are stated before the yes, because the third and fourth change files on disk.
+const workspaceBox = ({ label, path: folder }) => ({
+  buttons: ["Cancel", "Open as workspace"],
+  message: `Open “${label}” as a workspace?`,
+  detail: `${folder}\n\n• Its .omd files become pages.\n• Edits are saved into those files.\n• The first edit adds an id and ASAP fields to the front matter.\n• Deleting a page moves its file to the Trash.`,
+});
+
+// LF44: a folder of pages beside a page goes to the Trash only on this yes.
+const trashFolderBox = ({ name, count }) => ({
+  buttons: ["Cancel", "Move to Trash"],
+  message: `Move the folder “${name}” to the Trash?`,
+  detail: `It holds ${count} ${count === 1 ? "page" : "pages"}. You can restore it from the Trash.`,
+});
+
 // window() is the app's BrowserWindow or null; workspaceDirs() lists the workspace folders (LF14).
-async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, session, webFrameMain, dialog, window, log = console.error }) {
+// workspaces is the files edition's registry, so a root can open as a workspace (LF40, LF45, LF46).
+async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, session, webFrameMain, dialog, window, log = console.error }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const { openHostRoots } = await load("hostRoots.mjs");
   const { createFsSessions } = await load("hostFsSessions.mjs");
@@ -83,7 +98,8 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   };
   const roots = openHostRoots({ userData: userDataDir, home, appPaths, asapDir, workspaceDirs });
   const sessions = createFsSessions({
-    roots, chooseFolder,
+    roots, chooseFolder, workspaces,
+    confirmWorkspace: (root) => askOver(dialog, live(), workspaceBox(root)),
     confirmEdits: (root) => askOver(dialog, live(), editsBox(root)),
     confirmSensitive: (file) => askOver(dialog, live(), sensitiveBox(file)),
     isFocused: () => Boolean(live() && live().isFocused()),
@@ -106,4 +122,4 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   };
 }
 
-module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, sensitiveBox, startFilesHost };
+module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, sensitiveBox, workspaceBox, trashFolderBox, startFilesHost };

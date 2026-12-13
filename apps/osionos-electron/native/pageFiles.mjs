@@ -11,7 +11,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { posix } from "node:path";
-import { ConflictError, hashOf, portableName, readPage, resolveInside, scanWorkspace, sweepTemps, uniqueName, writePage } from "./workspaceFs.mjs";
+import { ConflictError, TooLargeError, hashOf, portableName, readPage, resolveInside, scanWorkspace, sweepTemps, uniqueName, writePage } from "./workspaceFs.mjs";
 import { parsePage, summaryOf } from "./pageSummary.mjs";
 import { fileTextOf } from "./pageFileText.mjs";
 import { searchPages } from "./pageSearch.mjs";
@@ -26,15 +26,16 @@ const PAGE_FIELDS = ["title", "icon", "cover", "coverPosition", "coverHeight", "
 const childDirOf = (rel) => rel.slice(0, -".omd".length);
 const parentRelOf = (rel) => (posix.dirname(rel) === "." ? null : `${posix.dirname(rel)}.omd`);
 
-export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = () => new Date().toISOString() }) {
-  sweepTemps(root);
+// external: externalPages.mjs rules for a folder the owner attached (ADR 0100); nothing swept there.
+export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = () => new Date().toISOString(), external = null }) {
+  if (!external) sweepTemps(root);
   let files = new Map();   // rel → {key, hash, id, mtime, meta, patch, todos}, from the last pass
   let entries = new Map(); // served id → {id, fileId, rel, hash}
   let byRel = new Map();   // rel → served id
   // F16: ids whose file changed or vanished since the last takeChanges(), whoever rescanned.
   // The app's own writes are absorbed where they happen (create, patch, remove), never reported.
   const changed = new Set(), removed = new Set();
-  let primed = false;
+  let primed = false, stale = false;
   // RW3: watched = the folder watcher is running; fresh = no event arrived since the last pass.
   // Caveat: an event the OS drops (inotify limits, network shares) leaves the store fresh but
   // wrong until the periodic pass; a write on that page answers 409 (RW5), never overwrites.
@@ -43,12 +44,13 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
   // a fresh array per request held 648 MiB RSS at 100 000 rows (rows bench, 2026-12-09).
   let listed = null;
   const ensureFresh = () => { if (!fresh) reconcile(); };
-  const derive = (text) => summaryOf(parsePage(codec, text));
+  const derive = external?.derive ?? ((text) => summaryOf(parsePage(codec, text)));
 
   // F3: a page id found in several files keeps every file; the extras are served under their
   // own ids so both stay visible, and their own file keeps the id it was written with.
   function reconcile() {
-    const scan = scanWorkspace(root, { derive, reuse: (rel, key) => { const f = files.get(rel); return f?.key === key ? f : null; } });
+    const scan = scanned();
+    if (!scan) return { pages: entries.size, duplicates: [], stale };
     const unchanged = scan.files.size === files.size && [...scan.files].every(([rel, f]) => files.get(rel) === f);
     files = scan.files;
     const next = new Map();
@@ -58,7 +60,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
         next.set(id, { id, fileId, rel: file.rel, hash: file.hash });
       });
     }
-    for (const rel of scan.withoutId) adopt(rel, next);
+    for (const rel of scan.withoutId) (external ? external.serveUnstamped(rel, files.get(rel).hash, next) : adopt(rel, next));
     if (primed) {
       for (const [id, e] of next) if (entries.get(id)?.hash !== e.hash) { changed.add(id); removed.delete(id); }
       for (const id of entries.keys()) if (!next.has(id)) { removed.add(id); changed.delete(id); }
@@ -69,6 +71,21 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
     fresh = watched;
     if (!unchanged) listed = null;
     return { pages: entries.size, duplicates: scan.duplicates };
+  }
+
+  // LF41: past the cap a first pass refuses the folder; a later one keeps the pages it served and
+  // reports no change, so a build dropped into the folder never reads as every page deleted.
+  function scanned() {
+    try {
+      stale = false;
+      return scanWorkspace(root, { derive, cap: external?.cap, reuse: (rel, key) => { const f = files.get(rel); return f?.key === key ? f : null; } });
+    } catch (e) {
+      if (!(e instanceof TooLargeError)) throw e;
+      stale = true;
+      if (!primed) throw new ApiError(409, { error: "workspace_too_large", ...e.counts });
+      fresh = watched;
+      return null;
+    }
   }
 
   // A hand-made .omd without an id gets one written into it, once: identity lives in the file.
@@ -129,6 +146,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       contentVersion: Number.isInteger(meta.version) ? meta.version : 0,
     };
     if (full) page.content = full.content ?? [];
+    if (file?.lossy) page.fileReadOnly = "lossy_file";
     return page;
   }
 
@@ -156,10 +174,21 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
     const name = uniqueName(portableName(title), ".omd", siblingsIn(dir, sameDir ? posix.basename(entry.rel) : undefined));
     const rel = joinRel(dir, name);
     if (rel === entry.rel) return;
+    if (external) beforeExternalMove(entry, rel);
     renameSync(resolveInside(root, entry.rel), resolveInside(root, rel));
     const oldKids = resolveInside(root, childDirOf(entry.rel));
     if (existsSync(oldKids)) renameSync(oldKids, resolveInside(root, childDirOf(rel)));
     reconcile();
+  }
+
+  const refuse = (code) => { if (code) throw new ApiError(409, { error: code }); };
+  // LF44: no folder of other files travels or is landed on; LF42: an unstamped page has its id
+  // written before the move, since the derived id follows the path.
+  function beforeExternalMove(entry, rel) {
+    refuse(external.moveRefusal(childDirOf(entry.rel), childDirOf(rel)));
+    if (!entry.unstamped) return;
+    const text = external.stamped(readFull(entry).text, entry.fileId, entry.rel);
+    if (text) absorb(entry, text, writePage(resolveInside(root, entry.rel), text, { expectHash: entry.hash }));
   }
 
   function isUnder(id, ancestorId) {
@@ -172,6 +201,8 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
     // The folder watcher's half of RW3 (workspaceWatch.mjs).
     setWatched(on) { watched = on; if (!on) fresh = false; },
     invalidate() { fresh = false; },
+    stale: () => stale,
+    idOf(rel) { ensureFresh(); return byRel.get(rel) ?? null; },
     takeChanges() { const out = { changed: [...changed], removed: [...removed] }; changed.clear(); removed.clear(); return out; },
     list() { ensureFresh(); return (listed ??= [...entries.values()].map((e) => pageOf(e))); },
     get(id) { ensureFresh(); return getPage(id); },
@@ -205,6 +236,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
         missed(entry, full);
         throw new ApiError(409, { code: "version_conflict", details: { version: pageOf(entry, full).contentVersion, content: full.content ?? [] } });
       }
+      if (files.get(entry.rel)?.lossy) throw new ApiError(409, { error: "lossy_file" });
       const page = pageOf(entry, full);
       if (body.content !== undefined) {
         if (!Array.isArray(body.content)) throw new ApiError(400, { error: "content_not_array" });
@@ -215,14 +247,15 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
         page.contentVersion += 1;
       }
       for (const key of PAGE_FIELDS) if (body[key] !== undefined) page[key] = body[key];
-      if (body.parentPageId !== undefined && body.parentPageId !== page.parentPageId) {
-        if (body.parentPageId && (body.parentPageId === entry.id || isUnder(body.parentPageId, entry.id))) throw new ApiError(400, { error: "parent_cycle" });
-        relocate(entry, folderFor(body.parentPageId), page.title);
-      } else if (body.title !== undefined) relocate(entry, posix.dirname(entry.rel) === "." ? "" : posix.dirname(entry.rel), page.title);
-      page.updatedAt = now();
-      const moved = entries.get(entry.id) ?? entry;
-      const text = fileTextOf(codec, page, moved.fileId);
+      // Inside the try: an external page's id is written before its move (LF42) and can conflict.
       try {
+        if (body.parentPageId !== undefined && body.parentPageId !== page.parentPageId) {
+          if (body.parentPageId && (body.parentPageId === entry.id || isUnder(body.parentPageId, entry.id))) throw new ApiError(400, { error: "parent_cycle" });
+          relocate(entry, folderFor(body.parentPageId), page.title);
+        } else if (body.title !== undefined) relocate(entry, posix.dirname(entry.rel) === "." ? "" : posix.dirname(entry.rel), page.title);
+        page.updatedAt = now();
+        const moved = entries.get(entry.id) ?? entry;
+        const text = fileTextOf(codec, page, moved.fileId);
         absorb(moved, text, writePage(resolveInside(root, moved.rel), text, { expectHash: moved.hash }));
       } catch (e) {
         if (!(e instanceof ConflictError)) throw e;
@@ -238,6 +271,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       ensureFresh();
       const entry = entryOf(id);
       const deletedIds = [...entries.values()].filter((e) => e.id === entry.id || isUnder(e.id, entry.id)).map((e) => e.id);
+      if (external) refuse(await external.trashRefusal(childDirOf(entry.rel)));
       const kids = resolveInside(root, childDirOf(entry.rel));
       await trash(resolveInside(root, entry.rel));
       if (existsSync(kids)) await trash(kids);

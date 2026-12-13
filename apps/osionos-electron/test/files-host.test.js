@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { resolveAppRequest, filesCsp, createAppHandler } = require("../desktop-app-protocol");
 const { isAllowedSubframeUrl, rendererCsp } = require("../desktop-guards");
-const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders, askOver, editsBox, sensitiveBox } = require("../desktop-files-host");
+const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders, askOver, editsBox, sensitiveBox, workspaceBox, trashFolderBox } = require("../desktop-files-host");
 
 const rendererDir = "/opt/osionos/renderer";
 const present = new Set(["index.html", "editor/index.html", "editor/assets/main.js", "terminal/index.html"].map((f) => path.join(rendererDir, f)));
@@ -148,5 +148,42 @@ describe("the boxes that guard a save are main's own (ADR 0099 LF32, LF37)", () 
     const box = sensitiveBox({ label: "~/site", name: ".github/workflows/ci.yml" });
     assert.deepEqual(box.buttons, ["Cancel", "Save"]);
     assert.match(box.message, /\.github\/workflows\/ci\.yml/);
+  });
+});
+
+describe("the boxes of a folder opened as a workspace are main's own (ADR 0100 LF40, LF44)", () => {
+  const dialogAnswering = (response, seen) => ({ showMessageBox: async (win, options) => { seen.push({ win, options }); return { response }; } });
+
+  it("LF40 names the folder, states the four effects, and only the second button opens it", async () => {
+    const seen = [];
+    const win = {};
+    const box = workspaceBox({ label: "~/notes", path: "/Users/me/notes" });
+    assert.deepEqual(box.buttons, ["Cancel", "Open as workspace"]);
+    assert.equal(await askOver(dialogAnswering(1, seen), win, box), true);
+    for (const response of [0, 2, -1]) assert.equal(await askOver(dialogAnswering(response, seen), win, box), false);
+    const { options } = seen[0];
+    assert.equal(options.defaultId, 0);
+    assert.equal(options.cancelId, 0);
+    assert.match(options.message, /~\/notes/);
+    assert.match(options.detail, /\/Users\/me\/notes/);
+    for (const effect of [/\.omd files become pages/, /saved into those files/, /first edit adds an id and ASAP fields to the front matter/, /moves its file to the Trash/]) assert.match(options.detail, effect);
+  });
+
+  it("LF44 names the folder and its page count, and only the second button trashes it", async () => {
+    const seen = [];
+    const box = trashFolderBox({ name: "Recipes", count: 12 });
+    assert.deepEqual(box.buttons, ["Cancel", "Move to Trash"]);
+    assert.match(box.message, /Recipes/);
+    assert.match(`${box.message} ${box.detail}`, /12 pages/);
+    assert.equal(await askOver(dialogAnswering(0, seen), {}, box), false);
+    assert.equal(await askOver(dialogAnswering(1, seen), {}, box), true);
+    assert.equal(seen[0].options.defaultId, 0);
+  });
+
+  it("LF40 LF44 keep everything as it is with no window to draw over", async () => {
+    const seen = [];
+    assert.equal(await askOver(dialogAnswering(1, seen), null, workspaceBox({ label: "a", path: "/a" })), false);
+    assert.equal(await askOver(dialogAnswering(1, seen), null, trashFolderBox({ name: "a", count: 1 })), false);
+    assert.deepEqual(seen, []);
   });
 });

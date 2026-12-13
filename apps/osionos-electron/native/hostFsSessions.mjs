@@ -13,6 +13,7 @@ import { createWatchHub } from "./.generated/hostfs/fs-watch.mjs";
 import { resolveTarget } from "./.generated/hostfs/fs-confine.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { createBoxLimiter } from "./hostFsBoxes.mjs";
+import { createWorkspaceOps } from "./hostFsWorkspaces.mjs";
 import { createKeyedQueue, saveLanding, saveMode, sensitivePattern } from "./hostFsWrites.mjs";
 import { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
@@ -25,6 +26,8 @@ const CONNECTOR_ONLY = new Set(["pick", "addRoot"]);
 
 export function createFsSessions({
   roots, chooseFolder, confirmEdits = async () => false, confirmSensitive = async () => false, isFocused, isLive,
+  // The files edition's workspace registry and the owner's yes to a folder as workspace (ADR 0100).
+  workspaces = null, confirmWorkspace = async () => false,
   ops = { ...fsOps, save: fsSave }, hub = createWatchHub(),
   newSecret = () => randomBytes(16).toString("hex"), now = Date.now,
   // Caveat: an op past this deadline is answered Interrupted, but the fs call cannot be cancelled;
@@ -35,6 +38,7 @@ export function createFsSessions({
   const limiter = createLimiter(nodeWide);
   const oneSavePerFile = createKeyedQueue();
   const inOneBox = createBoxLimiter({ isFocused, now, limits });
+  const spaces = createWorkspaceOps({ roots, workspaces, confirmWorkspace, inOneBox });
 
   function close(session) {
     sessions.delete(session.id);
@@ -122,7 +126,9 @@ export function createFsSessions({
       if (!session.watches.remove(watch)) throw fsFail("NotFound");
       return {};
     },
+    pageOf: async (_s, { root, rel }) => spaces.pageOf(root, rel),
     removeRoot: async (_s, { root }) => {
+      spaces.detachRoot(root);
       await roots.remove(root);
       endWatchesOf(root);
       broadcast({ op: "roots" });
@@ -208,6 +214,7 @@ export function createFsSessions({
       if (!saveMode(request)) return { error: "Unsupported" };
       const root = await editable(request.root);
       const landing = await saveLanding(root, request.rel);
+      if (spaces.refusesSave(request.root, request.rel, landing)) return { error: "ReadOnly" };
       const refused = await sensitiveRefusal(session, request.root, request.rel);
       if (refused) return { error: refused };
       const step = session.saves.take(request);
@@ -238,6 +245,7 @@ export function createFsSessions({
     if (REFUSED_WRITES.has(request.op)) return { error: "ReadOnly" };
     if (request.op === "chooseRoot") return choose();
     if (request.op === "allowEdits") return allowEdits(request.root);
+    if (request.op === "asWorkspace") return spaces.asWorkspace(request.root);
     if (request.op === "write") return write(session, request);
     if (CONNECTOR_ONLY.has(request.op) || !Object.hasOwn(PERFORM, request.op)) return { error: "Unsupported" };
     return enqueue(session, () => PERFORM[request.op](session, request));
