@@ -8,27 +8,12 @@ const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { fakeRoots } = require("./fake-roots");
 
 const modulePath = path.join(__dirname, "..", "native", "hostFsSessions.mjs");
 const hubPath = path.join(__dirname, "..", "native", ".generated", "hostfs", "fs-watch.mjs");
 const ID_A = "a".repeat(16);
 const ID_B = "b".repeat(16);
-
-function fakeRoots(dirs) {
-  const map = new Map(Object.entries(dirs));
-  const edits = new Set();
-  const label = (id) => `~/${id.slice(0, 2)}`;
-  return {
-    map, edits,
-    list: async () => [...map.keys()].map((id) => ({ id, label: label(id), missing: false, allowEdits: edits.has(id) })),
-    resolve: async (id) => map.get(id) ?? null,
-    access: async (id) => (map.has(id) ? { real: map.get(id), allowEdits: edits.has(id) } : null),
-    describe: async (id) => (map.has(id) ? { label: label(id), path: map.get(id), allowEdits: edits.has(id) } : null),
-    allowEdits: async (id) => { edits.add(id); },
-    add: async (abs) => { map.set(ID_B, abs); return { id: ID_B, label: "~/picked" }; },
-    remove: async (id) => map.delete(id),
-  };
-}
 
 function deferred() {
   let resolve;

@@ -12,6 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { treeHash } = require("./tree-hash");
+const { fakeRoots: fakeRootsOf } = require("./fake-roots");
 
 const NATIVE = path.join(__dirname, "..", "native");
 const ROOT = "a".repeat(16);
@@ -26,22 +27,7 @@ before(async () => {
   ({ createFsApi } = await load("hostFsApi.mjs"));
 });
 
-// The roots side as hostRoots answers it; `refusals` stands in for its LF39 overlap rules.
-function fakeRoots(dirs) {
-  const map = new Map(Object.entries(dirs));
-  const edits = new Set();
-  const refusals = new Map();
-  return {
-    map, edits, refusals,
-    list: async () => [...map.keys()].map((id) => ({ id, label: `~/${path.basename(map.get(id))}`, missing: false, allowEdits: edits.has(id) })),
-    resolve: async (id) => map.get(id) ?? null,
-    access: async (id) => (map.has(id) ? { real: map.get(id), allowEdits: edits.has(id) } : null),
-    describe: async (id) => (map.has(id) ? { label: `~/${path.basename(map.get(id))}`, path: map.get(id), allowEdits: edits.has(id) } : null),
-    allowEdits: async (id) => { edits.add(id); },
-    remove: async (id) => map.delete(id),
-    workspaceRefusal: async (id) => (map.has(id) ? refusals.get(id) ?? null : "not a served folder"),
-  };
-}
+const fakeRoots = (dirs) => fakeRootsOf(dirs, { label: (_id, dir) => `~/${path.basename(dir)}` });
 
 function deferred() {
   let resolve;
