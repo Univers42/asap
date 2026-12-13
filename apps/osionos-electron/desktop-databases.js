@@ -5,15 +5,22 @@
 const { performance } = require("node:perf_hooks");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
-const { validMount, fieldsFromDsn, loadMounts, saveMounts, trustsLocalSqlServerCertificate, loopbackPortOf } = require("./desktop-mounts");
+const { validMount, fieldsFromDsn, loadMounts, saveMounts, trustsLocalSqlServerCertificate, loopbackPortOf, fitsRouterEnv } = require("./desktop-mounts");
 
 const { sqliteFilesIn } = require("./desktop-sqlite-folder");
 const { openBatch } = require("./desktop-databases-batch");
 
-// Caveat: 40 is the ruling's ceiling (attach-folder AF6), not a measured limit of the router;
-// its open-file count at 40 SQLite mounts is measured per platform before a release (AF9).
-const MOUNTS_MAX = 40;
+// Caveat: 100 is ruling offer-no-dead-end ND8, measured on Linux only (0.6.18, fds.sh 100): 103
+// SQLite mounts, 0 errors, 409 router fds after one schema and one list each. Engine mounts'
+// sockets and the macOS soft limit are not measured; the router's own raise to 4096 (ND10) is
+// what keeps 100 under a 256 soft limit, and ND13 checks it on a Mac before a release.
+const MOUNTS_MAX = 100;
 const refuse = (status, message) => { throw Object.assign(new Error(message), { status }); };
+// Ruling offer-no-dead-end ND9: checked before every restart, so an over-long list never stops
+// the router that is serving the current mounts.
+const requireRouterEnvFits = (mounts) => {
+  if (!fitsRouterEnv(mounts)) refuse(422, "These connection strings together are too long for ASAP's database router. Detach a database with a long connection string first.");
+};
 
 const CERTIFICATE_HINT = " ASAP checks a SQL Server's certificate unless every attached SQL Server is on this computer (127.0.0.1, localhost or ::1); one that signs its own certificate fails that check.";
 
@@ -63,9 +70,10 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
     const current = records();
     // The shared root of every attach path (ruling local-engine-offer LE24).
     if (current.length >= MOUNTS_MAX) refuse(422, `ASAP keeps at most ${MOUNTS_MAX} attached databases.`);
+    const tries = attempts(input).map((attempt) => validMount(attempt, reservedPorts()));
+    for (const m of tries) requireRouterEnvFits([...current, m]);
     let mount, probe;
-    for (const attempt of attempts(input)) {
-      mount = validMount(attempt, reservedPorts());
+    for (mount of tries) {
       await running().setMounts([...current, mount]);
       probe = await running().probeMount(mount.id);
       if (probe.ok) break;
@@ -95,6 +103,7 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
     const twice = mounts.filter((m) => have.has(m.dsn)).map((m) => ({ name: m.label, reason: "already_attached" }));
     if (current.length + fresh.length > MOUNTS_MAX) refuse(422, `ASAP keeps at most ${MOUNTS_MAX} attached databases.`);
     if (fresh.length === 0) return { attached: [], skipped: [...skipped, ...twice] };
+    requireRouterEnvFits([...current, ...fresh]);
     const { opened, refused } = await openBatch(running(), current, fresh);
     if (opened.length > 0) saveMounts(file, [...current, ...opened], safeStorage);
     return { attached: opened.map(listed), skipped: [...skipped, ...twice, ...refused.map((m) => ({ name: m.label, reason: "could_not_open" }))] };
@@ -161,6 +170,7 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
     loopbackPorts: (hasRoom = () => false) => [...reservedPorts(), ...records().map((m) => loopbackPortOf(m.dsn)).filter((port) => port && !hasRoom(port))],
     detach: queued(async (id) => {
       const next = records().filter((m) => m.id !== String(id));
+      requireRouterEnvFits(next);
       await running().setMounts(next);
       saveMounts(file, next, safeStorage);
     }),

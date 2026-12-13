@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { createDatabases } = require("../desktop-databases");
+const { createDatabases, MOUNTS_MAX } = require("../desktop-databases");
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "attach-folder-")));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -95,10 +95,10 @@ describe("attachFolder", () => {
     assert.deepEqual(answer.skipped.map((s) => s.reason), ["bad_name"]);
   });
 
-  it("refuses more than 40 databases in total before asking, and writes nothing", async () => {
-    const dir = folder(Array.from({ length: 41 }, (_, i) => `t${i}.db`));
+  it("refuses more than MOUNTS_MAX databases in total before asking, and writes nothing", async () => {
+    const dir = folder(Array.from({ length: MOUNTS_MAX + 1 }, (_, i) => `t${i}.db`));
     const { databases, router, asked, file } = store({ dir });
-    await assert.rejects(databases.attachFolder(), (e) => e.status === 422 && /41 new SQLite files/.test(e.message));
+    await assert.rejects(databases.attachFolder(), (e) => e.status === 422 && e.message.includes(`${MOUNTS_MAX + 1} new SQLite files`));
     assert.deepEqual([asked, router.restarts, fs.existsSync(file)], [[], [], false]);
   });
 

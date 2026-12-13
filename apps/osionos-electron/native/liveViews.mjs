@@ -9,8 +9,8 @@ import { ApiError } from "./pageFiles.mjs";
 
 const PREFIX = "liveviews:";
 const KEY_MAX = 200;
-// Bounded so a page in a loop cannot grow the file without end: 40 mounts of 100 tables each.
-const ENTRY_MAX = 4000;
+// Bounded so a page in a loop cannot grow the file without end: 100 mounts of 100 tables each.
+const ENTRY_MAX = 10000;
 
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const isViewsKey = (key) => typeof key === "string" && key.startsWith(PREFIX) && key.length <= KEY_MAX;

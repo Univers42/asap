@@ -50,15 +50,30 @@ async function findEngines({ taken, declined, table = PROBES, connect = answers,
   return found.filter(Boolean);
 }
 
-const OVER_CAP = `The login line in ${LOGINS_FILE} names more databases than ASAP can still attach (${MOUNTS_MAX} at most): detach some, or attach them one by one.`;
+// ND7: a database that failed to attach, remembered for this exact engine-logins.txt. The stamp
+// carries nothing derived from the password, and any edit to the file changes it.
+// Caveat: dev:ino:size:mtimeMs misses an edit that keeps the size within one mtime tick (a
+// coarse-clock filesystem); that name then stays unoffered until the next real edit.
+const failedKey = (line, database, stamp) => `engine-failed:${line.engine}:${line.port}:${database}@${stamp}`;
 
-// The usable login of each found engine, by port: the line, and what it would attach (LE20, LE21).
-function loginsByPort({ found, text, databases, log }) {
+function rememberFailed({ declinedFile, keys, stamp }) {
+  if (!stamp || keys.length === 0) return;
+  const kept = readDeclined(declinedFile).filter((k) => !k.startsWith("engine-failed:") || k.endsWith(`@${stamp}`));
+  saveDeclined(declinedFile, [...new Set([...kept, ...keys])]);
+}
+
+// The usable login of each found engine, by port: the line, and what it would attach (LE20, LE21),
+// less the names that failed with this same file (ND7).
+function loginsByPort({ found, text, stamp, declined, databases, log }) {
   const lines = parseLogins(text, log);
   const byPort = new Map();
   for (const engine of found) {
     const line = matchLogin(lines, engine, log);
-    if (line) byPort.set(engine.port, { line, ...loginPlan(line, { records: databases.records(), reserved: databases.reservedPorts(), host: engine.host }) });
+    if (!line) continue;
+    const plan = loginPlan(line, { records: databases.records(), reserved: databases.reservedPorts(), host: engine.host });
+    if (plan.skipped.length > 0) log(`[files] engine offer: ${plan.skipped.length} databases on port ${engine.port} cannot be attached.`);
+    const inputs = plan.inputs.filter((i) => !declined.includes(failedKey(line, i.database, stamp)));
+    byPort.set(engine.port, { line, stamp, inputs, skipped: plan.skipped, remembered: plan.inputs.length - inputs.length });
   }
   return byPort;
 }
@@ -70,32 +85,43 @@ async function offersOf({ databases, logins, declined, table, connect, log }) {
   const mayRead = logins?.mayExist() ?? false;
   const found = await findEngines({ taken: mayRead ? databases.reservedPorts() : databases.loopbackPorts(), declined, table, connect, log });
   const file = found.length > 0 && mayRead ? await logins.read() : {};
-  const byPort = file.text ? loginsByPort({ found, text: file.text, databases, log }) : new Map();
-  const unattachedLeft = (port) => { const login = byPort.get(port); return Boolean(login) && login.inputs.length + login.skipped.length > 0; };
+  const byPort = file.text ? loginsByPort({ found, text: file.text, stamp: logins.stamp(), declined, databases, log }) : new Map();
+  // ND6: skipped names alone no longer keep a port offered; they would lead to the window again.
+  const unattachedLeft = (port) => (byPort.get(port)?.inputs.length ?? 0) > 0;
   const taken = databases.loopbackPorts(unattachedLeft);
-  return found.filter((engine) => !taken.includes(engine.port)).map((engine) => {
+  return found.filter((engine) => !taken.includes(engine.port)).flatMap((engine) => {
     const login = byPort.get(engine.port);
-    if (!login || login.inputs.length === 0) return { engine, note: file.reason };
-    if (databases.records().length + login.inputs.length > MOUNTS_MAX) return { engine, note: OVER_CAP };
-    return { engine, login };
+    if (login?.inputs.length > 0) return [{ engine, login }];
+    // ND7: every name left failed with this file; the shipped box would only lead to the same failure.
+    return login?.remembered > 0 ? [] : [{ engine, note: file.reason }];
   });
 }
 
-// LE25–LE28: one attach at a time with the login in memory, then one box for all of them. A
-// failure opens the attach window for the rest; no message shown or logged carries the password.
-async function attachLogin({ engine, login, databases, showResult, openAttach, shortcut, log }) {
+// ND1: read right before each box, so an engine attached earlier in this launch counts.
+function fitsCap({ offer, databases, log }) {
+  const count = databases.records().length;
+  if (offer.login ? count + offer.login.inputs.length <= MOUNTS_MAX : count < MOUNTS_MAX) return true;
+  log(`[files] engine offer: port ${offer.engine.port} not offered: ${count} of ${MOUNTS_MAX} databases attached.`);
+  return false;
+}
+
+const ATTACH_HINT = "Attach a database (⌘⇧D / Ctrl+Shift+D)";
+
+// LE25–LE27, ND3: one attach at a time with the login in memory, then one box for all of them.
+// A failure names the shortcut instead of opening the window, which could refuse at the cap; no
+// message shown or logged carries the password.
+async function attachLogin({ engine, login, databases, declinedFile, showResult, log }) {
   const { line, inputs } = login;
   const failed = [];
   for (const input of inputs) {
-    try { await databases.attach(input); } catch (e) { failed.push(`${input.database}: ${redact(e.message, line.password)}`); }
+    try { await databases.attach(input); } catch (e) { failed.push({ database: input.database, text: `${input.database}: ${redact(e.message, line.password)}` }); }
   }
   if (failed.length > 0) log(`[files] engine offer: ${failed.length} of ${inputs.length} databases on port ${engine.port} not attached.`);
-  const rest = failed.length > 0 ? [`The rest can be attached from "Attach a database" (${shortcut}), open now with the engine, host and port filled in.`] : [];
+  rememberFailed({ declinedFile, keys: failed.map((f) => failedKey(line, f.database, login.stamp)), stamp: login.stamp });
   await showResult({
     message: `Attached ${inputs.length - failed.length} of ${inputs.length} ${inputs.length === 1 ? "database" : "databases"} on port ${engine.port}.`,
-    detail: [...failed, ...rest].join("\n\n"),
+    detail: failed.length > 0 ? [...failed.map((f) => f.text), ATTACH_HINT].join("\n\n") : "",
   });
-  if (failed.length > 0) openAttach({ engine: line.engine, host: engine.host, port: engine.port });
 }
 
 // One box, and with a login its attaches and their result, under one whileAsking (LE26).
@@ -121,15 +147,21 @@ async function offerEngines(options) {
   const shown = [];
   if (room <= 0) return shown;
   const offers = await offersOf({ databases, logins: options.logins, declined: readDeclined(declinedFile), table, connect, log });
-  for (const offer of offers.slice(0, room)) {
+  for (const offer of offers) {
+    if (shown.length >= room) break;
+    if (!fitsCap({ offer, databases, log })) continue;
     const { engine } = offer;
     let answer;
-    try { answer = await askOne({ offer, options: { shortcut: "Ctrl+Shift+D", inKeychain: () => false, ...options, log } }); } catch (e) { log("[files] engine offer:", e.message); continue; }
+    try { answer = await askOne({ offer, options: { inKeychain: () => false, ...options, log } }); } catch (e) { log("[files] engine offer:", e.message); continue; }
     if (answer === "never") saveDeclined(declinedFile, [...readDeclined(declinedFile), declinedKey(engine)]);
-    if (answer === "attach" && !offer.login) openAttach({ engine: engine.engine, host: engine.host, port: engine.port });
     shown.push({ engine: engine.engine, port: engine.port, answer });
-    // WHY stop: the attach window or the result box is now in front; a second box would cover it.
-    if (answer === "attach") break;
+    if (answer !== "attach" || offer.login) continue;
+    // ND2: the window would refuse every attach at the cap.
+    if (databases.records().length < MOUNTS_MAX) openAttach({ engine: engine.engine, host: engine.host, port: engine.port });
+    else log(`[files] engine offer: attach window for port ${engine.port} not opened: ${MOUNTS_MAX} databases attached.`);
+    // WHY stop after a no-login "attach" only (ND5): the window is now in front, and a box would
+    // cover it. A login box's result box is answered before the next box opens.
+    break;
   }
   return shown;
 }
@@ -146,7 +178,6 @@ function launchOffers({ win, dialog, documentsDir, userDataDir, databases, openA
     afterFolders: (folders) => offerEngines({
       room: OFFERS_MAX - folders.length, declinedFile, databases, logins, inKeychain, openAttach,
       ask: offerEngine, askLogin: offerLogin, showResult: showLoginResult,
-      shortcut: process.platform === "darwin" ? "⌘⇧D" : "Ctrl+Shift+D",
     }).catch((e) => console.error("[files] engine offer:", e.message)),
   });
 }

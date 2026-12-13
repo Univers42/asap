@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createDatabases } = require("../desktop-databases");
+const { createDatabases, MOUNTS_MAX } = require("../desktop-databases");
 const { folderDialogs } = require("../desktop-folder-dialogs");
 const { ownFolders, offerOwnFolders, offerWhenFocused, FOLDER_NAME } = require("../desktop-own-folder");
 
@@ -88,11 +88,11 @@ describe("offerOwnFolders", () => {
     assert.equal((await offer({ docs, s: store(), answers: [] })).asked.length, 4);
   });
   it("shows no box for a folder that would pass the limit, and says so in the log", async () => {
-    const docs = documents({ big: Array.from({ length: 41 }, (_, i) => `f${i}.db`) });
+    const docs = documents({ big: Array.from({ length: MOUNTS_MAX + 1 }, (_, i) => `f${i}.db`) });
     const lines = [];
     const { asked } = await offer({ docs, s: store(), answers: ["attach"], log: (line) => lines.push(line) });
     assert.equal(asked.length, 0);
-    assert.match(lines[0], /41 new databases/);
+    assert.ok(lines[0].includes(`${MOUNTS_MAX + 1} new databases`), lines[0]);
   });
   it("refuses a hand attach while the offer box is open, and never mounts a file twice", async () => {
     const docs = documents({ a: ["a.db"] });

@@ -160,9 +160,22 @@ function loadMounts(file, safeStorage) {
   return Array.isArray(list) ? list : [];
 }
 
+// The NANO_MOUNTS text the router child is started with; native/routerChild.mjs builds the same
+// text (a test holds the two equal) because no native module loads this CommonJS one.
+const routerMountsJson = (mounts) => JSON.stringify(Object.fromEntries(mounts.map((m) => [m.id, { engine: m.engine, dsn: m.dsn, isolation: "tenant_owned" }])));
+
+// Caveat: a margin under each OS's limit for one variable (Linux MAX_ARG_STRLEN 131072 bytes per
+// "NAME=value", Windows 32767 characters), not a measurement of the whole environment: macOS has
+// no per-variable limit but ARG_MAX (1 MiB) for all of it, so 120 000 is stricter there than needed.
+const ROUTER_ENV_MAX = Object.freeze({ win32: 32000, other: 120000 });
+function fitsRouterEnv(mounts, platform = process.platform) {
+  const text = routerMountsJson(mounts);
+  return platform === "win32" ? text.length <= ROUTER_ENV_MAX.win32 : Buffer.byteLength(text) <= ROUTER_ENV_MAX.other;
+}
+
 // Returns whether the file is sealed by the OS keychain (false: a 0600 plain file).
 function saveMounts(file, mounts, safeStorage) {
   return sealedFiles(safeStorage).write(file, JSON.stringify(mounts));
 }
 
-module.exports = { ENGINES, hostOf, loopbackPortOf, loopbackDatabaseOf, validLabel, mountDsn, validMount, trustsLocalSqlServerCertificate, fieldsFromDsn, loadMounts, saveMounts };
+module.exports = { ENGINES, hostOf, loopbackPortOf, loopbackDatabaseOf, validLabel, mountDsn, validMount, trustsLocalSqlServerCertificate, fieldsFromDsn, loadMounts, saveMounts, routerMountsJson, fitsRouterEnv };

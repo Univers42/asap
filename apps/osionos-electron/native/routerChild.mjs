@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 const LOOPBACK = "127.0.0.1";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -52,12 +52,28 @@ export function forgetStaleKeys(routerDir) {
   for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(join(routerDir, `nano_meta.db${suffix}`), { force: true });
 }
 
-const routerMounts = (mounts) => JSON.stringify(Object.fromEntries(mounts.map((m) => [m.id, { engine: m.engine, dsn: m.dsn, isolation: "tenant_owned" }])));
+// WHY: macOS starts an app with a soft limit of 256 open files, and 100 mounts hold more than that
+// (ruling offer-no-dead-end ND8/ND10). The shell raises it, writes the result to router.log, then
+// execs the router, so the child pid is the router's. A constant, never built from a value:
+// the binary reaches it only as $0 (argv[2]), so no character in its path is read as shell.
+// Caveat: a hard limit under 4096 leaves the soft one where it was; the log line shows it.
+export const ROUTER_SCRIPT = '[ "$(ulimit -Sn)" -lt 4096 ] 2>/dev/null && ulimit -Sn 4096; echo "router fd limit: $(ulimit -Sn)" >&2; exec "$0"';
+
+// [command, args]; Windows has no soft limit to raise and no /bin/sh, so it starts the binary itself.
+// An absolute path only: a relative one would be looked up on PATH, and "-x" read as an option.
+function routerCommand(binary, platform) {
+  if (!isAbsolute(String(binary))) throw new Error("The database router's path must be absolute.");
+  return platform === "win32" ? [binary, []] : ["/bin/sh", ["-c", ROUTER_SCRIPT, binary]];
+}
+
+export const routerMounts = (mounts) => JSON.stringify(Object.fromEntries(mounts.map((m) => [m.id, { engine: m.engine, dsn: m.dsn, isolation: "tenant_owned" }])));
 
 // binary: the router executable. dataDir: where its key store and log live (owner-only).
 // acceptsUnverifiedSqlServer(mounts): whether this start skips SQL Server certificate checks
 // (desktop-mounts.js trustsLocalSqlServerCertificate); decided again on every start.
-export function createRouterChild({ binary, dataDir, key = randomBytes(32).toString("hex"), readyTimeoutMs = 15000, acceptsUnverifiedSqlServer = () => false }) {
+// spawnProcess and platform exist for the tests of the start command (ND12).
+export function createRouterChild({ binary, dataDir, key = randomBytes(32).toString("hex"), readyTimeoutMs = 15000, acceptsUnverifiedSqlServer = () => false, spawnProcess = spawn, platform = process.platform }) {
+  const [command, args] = routerCommand(binary, platform);
   let child = null;
   let url = null;
   let port = null;
@@ -97,7 +113,7 @@ export function createRouterChild({ binary, dataDir, key = randomBytes(32).toStr
     let spawned;
     try {
       writeSync(log, `${new Date().toISOString()} router start: SQL Server certificates ${unverified ? "accepted unverified (every SQL Server is on this computer)" : "verified"}\n`);
-      spawned = spawn(binary, [], { stdio: ["ignore", log, log], env: childEnv({
+      spawned = spawnProcess(command, args, { stdio: ["ignore", log, log], env: childEnv({
         ...(unverified ? { DATA_PLANE_TLS_INSECURE: "1" } : {}),
         // The owner's SQLite files keep their journal mode and get no side files from a read
         // (ruling sqlite-attach-no-wal SW1; a router without the switch ignores it).

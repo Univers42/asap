@@ -4,56 +4,15 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createDatabases } = require("../desktop-databases");
+const { MOUNTS_MAX } = require("../desktop-databases");
 const { folderDialogs } = require("../desktop-folder-dialogs");
-const { saveMounts } = require("../desktop-mounts");
-const { offerEngines } = require("../desktop-engine-offer");
 const { REASONS, loginsFile } = require("../desktop-engine-logins");
+const { PASSWORD, POSTGRES, uuid, remote, only, engineOfferStubs, fakeLogins, run, attachedNames } = require("./engine-offer-stubs");
 
-const PASSWORD = "Fake-pw#7%q";
-const POSTGRES = `postgres 127.0.0.1:5432 user me password ${PASSWORD} database app,shop`;
 let root;
-let n = 0;
 before(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "engine-login-offer-")); });
 after(() => fs.rmSync(root, { recursive: true, force: true }));
-
-const uuid = (i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
-// The router stands in for the bridge: failing(mount) decides a probe, and a failure echoes the
-// whole DSN, password included, the way a careless driver message would.
-function store({ mounts = [], failing = () => false, gate = null } = {}) {
-  const file = path.join(root, `mounts-${++n}.json`);
-  if (mounts.length) saveMounts(file, mounts, null);
-  const router = {
-    current: [], order: [],
-    async setMounts(list) { this.current = list; },
-    async probeMount(id) {
-      const m = this.current.find((x) => x.id === id);
-      this.order.push(m.dsn);
-      if (gate) await gate;
-      return failing(m) ? { ok: false, message: `could not connect to ${m.dsn}` } : { ok: true, tables: 1 };
-    },
-  };
-  const databases = createDatabases({ file, safeStorage: null, router: () => router, reservedPorts: () => [] });
-  return { databases, router, declinedFile: path.join(root, `declined-${n}.json`) };
-}
-const fakeLogins = (text, reason) => {
-  const file = { file: "/Docs/ASAP Databases/engine-logins.txt", reads: 0, mayExist: () => true };
-  file.read = async () => { file.reads += 1; return text ? { text } : reason ? { reason } : {}; };
-  return file;
-};
-const only = (port) => async (host, p) => host === "127.0.0.1" && p === port;
-function run({ s, logins, replies = [], connect = only(5432), table }) {
-  const seen = { asked: [], logins: [], results: [], opened: [], log: [] };
-  const answer = async () => replies[seen.asked.length + seen.logins.length - 1] ?? "later";
-  return offerEngines({
-    room: 4, declinedFile: s.declinedFile, databases: s.databases, logins, inKeychain: () => true, connect, table,
-    ask: (q) => { seen.asked.push(q); return answer(); },
-    askLogin: (q) => { seen.logins.push(q); return answer(); },
-    showResult: async (r) => { seen.results.push(r); },
-    openAttach: (fill) => seen.opened.push(fill), log: (...l) => seen.log.push(l.join(" ")),
-  }).then((shown) => ({ shown, ...seen }));
-}
-const attachedNames = (s) => s.databases.records().map((m) => m.dsn.slice(m.dsn.lastIndexOf("/") + 1));
+const { store } = engineOfferStubs(() => root);
 
 describe("the login box (LE22, LE23)", () => {
   it("lists what it will attach, with the user and the file, and \"Attach\" attaches exactly that", async () => {
@@ -119,25 +78,23 @@ describe("what is already attached", () => {
   });
 });
 
-describe("the cap of 40 (LE24)", () => {
-  const remote = (i) => ({ id: uuid(i), engine: "postgresql", label: `r${i}`, dsn: `postgres://u:p@db.example.com:5432/r${i}` });
-
-  it("39 attached and a line of 2: the shipped box says why, and nothing is attached", async () => {
-    const s = store({ mounts: Array.from({ length: 39 }, (_, i) => remote(i + 1)) });
-    const r = await run({ s, logins: fakeLogins(POSTGRES), replies: ["attach"] });
-    assert.equal(r.logins.length, 0);
-    assert.match(r.asked[0].note, /names more databases than ASAP can still attach/);
-    assert.equal(s.databases.records().length, 39);
+describe("the cap (LE24, ND1)", () => {
+  it("two short of the cap and a line of 3: no box at all, one log line with port and count, nothing attached", async () => {
+    const s = store({ mounts: Array.from({ length: MOUNTS_MAX - 2 }, (_, i) => remote(i + 1)) });
+    const r = await run({ s, logins: fakeLogins(`${POSTGRES},crm`), replies: ["attach"] });
+    assert.deepEqual([r.logins.length, r.asked.length, r.opened.length], [0, 0, 0]);
+    assert.deepEqual(r.log, [`[files] engine offer: port 5432 not offered: ${MOUNTS_MAX - 2} of ${MOUNTS_MAX} databases attached.`]);
+    assert.equal(s.databases.records().length, MOUNTS_MAX - 2);
   });
 
-  it("attach itself refuses the 41st with a 422", async () => {
-    const s = store({ mounts: Array.from({ length: 40 }, (_, i) => remote(i + 1)) });
+  it(`attach itself refuses the ${MOUNTS_MAX + 1}st with a 422`, async () => {
+    const s = store({ mounts: Array.from({ length: MOUNTS_MAX }, (_, i) => remote(i + 1)) });
     await assert.rejects(s.databases.attach({ engine: "postgresql", label: "x", host: "127.0.0.1", port: 5432, user: "u", password: "p", database: "x" }), { status: 422 });
   });
 });
 
-describe("attaching (LE25–LE28)", () => {
-  it("one at a time, then one result box; a failure opens the form and leaks no password (LE27)", async () => {
+describe("attaching (LE25–LE27, ND3)", () => {
+  it("one at a time, then one result box naming the shortcut; a failure opens no window and leaks no password", async () => {
     const s = store({ failing: (m) => m.dsn.endsWith("/shop") });
     const r = await run({ s, logins: fakeLogins(POSTGRES), replies: ["attach"] });
     assert.deepEqual(s.router.order.map((d) => d.slice(d.lastIndexOf("/") + 1)), ["app", "shop"]);
@@ -145,8 +102,8 @@ describe("attaching (LE25–LE28)", () => {
     assert.equal(r.results.length, 1);
     assert.equal(r.results[0].message, "Attached 1 of 2 databases on port 5432.");
     assert.match(r.results[0].detail, /^shop: ASAP could not open this database: could not connect to postgres:\/\/•••@127\.0\.0\.1:5432\/shop/);
-    assert.match(r.results[0].detail, /The rest can be attached from "Attach a database" \(Ctrl\+Shift\+D\)/);
-    assert.deepEqual(r.opened, [{ engine: "postgresql", host: "127.0.0.1", port: 5432 }]);
+    assert.ok(r.results[0].detail.endsWith("\n\nAttach a database (⌘⇧D / Ctrl+Shift+D)"), r.results[0].detail);
+    assert.deepEqual(r.opened, []);
     const everything = JSON.stringify([r.results, r.log, r.logins, r.shown]);
     for (const form of [PASSWORD, encodeURIComponent(PASSWORD)]) assert.equal(everything.includes(form), false);
   });

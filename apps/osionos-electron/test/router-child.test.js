@@ -85,3 +85,105 @@ it("turns the sorted-order cache on only when asked, with its spill directory be
   assert.equal(fs.statSync(spill).isDirectory(), true);
   fs.rmSync(dir, { recursive: true });
 });
+
+// Ruling offer-no-dead-end ND10–ND12: on macOS and Linux the router starts through /bin/sh, which
+// raises the soft open-file limit to 4096 and then execs it, so the child is the router itself.
+const childModule = () => import(pathToFileURL(path.join(__dirname, "..", "native", "routerChild.mjs")).href);
+const noProc = process.platform !== "linux" && "reads /proc";
+
+it("childEnv never passes ENV, BASH_ENV or an exported shell function, which sh would run before exec (ND11)", async () => {
+  const { childEnv } = await childModule();
+  const env = childEnv({}, { PATH: "/bin", ENV: "/tmp/x", BASH_ENV: "/tmp/y", "BASH_FUNC_x%%": "() { id; }" });
+  assert.deepEqual(env, { PATH: "/bin" });
+});
+
+it("hands the binary to the shell as argv[2] only, with the script as a constant (ND10, ND12)", async () => {
+  const { EventEmitter } = require("node:events");
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const { createRouterChild, ROUTER_SCRIPT } = await childModule();
+  assert.equal(ROUTER_SCRIPT, '[ "$(ulimit -Sn)" -lt 4096 ] 2>/dev/null && ulimit -Sn 4096; echo "router fd limit: $(ulimit -Sn)" >&2; exec "$0"');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "router-stub-"));
+  const binary = path.join(dir, "my $(id) router");
+  const calls = [];
+  const spawnProcess = (command, args, options) => {
+    calls.push({ command, args, options });
+    const fake = Object.assign(new EventEmitter(), { kill() {}, exitCode: null, signalCode: null });
+    setImmediate(() => fake.emit("exit", 127, null));
+    return fake;
+  };
+  for (const [platform, command, args] of [["linux", "/bin/sh", ["-c", ROUTER_SCRIPT, binary]], ["darwin", "/bin/sh", ["-c", ROUTER_SCRIPT, binary]], ["win32", binary, []]]) {
+    calls.length = 0;
+    const router = createRouterChild({ binary, dataDir: path.join(dir, platform), readyTimeoutMs: 2000, spawnProcess, platform });
+    await assert.rejects(router.setMounts([{ id: "m", engine: "sqlite", dsn: "x" }]), /code 127/);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].command, command, platform);
+    assert.deepEqual(calls[0].args, args, platform);
+    assert.equal(calls[0].options.shell, undefined);
+  }
+  assert.throws(() => createRouterChild({ binary: "router/nano-router", dataDir: dir }), /absolute/);
+  assert.throws(() => createRouterChild({ binary: "-x", dataDir: dir }), /absolute/);
+  fs.rmSync(dir, { recursive: true });
+});
+
+it("the script raises a 1024 soft limit to 4096 before it execs (ND10)", { skip: noShellScripts }, () => {
+  const { spawnSync } = require("node:child_process");
+  return childModule().then(({ ROUTER_SCRIPT }) => {
+    const hard = Number(spawnSync("/bin/sh", ["-c", "ulimit -Hn"], { encoding: "utf8" }).stdout);
+    if (!(hard >= 4096)) return assert.fail(`this machine's hard limit ${hard} is under 4096`);
+    const parent = 'ulimit -Sn 1024; echo "parent: $(ulimit -Sn)" >&2; exec /bin/sh -c "$1" /bin/true';
+    const run = spawnSync("/bin/sh", ["-c", parent, "sh", ROUTER_SCRIPT], { encoding: "utf8", timeout: 5000 });
+    assert.equal(run.status, 0);
+    assert.match(run.stderr, /parent: 1024\nrouter fd limit: 4096\n/);
+    // A hard limit of 1024 cannot be raised: the router still starts, and the log says 1024.
+    const capped = 'ulimit -n 1024; exec /bin/sh -c "$1" /bin/echo';
+    const low = spawnSync("/bin/sh", ["-c", capped, "sh", ROUTER_SCRIPT], { encoding: "utf8", timeout: 5000 });
+    assert.equal(low.status, 0);
+    assert.match(low.stderr, /router fd limit: 1024\n/);
+    assert.equal(low.stdout, "\n", "exec ran after the failed raise");
+  });
+});
+
+it("runs a router whose path holds a space, $, a backtick and ;, as the router itself, and stop leaves nothing (ND10)", { skip: noProc }, async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const { createRouterChild } = await childModule();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "router ugly $HOME `id`;x "));
+  const binary = path.join(dir, "fake-router");
+  fs.writeFileSync(binary, `#!${process.execPath}
+const fs = require("node:fs");
+const comm = fs.readFileSync("/proc/self/comm", "utf8").trim();
+const exe = fs.readlinkSync("/proc/self/exe");
+require("node:http").createServer((q, r) => r.end(JSON.stringify({ pid: process.pid, ppid: process.ppid, comm, exe })))
+  .listen(Number(process.env.DATA_PLANE_ROUTER_PORT), "127.0.0.1");\n`, { mode: 0o700 });
+  const router = createRouterChild({ binary, dataDir: path.join(dir, "data"), readyTimeoutMs: 5000 });
+  try {
+    await router.setMounts([{ id: "m", engine: "sqlite", dsn: "x" }]);
+    const seen = await (await fetch(`${router.url()}/v1/health`)).json();
+    // node names its main thread "node-MainThread", so the binary proves the exec, not the name.
+    assert.doesNotMatch(seen.comm, /^(sh|bash|dash)$/);
+    assert.equal(seen.exe, fs.realpathSync(process.execPath), "the shell exec'd the router");
+    assert.equal(seen.ppid, process.pid, "no shell left in between");
+    const log = fs.readFileSync(path.join(dir, "data", "logs", "router.log"), "utf8");
+    assert.ok(Number(/router fd limit: (\d+)/.exec(log)?.[1]) >= 4096, log);
+    await router.stop();
+    assert.throws(() => process.kill(seen.pid, 0), { code: "ESRCH" });
+  } finally { await router.stop(); fs.rmSync(dir, { recursive: true }); }
+});
+
+it("a missing router binary rejects with code 127 and leaves no process behind (ND10)", { skip: noProc }, async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const { createRouterChild } = await childModule();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "router-missing-"));
+  const statOf = (p) => { try { return fs.readFileSync(`/proc/${p}/stat`, "utf8").replace(/^.*\) /, "").split(" "); } catch { return null; } };
+  const children = () => fs.readdirSync("/proc").filter((p) => /^\d+$/.test(p)).filter((p) => {
+    const stat = statOf(p); // a process may end between the listing and the read
+    return stat !== null && Number(stat[1]) === process.pid && stat[0] !== "Z";
+  });
+  const before = children();
+  const router = createRouterChild({ binary: path.join(dir, "absent"), dataDir: path.join(dir, "data"), readyTimeoutMs: 3000 });
+  await assert.rejects(router.setMounts([{ id: "m", engine: "sqlite", dsn: "x" }]), /code 127/);
+  assert.deepEqual(children().filter((p) => !before.includes(p)), []);
+  fs.rmSync(dir, { recursive: true });
+});

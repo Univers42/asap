@@ -75,12 +75,18 @@ async function readLogins({ file, platform = process.platform, uid = process.get
   } catch { return { reason: REASONS.unreadable }; } finally { clearTimeout(timer); }
 }
 
-// The file as the offer uses it: whether it may be there (an lstat, no read) and its one read.
+// The file as the offer uses it: whether it may be there (an lstat, no read), its one read, and
+// its stamp.
 function loginsFile({ file, platform = process.platform, ...options }) {
   return {
     file,
     mayExist: () => platform !== "win32" && [file, icloudSibling(file)].some((f) => Boolean(fs.lstatSync(f, { throwIfNoEntry: false }))),
     read: () => readLogins({ file, platform, ...options }),
+    // ND7: which version of the file a failure was seen with; null when it is gone.
+    stamp: () => {
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+      return stat ? `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}` : null;
+    },
   };
 }
 
