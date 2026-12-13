@@ -78,7 +78,15 @@ function rig({ safeStorage = keychain, answer = true } = {}) {
 }
 
 const openai = (extra = {}) => ({ wire: "openai", baseUrl: "https://api.openai.com/v1/", model: "gpt-4o-mini", apiKey: KEY, ...extra });
-const NONE = { configured: false, wire: null, baseUrl: null, model: null, sealed: true };
+const NONE = { configured: false, locked: false, wire: null, baseUrl: null, model: null, sealed: true };
+
+// KA6: the owner can click Deny on the macOS prompt mid-session; the sealed file stays on disk.
+function lockedRig() {
+  let refuse = false;
+  const safeStorage = { ...keychain, decryptString: (b) => { if (refuse) throw new Error("denied 10.9.8.7"); return keychain.decryptString(b); } };
+  const r = rig({ safeStorage });
+  return { ...r, dir: path.dirname(path.dirname(r.file)), setRefuse: (v) => { refuse = v; } };
+}
 
 describe("/api/ai/local/provider", () => {
   let r;
@@ -101,7 +109,7 @@ describe("/api/ai/local/provider", () => {
     assert.deepEqual(await r.call("GET", "/api/ai/local/provider"), { status: 200, body: NONE });
     assert.deepEqual(await r.call("PUT", "/api/ai/local/provider", openai({ apiKey: undefined })), { status: 400, body: { error: "key_required" } });
     const saved = await r.call("PUT", "/api/ai/local/provider", openai());
-    const status = { configured: true, wire: "openai", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", sealed: true };
+    const status = { configured: true, locked: false, wire: "openai", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", sealed: true };
     assert.deepEqual(saved, { status: 200, body: status });
     assert.deepEqual(r.asked, [{ host: "api.openai.com", loopback: false }]);
     assert.deepEqual((await r.call("GET", "/api/ai/local/provider")).body, status);
@@ -168,6 +176,51 @@ describe("/api/ai/local/provider", () => {
     assert.deepEqual((await r.call("GET", "/api/ai/local/provider")).body, NONE);
     assert.equal(fs.existsSync(r.file), false);
     assert.equal((await r.call("DELETE", "/api/ai/local/provider")).status, 204);
+  });
+
+  it("reports a provider the keychain refuses as locked, not as absent", async (t) => {
+    const r = lockedRig();
+    t.after(() => fs.rmSync(r.dir, { recursive: true, force: true }));
+    await r.call("PUT", "/api/ai/local/provider", openai());
+    r.setRefuse(true);
+    assert.deepEqual(await r.call("GET", "/api/ai/local/provider"), { status: 200, body: { configured: false, locked: true, wire: null, baseUrl: null, model: null, sealed: true } });
+    assert.ok(r.seen.every((s) => !s.includes(KEY) && !s.includes("10.9.8.7")), "a response carried the key or the decrypt error");
+  });
+
+  it("keeps the sealed key when a save arrives while the keychain refuses", async (t) => {
+    const r = lockedRig();
+    t.after(() => fs.rmSync(r.dir, { recursive: true, force: true }));
+    await r.call("PUT", "/api/ai/local/provider", openai());
+    const before = fs.readFileSync(r.file);
+    const asked = r.asked.length;
+    r.setRefuse(true);
+    const put = await r.call("PUT", "/api/ai/local/provider", { wire: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-sonnet-4-5", apiKey: "sk-ant-other" });
+    assert.deepEqual(put, { status: 423, body: { error: "locked" } });
+    assert.equal(r.asked.length, asked);
+    assert.deepEqual(fs.readFileSync(r.file), before);
+  });
+
+  it("does not forget a provider it cannot open", async (t) => {
+    const r = lockedRig();
+    t.after(() => fs.rmSync(r.dir, { recursive: true, force: true }));
+    await r.call("PUT", "/api/ai/local/provider", openai());
+    const before = fs.readFileSync(r.file);
+    r.setRefuse(true);
+    assert.deepEqual(await r.call("DELETE", "/api/ai/local/provider"), { status: 423, body: { error: "locked" } });
+    assert.deepEqual(fs.readFileSync(r.file), before);
+    r.setRefuse(false);
+    const got = await r.call("GET", "/api/ai/local/provider");
+    assert.equal(got.body.configured, true);
+    assert.equal(got.body.locked, false);
+    assert.equal((await r.call("DELETE", "/api/ai/local/provider")).status, 204);
+  });
+
+  it("says locked: false when nothing is saved and when a provider is saved", async (t) => {
+    const r = lockedRig();
+    t.after(() => fs.rmSync(r.dir, { recursive: true, force: true }));
+    assert.equal((await r.call("GET", "/api/ai/local/provider")).body.locked, false);
+    await r.call("PUT", "/api/ai/local/provider", openai());
+    assert.equal((await r.call("GET", "/api/ai/local/provider")).body.locked, false);
   });
 
   it("reports an unsealed store before and after the save (L6)", async () => {

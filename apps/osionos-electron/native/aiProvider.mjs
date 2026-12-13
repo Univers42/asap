@@ -44,29 +44,34 @@ function validProvider(input) {
 export function createAiProvider({ file, files, confirm = async () => false }) {
   let pending = false;
 
-  // A corrupt or hand-edited record reads as "not configured": JSON.parse's message would quote
-  // the file, key included, into whatever logs the error.
+  // Three states, because a keychain refusal is not an absent file (KA6): locked means the sealed
+  // record is still there and save/clear must leave it alone. Both errors are swallowed whole —
+  // the decrypt error's text and JSON.parse's message would quote the file, key included, into
+  // whatever logs them. A corrupt or hand-edited record still reads as "not configured".
   function current() {
     let read;
-    try { read = files.read(file); } catch { return null; }
-    if (!read) return null;
+    try { read = files.read(file); } catch { return { locked: true }; }
+    if (!read) return { locked: false, record: null };
     try {
       const saved = validProvider(JSON.parse(read.text));
-      return { ...saved, sealed: read.sealed };
-    } catch { return null; }
+      return { locked: false, record: { ...saved, sealed: read.sealed } };
+    } catch { return { locked: false, record: null }; }
   }
 
-  function status(record = current()) {
-    if (!record) return { configured: false, wire: null, baseUrl: null, model: null, sealed: files.sealed };
-    return { configured: true, wire: record.wire, baseUrl: record.url.baseUrl, model: record.model, sealed: record.sealed };
+  function status({ locked, record } = current()) {
+    if (locked) return { configured: false, locked: true, wire: null, baseUrl: null, model: null, sealed: true };
+    if (!record) return { configured: false, locked: false, wire: null, baseUrl: null, model: null, sealed: files.sealed };
+    return { configured: true, locked: false, wire: record.wire, baseUrl: record.url.baseUrl, model: record.model, sealed: record.sealed };
   }
 
   async function save(input) {
     const next = validProvider(input);
     if (pending) throw new ApiError(409, { error: "confirm_pending" });
     const before = current();
-    const sameOrigin = before?.url.origin === next.url.origin;
-    const apiKey = next.apiKey ?? (sameOrigin ? before.apiKey : null);
+    // KA6: writing now would seal a new record over a key the keychain merely refused to open.
+    if (before.locked) throw new ApiError(423, { error: "locked" });
+    const sameOrigin = before.record?.url.origin === next.url.origin;
+    const apiKey = next.apiKey ?? (sameOrigin ? before.record.apiKey : null);
     if (!apiKey && !next.url.loopback) throw new ApiError(400, { error: "key_required" });
     if (!sameOrigin) {
       pending = true;
@@ -75,16 +80,19 @@ export function createAiProvider({ file, files, confirm = async () => false }) {
       if (yes !== true) throw new ApiError(403, { error: "declined" });
     }
     const sealed = files.write(file, JSON.stringify({ wire: next.wire, baseUrl: next.url.baseUrl, model: next.model, apiKey }));
-    return status({ ...next, apiKey, sealed });
+    return status({ locked: false, record: { ...next, apiKey, sealed } });
   }
 
   return {
     status: () => status(),
     save,
-    clear() { rmSync(file, { force: true }); },
+    clear() {
+      if (current().locked) throw new ApiError(423, { error: "locked" });
+      rmSync(file, { force: true });
+    },
     // For the chat route only: never put this object in a response, a log or an error.
     credentials() {
-      const record = current();
+      const { record = null } = current();
       return record && { wire: record.wire, baseUrl: record.url.baseUrl, model: record.model, apiKey: record.apiKey };
     },
   };
