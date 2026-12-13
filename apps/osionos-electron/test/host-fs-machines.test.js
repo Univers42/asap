@@ -2,7 +2,7 @@
 // through createFsApi().handle over an in-memory SFTP client and a fake link: a machine session's
 // whole Explorer flow, the kind split (MS19), the refused link states (MS20), a replaced root
 // (MS21), the add box (MS22), no remote path in any answer or event (MS23) and the polled watch
-// (MS24). The real server is remote-fs-parity.test.js.
+// (MS24). The real server is remote-fs-parity-sshd.test.js.
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { flush } = require("./support/fake-clock.js");
