@@ -32,5 +32,32 @@
 
 - Residual: a power loss within the filesystem commit interval after a save can bring back the old content or lose a new file. It can never truncate one. The upgrade path is a parent-folder `sync()` in the Connector's fs-save.
 - The owner clicks into a file editor before typing. That is the cost of LF31.
-- `mkdir`, `rename` and `delete` stay ReadOnly. Wiring any of them brings LF13's destructive boxes back and needs a re-rule.
+- `rename` and `delete` stay ReadOnly. `mkdir` is served since the 2026-12-13 re-rule (Amendment D, below).
 - B ships only after the three-frame packaged smoke (LF38) is green.
+
+
+## Amendment D (2026-12-13): new folders, and what U4 measured
+
+Ruling: `research/rulings/disk-file-tabs.md`, Amendment D (LF49–LF61).
+
+- **mkdir is served** (LF49–LF52): create-only, one at a time per root, never the root itself or
+  anything under `.git`, `allowEdits` read again at commit, ReadOnly on Windows. A folder that
+  tools run from (`.husky`, `.vscode`, `.github/workflows`) asks main's box first. The folder
+  view asks "Allow edits" once when a create meets a read-only folder, then makes it again.
+- **rename and delete are not built.** They wait for the tree's arm gate (LF60, LF61) and for the
+  Trash measurements U7 and U8. They answer ReadOnly.
+- **U4, measured on the packaged 0.6.21 (macOS, Electron 44):** IntersectionObserver v2 works in an
+  `app://files` frame, and read `isVisible: false` in both real frames. Chromium counts a
+  neighbour's drop shadow as covering a frame: the sidebar card's shadow over the pane, a split
+  pane's over the next pane, and a 1px overlap at the folder tree's edge. With each card's shadow
+  clipped 1px past its edge and the tree's frame inset 1px, both frames read `true`, also split
+  and with the bottom panel open. The fix lives in the app's stylesheet (`shell.css`).
+- **LF38 (c) on that package with the fix injected** (`test/smoke/disk-box-smoke.mjs`): 7 of 7.
+  A press then typing reaches the editor; a read-only folder takes no save and offers Allow edits;
+  main's box names the folder; Escape keeps it read-only; after Allow edits the waiting change is
+  on disk; a save over an outside change is refused and Take the disk shows the outside text.
+- **LF38 (d)** (`opacity: 0`, 1×1, covered frame): no typing and no save in all three.
+- Not measured: Return on main's box did nothing in this run (macOS gives Escape to a button
+  that is both default and cancel), so "the default is Keep read-only" rests on Escape alone.
+- What this does not do: a tooltip, toast or menu drawn over a pane still closes the gate until
+  the next click in the file. That is LF31 working as ruled, and it costs a click.
