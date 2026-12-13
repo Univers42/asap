@@ -60,7 +60,12 @@ const editsBox = ({ label, path: folder }) => ({
   detail: `ASAP will be able to save changes to files in:\n${folder}\n\nNothing changes on disk until you save a file. Removing the folder from the Explorer turns this off.`,
 });
 
-const sensitiveBox = ({ label, name }) => ({
+// LF52: a new folder is asked about as a folder, never as a save of a file it does not hold yet.
+const sensitiveBox = ({ label, name, folder = false }) => (folder ? {
+  buttons: ["Cancel", "Create folder"],
+  message: `Create the folder “${name}” in “${label}”?`,
+  detail: "Tools on this computer read the files in this folder and can run what they say.",
+} : {
   buttons: ["Cancel", "Save"],
   message: `Save “${name}” in “${label}”?`,
   detail: "Tools on this computer read this file and can run what it says.",

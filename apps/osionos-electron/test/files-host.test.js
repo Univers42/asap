@@ -149,6 +149,12 @@ describe("the boxes that guard a save are main's own (ADR 0099 LF32, LF37)", () 
     assert.deepEqual(box.buttons, ["Cancel", "Save"]);
     assert.match(box.message, /\.github\/workflows\/ci\.yml/);
   });
+
+  it("LF52 names a new folder tools run as a folder to create, Cancel first", () => {
+    const box = sensitiveBox({ label: "~/site", name: ".husky", folder: true });
+    assert.deepEqual(box.buttons, ["Cancel", "Create folder"]);
+    assert.match(box.message, /folder “\.husky” in “~\/site”/);
+  });
 });
 
 describe("the boxes of a folder opened as a workspace are main's own (ADR 0100 LF40, LF44)", () => {

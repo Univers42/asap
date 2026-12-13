@@ -99,10 +99,10 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
     assert.deepEqual(await sessions.call(id, "1:1", { op: "read", root: ID_A, rel: "..", offset: 0, length: 1 }), { error: "PermissionDenied" });
   });
 
-  it("refuses folders, renames and deletes whatever the folder allows, and the Connector's own picker ops (LF34)", async () => {
+  it("refuses renames and deletes whatever the folder allows, and the Connector's own picker ops (LF34)", async () => {
     const id = sessions.hello("1:1");
     roots.edits.add(ID_A);
-    for (const op of ["mkdir", "rename", "delete"]) {
+    for (const op of ["rename", "delete"]) {
       assert.deepEqual(await sessions.call(id, "1:1", { op, root: ID_A, rel: "src" }), { error: "ReadOnly" });
     }
     for (const op of ["pick", "addRoot"]) assert.deepEqual(await sessions.call(id, "1:1", { op }), { error: "Unsupported" });

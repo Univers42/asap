@@ -46,7 +46,7 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-api-")));
     fs.writeFileSync(path.join(dir, "a.md"), "# a");
     performed = [];
-    const roots = { list: async () => [{ id: ID_A, label: "~/a", missing: false, allowEdits: false }], resolve: async (id) => (id === ID_A ? dir : null), add: async () => null, remove: async () => true };
+    const roots = { list: async () => [{ id: ID_A, label: "~/a", missing: false, allowEdits: false }], resolve: async (id) => (id === ID_A ? dir : null), access: async (id) => (id === ID_A ? { real: dir, allowEdits: false } : null), add: async () => null, remove: async () => true };
     sessions = createFsSessions({ roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true });
     const call = sessions.call;
     // Records an op only once the sessions served it, not when a refusal reached them.
