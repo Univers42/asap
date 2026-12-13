@@ -1,0 +1,148 @@
+// A machine's folders behind the files frame's fs API (ruling machines-ssh MS18-MS24, MS26). A root
+// id names exactly one kind: an id in the machine-roots store is served here and never reaches the
+// local roots, and a local id never reaches a link (MS19). Machine roots are read-only in phase 1;
+// every op on one checks the link first and refuses without dialling when it is not up (MS20).
+import * as remoteFsOps from "./remoteFsOps.mjs";
+import { createPollHub } from "./remotePollHub.mjs";
+import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
+
+const SERVED = new Set(["list", "stat", "read", "watch"]);
+// "connecting" goes on to run(), whose client() waits up to 5 s for the sweep; any other state is
+// refused here, so a key-changed, offline or forgotten machine is never dialled by a file op.
+const USABLE = new Set(["ready", "connecting"]);
+// A machine op runs inside its link's own limiter, never main's local one (MS9).
+const direct = (work) => Promise.resolve().then(work);
+
+export function createMachineFs({ registry, systems, store, ops = remoteFsOps, hub = createPollHub(), confirmShow }) {
+  // Caveat: a root's MS21 check is cached per link client, so a root replaced by a link while the
+  // same connection stays up is still served until the next reconnect or hello; target() refuses
+  // anything that resolves outside the stored path on every op, so only a swap to inside is missed.
+  const checks = new Map();
+
+  function checksOf(machine, client) {
+    let known = checks.get(machine);
+    if (!known || known.client !== client) {
+      known = { client, ok: new Set(), failed: new Set() };
+      checks.set(machine, known);
+    }
+    return known;
+  }
+
+  async function holds(record, client) {
+    const known = checksOf(record.machine, client);
+    if (known.ok.has(record.id)) return;
+    if (!(await ops.rootHolds(client, record.path))) {
+      known.failed.add(record.id);
+      throw fsFail("PermissionDenied");
+    }
+    known.failed.delete(record.id);
+    known.ok.add(record.id);
+  }
+
+  const isUp = (machine) => USABLE.has(registry.existing(machine)?.state().state);
+
+  function gate(machine, task, record = null) {
+    const link = registry.existing(machine);
+    if (!link || !USABLE.has(link.state().state)) return Promise.reject(fsFail("Interrupted"));
+    return link.run(async (client) => {
+      if (record) await holds(record, client);
+      return task(client);
+    });
+  }
+
+  const isMissing = (machine, id) => !isUp(machine) || Boolean(checks.get(machine)?.failed.has(id));
+
+  return function machinesFor({ inOneBox, broadcast, enqueue }) {
+    registry.onForget(async (machine) => {
+      store.removeAllOf(machine);
+      hub.dropWhere((watch) => watch.machine === machine);
+      checks.delete(machine);
+      broadcast({ op: "roots" });
+    });
+
+    async function show(session, { path, label }) {
+      const machine = systems.find(session.scope)?.label ?? "";
+      try {
+        const asked = await inOneBox(async () => ((await confirmShow({ label, machine })) ? store.add({ machine: session.scope, path, label }) : null));
+        if (asked.refused) return { error: "Interrupted" };
+        if (asked.answer) broadcast({ op: "roots" });
+        return { ok: true, root: asked.answer };
+      } catch (error) {
+        return { error: fsFail(error).wireCode };
+      }
+    }
+
+    async function addRoot(session, { rel }) {
+      const found = await enqueue(session, () => gate(session.scope, (client) => ops.addable(client, rel)), direct);
+      return found.error ? found : show(session, found);
+    }
+
+    function scoped(session, request) {
+      const machine = session.scope;
+      if (request.op === "roots") {
+        return { ok: true, roots: store.list(machine).map((root) => ({ ...root, missing: isMissing(machine, root.id), allowEdits: false })) };
+      }
+      if (request.op === "pick") return enqueue(session, () => gate(machine, (client) => ops.pick(client, request)), direct);
+      if (request.op === "addRoot") return addRoot(session, request);
+      if (request.op === "chooseRoot") return { error: "Unsupported" };
+      return null;
+    }
+
+    async function watch(session, record, rel) {
+      return gate(record.machine, async (client) => {
+        const dir = await ops.watchDir(client, record.path, { rel });
+        const first = await client.list(dir);
+        const relist = () => gate(record.machine, async (again) => {
+          if ((await ops.target(again, record.path, rel)) !== dir) throw fsFail("PermissionDenied");
+          return again.list(dir);
+        }, record);
+        const id = session.remote.add({ machine: record.machine, root: record.id, relist, first });
+        if (id === null) throw fsFail("NoSpace");
+        return { watch: id };
+      }, record);
+    }
+
+    function served(session, record, request) {
+      const { op, rel } = request;
+      if (op === "watch") return enqueue(session, () => watch(session, record, rel), direct);
+      return enqueue(session, () => gate(record.machine, (client) => ops[op](client, record.path, request), record), direct);
+    }
+
+    function onRoot(session, record, request) {
+      if (SERVED.has(request.op)) return served(session, record, request);
+      if (request.op === "removeRoot") {
+        store.remove(record.id);
+        hub.dropWhere((held) => held.root === record.id);
+        broadcast({ op: "roots" });
+        return { ok: true };
+      }
+      if (request.op === "pageOf") return { error: "NotFound" };
+      return { error: "ReadOnly" };
+    }
+
+    /** The answer for a machine-kind request, or null for the local path to serve it. */
+    async function route(session, request) {
+      if (session.scope !== null) {
+        const answer = scoped(session, request);
+        if (answer) return answer;
+      }
+      if (request.op === "unwatch" && session.remote?.has(request.watch)) {
+        session.remote.remove(request.watch);
+        return { ok: true };
+      }
+      const record = typeof request.root === "string" ? store.find(request.root) : null;
+      return record ? onRoot(session, record, request) : null;
+    }
+
+    return {
+      /** Whether `machine` is a stored ssh system; a hello re-checks its roots on the next op. */
+      scope(machine) {
+        checks.delete(machine);
+        return Boolean(registry.link(machine));
+      },
+      open(session, push) { session.remote = hub.forSocket(push); },
+      close(session) { session.remote?.closeAll(); },
+      route,
+    };
+  };
+}

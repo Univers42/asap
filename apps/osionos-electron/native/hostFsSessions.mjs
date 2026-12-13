@@ -152,10 +152,12 @@ export function createFsSessions({
     },
   };
 
-  function run(task) {
+  // `through` is main's fs limiter for a local op; a machine op passes its own, since it runs inside
+  // its link's limiter and a hung remote read must not hold a local list behind it (MS9).
+  function run(task, through = (work) => limiter.run(work)) {
     let timer;
     const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve({ error: "Interrupted" }), opTimeoutMs); });
-    const work = limiter.run(task)
+    const work = through(task)
       .then((result) => ({ ok: true, ...result }), (error) => ({ error: fsFail(error).wireCode }));
     return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
   }
@@ -185,10 +187,10 @@ export function createFsSessions({
     }
   }
 
-  function enqueue(session, task) {
+  function enqueue(session, task, through) {
     if (session.running + session.queue.length >= limits.inFlight + limits.queued) throw new GateRefusal(429);
     return new Promise((resolve) => {
-      session.queue.push(() => run(task).then(resolve));
+      session.queue.push(() => run(task, through).then(resolve));
       drain(session);
     });
   }
@@ -196,7 +198,7 @@ export function createFsSessions({
   /** One op for a session; resolves to the wire answer, rejects with GateRefusal (403, 429). */
   async function call(id, frameKey, request) {
     const session = sessionOf(id, frameKey);
-    const routed = remote?.route(session, request);
+    const routed = remote ? await remote.route(session, request) : null;
     if (routed) return routed;
     if (REFUSED_WRITES.has(request.op)) return { error: "ReadOnly" };
     if (request.op === "chooseRoot") return choose();
