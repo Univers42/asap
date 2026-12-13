@@ -1,0 +1,100 @@
+"use strict";
+// The folders of a machine shown in the Explorer (ruling machines-ssh MS18, MS23): one sealed file
+// written whole, records that carry only a label to the page, and ids no local root ever holds.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { sealedFiles } = require("../desktop-seal.js");
+const { defer } = require("./support/defer.js");
+
+const A = "0b6c2f1e-4a7d-4c3b-9f21-6d8e5a4b3c2d";
+const B = "7a1d3c5e-2b4f-4a6c-8d0e-1f3a5b7c9d2e";
+
+async function open(t, extra = {}) {
+  const { openMachineRoots } = await import("../native/machineRoots.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "machine-roots-"));
+  defer(t, () => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "files-edition", "machine-folders.json");
+  const store = openMachineRoots({ file, files: sealedFiles(null), ...extra });
+  return { store, file, dir };
+}
+
+test("a machine folder is stored read-only and listed by its machine with a label only (MS18, MS23)", async (t) => {
+  const { store, file } = await open(t);
+  const added = await store.add({ machine: A, path: "/home/zz-probe-user/code", label: "~/code" });
+  assert.match(added.id, /^[a-f0-9]{16}$/);
+  assert.deepEqual(added, { id: added.id, label: "~/code" });
+  assert.deepEqual(store.list(A), [{ id: added.id, label: "~/code" }]);
+  assert.deepEqual(store.list(B), []);
+  assert.deepEqual(store.find(added.id), { id: added.id, machine: A, path: "/home/zz-probe-user/code", label: "~/code", allowEdits: false });
+  assert.equal(store.has(added.id), true);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ["machine-folders.json"], "temp then rename leaves no temp file");
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).version, 1);
+});
+
+test("adding the same folder again answers the same root", async (t) => {
+  const { store } = await open(t);
+  const first = await store.add({ machine: A, path: "/srv/x", label: "x" });
+  assert.deepEqual(await store.add({ machine: A, path: "/srv/x", label: "x" }), first);
+  assert.notEqual((await store.add({ machine: B, path: "/srv/x", label: "x" })).id, first.id);
+});
+
+test("an absolute or empty label is never stored (MS23)", async (t) => {
+  const { store } = await open(t);
+  for (const label of ["/home/zz-probe-user/code", "", 7]) {
+    await assert.rejects(store.add({ machine: A, path: "/srv/x", label }), (error) => error.wireCode === "Io");
+  }
+});
+
+test("a new id skips one a local root or this store already holds", async (t) => {
+  const ids = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "aaaaaaaaaaaaaaaa", "cccccccccccccccc"];
+  const { store } = await open(t, { newId: () => ids.shift(), isTaken: async (id) => id === "bbbbbbbbbbbbbbbb" });
+  assert.equal((await store.add({ machine: A, path: "/srv/1", label: "1" })).id, "aaaaaaaaaaaaaaaa");
+  assert.equal((await store.add({ machine: A, path: "/srv/2", label: "2" })).id, "cccccccccccccccc");
+});
+
+test("a machine holds at most 32 folders; the 33rd answers NoSpace", async (t) => {
+  const { store } = await open(t);
+  for (let index = 0; index < 32; index += 1) await store.add({ machine: A, path: `/srv/${index}`, label: `${index}` });
+  await assert.rejects(store.add({ machine: A, path: "/srv/33", label: "33" }), (error) => error.wireCode === "NoSpace");
+  await store.add({ machine: B, path: "/srv/33", label: "33" });
+});
+
+test("remove drops one folder and removeAllOf every folder of one machine", async (t) => {
+  const { store } = await open(t);
+  const one = await store.add({ machine: A, path: "/srv/1", label: "1" });
+  await store.add({ machine: A, path: "/srv/2", label: "2" });
+  const other = await store.add({ machine: B, path: "/srv/3", label: "3" });
+  store.remove(one.id);
+  assert.equal(store.has(one.id), false);
+  assert.equal(store.removeAllOf(A).length, 1);
+  assert.deepEqual(store.list(A), []);
+  assert.deepEqual(store.list(B), [{ id: other.id, label: "3" }]);
+});
+
+test("a damaged file reads as no folders and is never rewritten", async (t) => {
+  const { store, file } = await open(t);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "{nope", { mode: 0o600 });
+  assert.deepEqual(store.list(A), []);
+  assert.equal(store.find("aaaaaaaaaaaaaaaa"), null);
+  await assert.rejects(store.add({ machine: A, path: "/srv/x", label: "x" }), (error) => error.wireCode === "Io");
+  assert.equal(store.removeAllOf(A).length, 0);
+  assert.equal(fs.readFileSync(file, "utf8"), "{nope");
+});
+
+test("a local root's new id skips one a machine folder holds, and the local ids are listed for the machine store", async (t) => {
+  const { openHostRoots } = await import("../native/hostRoots.mjs");
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "machine-roots-local-")));
+  defer(t, () => fs.rmSync(base, { recursive: true, force: true }));
+  const home = path.join(base, "home");
+  fs.mkdirSync(path.join(home, "code"), { recursive: true });
+  const ids = ["aaaaaaaaaaaaaaaa", "dddddddddddddddd"];
+  const roots = openHostRoots({ userData: path.join(home, ".config", "ASAP"), home, newId: () => ids.shift(), isTaken: (id) => id === "aaaaaaaaaaaaaaaa" });
+  const added = await roots.add(path.join(home, "code"));
+  assert.equal(added.id, "dddddddddddddddd");
+  assert.deepEqual(await roots.ids(), ["dddddddddddddddd"]);
+});

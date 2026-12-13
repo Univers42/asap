@@ -109,3 +109,13 @@ test("resumeAll pings every link and stopAll stops every link, after which none 
   assert.equal(registry.link(ID), null);
   assert.equal(made.length, 0);
 });
+
+test("existing answers a link made before and never makes one, so a file op dials nothing (MS20)", async (t) => {
+  const { registry, fake } = await open(t);
+  assert.equal(registry.existing(ID), null);
+  assert.equal(fake.calls.length, 0);
+  const link = registry.link(ID);
+  assert.equal(registry.existing(ID), link);
+  await registry.forget(ID);
+  assert.equal(registry.existing(ID), null);
+});

@@ -1,0 +1,76 @@
+// The folders of a machine the Explorer shows (ruling machines-ssh MS18, MS23). One file,
+// files-edition/machine-folders.json, sealed like systems.json and written whole through a temp
+// file, so a crash leaves the old list. A record keeps the remote realpath for main and a label for
+// the page; the page never sees the path. Phase 1 is read-only: allowEdits is false and nothing
+// here can set it.
+import { randomBytes } from "node:crypto";
+import { MAX_ROOTS } from "./.generated/hostfs/fs-roots.mjs";
+import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
+
+const VERSION = 1;
+const ROOT_ID = /^[a-f0-9]{16}$/;
+const isLabel = (label) => typeof label === "string" && label !== "" && !label.startsWith("/");
+const isRecord = (value) => value && ROOT_ID.test(value.id) && typeof value.machine === "string" && typeof value.path === "string" && isLabel(value.label);
+
+export function openMachineRoots({ file, files, isTaken = async () => false, newId = () => randomBytes(8).toString("hex") }) {
+  // null when the file cannot be trusted: a damaged or locked file is shown as empty and never
+  // overwritten, so the owner's list survives a keychain that said no once.
+  function load() {
+    let read;
+    try { read = files.read(file); } catch { return null; }
+    if (read === null) return [];
+    try {
+      const parsed = JSON.parse(read.text);
+      return parsed?.version === VERSION && Array.isArray(parsed.roots) ? parsed.roots.filter(isRecord) : null;
+    } catch { return null; }
+  }
+
+  const loaded = () => load() ?? [];
+  const save = (roots) => files.write(file, JSON.stringify({ version: VERSION, roots }));
+  const shown = (record) => ({ id: record.id, label: record.label });
+
+  async function freshId(own) {
+    for (;;) {
+      const id = newId();
+      if (ROOT_ID.test(id) && !own.has(id) && !(await isTaken(id))) return id;
+    }
+  }
+
+  // Adds one at a time: the id check awaits the local store, and a second add between that check
+  // and the write could take the same id or the same folder.
+  let chain = Promise.resolve();
+  const serial = (task) => { const next = chain.then(task, task); chain = next.catch(() => {}); return next; };
+
+  const add = ({ machine, path, label }) => serial(async () => {
+    if (!isLabel(label) || typeof machine !== "string" || typeof path !== "string") throw fsFail("Io");
+    const before = load();
+    if (before === null) throw fsFail("Io");
+    const existing = before.find((record) => record.machine === machine && record.path === path);
+    if (existing) return shown(existing);
+    const id = await freshId(new Set(before.map((record) => record.id)));
+    // Read again: a remove during the await must not come back with this write.
+    const roots = load();
+    if (roots === null) throw fsFail("Io");
+    if (roots.filter((record) => record.machine === machine).length >= MAX_ROOTS) throw fsFail("NoSpace");
+    save([...roots, { id, machine, path, label, allowEdits: false }]);
+    return { id, label };
+  });
+
+  // Returns the records it dropped.
+  function drop(match) {
+    const roots = load();
+    if (roots === null) return [];
+    const gone = roots.filter(match);
+    if (gone.length > 0) save(roots.filter((record) => !match(record)));
+    return gone;
+  }
+
+  return {
+    has: (id) => loaded().some((record) => record.id === id),
+    find: (id) => loaded().find((record) => record.id === id) ?? null,
+    list: (machine) => loaded().filter((record) => record.machine === machine).map(shown),
+    add,
+    remove: (id) => drop((record) => record.id === id).length > 0,
+    removeAllOf: (machine) => drop((record) => record.machine === machine),
+  };
+}

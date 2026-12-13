@@ -34,6 +34,9 @@ export async function createMachineRegistry({ systems, dataDir, createLink = cre
       return link;
     },
 
+    /** The link made before, or null; never makes one (MS20: a file op on a forgotten machine dials nothing). */
+    existing: (id) => links.get(id)?.link ?? null,
+
     /** {state, route, routes, notes?} with route names only (MS35), or null. */
     face(id) {
       const link = registry.link(id);

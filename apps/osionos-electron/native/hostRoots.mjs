@@ -25,9 +25,11 @@ const touches = (a, b) => isInside(a, b) || isInside(b, a);
 // A workspace folder is a bare path (ASAP's own workspaces) or the record of one attached from a root.
 const spaceOf = (entry) => (typeof entry === "string" ? { dir: entry, rootId: null } : entry);
 
-export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = () => [], asapDir = path.join(home, "Documents", "ASAP") }) {
+// isTaken: a root id another store already holds (a machine's folders), so one id names one kind.
+export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = () => [], asapDir = path.join(home, "Documents", "ASAP"), isTaken = () => false, newId = () => randomBytes(8).toString("hex") }) {
   const file = path.join(userData, "files-edition", "folders.json");
-  const store = createRootStore({ file, home, nodeHome: userData });
+  const freeId = () => { for (;;) { const id = newId(); if (!isTaken(id)) return id; } };
+  const store = createRootStore({ file, home, nodeHome: userData, newId: freeId });
 
   // LF39: the one overlap allowed is the single workspace attached from this root, at exactly its
   // realpath. A second workspace on the same folder (through a link, say) refuses it again.
@@ -141,5 +143,7 @@ export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = (
     await rename(temp, file);
   });
 
-  return { list, resolve, access, describe, add, remove, allowEdits, workspaceRefusal, claimedDirs };
+  const ids = async () => (await records()).map((record) => record.id);
+
+  return { list, resolve, access, describe, add, remove, allowEdits, workspaceRefusal, claimedDirs, ids };
 }
