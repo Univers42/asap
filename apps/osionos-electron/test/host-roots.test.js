@@ -169,6 +169,18 @@ describe("hostRoots (ADR 0098 LF14 LF18 LF25)", { skip: process.platform === "wi
     await assert.rejects(roots.add(make("home", "many", "32")), (error) => error.wireCode === "NoSpace");
   });
 
+  it("LF51 names every root's realpath and every workspace folder, a missing root's included, read fresh", async () => {
+    const kept = make("home", "kept");
+    const gone = make("home", "gone");
+    await roots.add(kept);
+    await roots.add(gone);
+    fs.rmSync(gone, { recursive: true });
+    const linked = path.join(base, "home", "space-link");
+    fs.symlinkSync(workspaces, linked);
+    const claimed = await open({ workspaceDirs: () => [{ dir: linked, rootId: null }] }).claimedDirs();
+    assert.deepEqual(claimed.sort(), [gone, kept, workspaces].sort());
+  });
+
   it("answers an unknown or malformed id with null", async () => {
     assert.equal(await roots.resolve("0123456789abcdef"), null);
     assert.equal(await roots.resolve("../../etc"), null);

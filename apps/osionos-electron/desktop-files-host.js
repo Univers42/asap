@@ -61,7 +61,13 @@ const editsBox = ({ label, path: folder }) => ({
 });
 
 // LF52: a new folder is asked about as a folder, never as a save of a file it does not hold yet.
-const sensitiveBox = ({ label, name, folder = false }) => (folder ? {
+// LF55: a move names both ends; `into` "" is the top of the folder.
+const moveBox = ({ label, name, into }) => ({
+  buttons: ["Cancel", "Move"],
+  message: into === "" ? `Move “${name}” to the top of “${label}”?` : `Move “${name}” into “${into}” in “${label}”?`,
+  detail: "Tools on this computer read the files in these folders and can run what they say.",
+});
+const sensitiveBox = ({ label, name, folder = false, into }) => (into !== undefined ? moveBox({ label, name, into }) : folder ? {
   buttons: ["Cancel", "Create folder"],
   message: `Create the folder “${name}” in “${label}”?`,
   detail: "Tools on this computer read the files in this folder and can run what they say.",

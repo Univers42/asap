@@ -4,9 +4,9 @@
 // reach the page by label only (LF25), the folder dialog is focus-bound and rate-capped across
 // every frame (LF11), a removed root stops answering everywhere (LF17), every queue is capped
 // (LF19, LF21). The ops themselves are the Connector's (fs-ops, fs-save), copied byte-identical
-// (LF10). The writes served are a file save and a new folder, into a folder whose owner allowed
-// edits in main's own box, past the rules in hostFsWrites (LF32-LF37) and hostFsFolders (LF49-LF52);
-// renames and deletes stay refused.
+// (LF10). The writes served are a file save, a new folder and a move inside one root, into a folder
+// whose owner allowed edits in main's own box, past the rules in hostFsWrites (LF32-LF37),
+// hostFsFolders (LF49-LF52) and hostFsMoves (LF65-LF67); renames and deletes stay refused.
 import { randomBytes } from "node:crypto";
 import * as fsOps from "./.generated/hostfs/fs-ops.mjs";
 import { createStagedSaves, save as fsSave } from "./.generated/hostfs/fs-save.mjs";
@@ -21,7 +21,8 @@ import { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
 export { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
-// Ruled to ship only after LF38(d) is green and U4 is measured (amendment D); off until then.
+// Ruled to ship only after LF38(d) is green and U4 is measured (amendment D). That gate is met for
+// `move`, served on its own (LF65); `rename` stays refused so LF53 holds literally.
 const REFUSED_WRITES = new Set(["rename", "delete"]);
 // The Connector browses $HOME by relative path; the desktop asks the OS dialog instead (chooseRoot).
 const CONNECTOR_ONLY = new Set(["pick", "addRoot"]);
@@ -64,7 +65,10 @@ export function createFsSessions({
 
   const broadcast = (message) => { for (const session of sessions.values()) push(session, message); };
   const spaces = createWorkspaceOps({ roots, workspaces, confirmWorkspace, inOneBox, broadcast });
-  const folders = createFolderOps({ platform, ops, editable, sensitiveRefusal, enqueue });
+  const folders = createFolderOps({
+    platform, ops, editable, sensitiveRefusal, enqueue,
+    claimedDirs: () => roots.claimedDirs(), isWorkspaceRoot: (rootId) => Boolean(workspaces?.forRoot(rootId)),
+  });
 
   function sweep() {
     const cutoff = now() - limits.idleMs;
@@ -190,16 +194,19 @@ export function createFsSessions({
   }
 
   // Once per session for each (folder, pattern): a file that tools on this computer run (LF37). A new
-  // folder is checked as the file it will hold, `rel/x`, since the pattern matches parents (LF52).
-  async function sensitiveRefusal(session, rootId, rel, { folder = false } = {}) {
-    const pattern = sensitivePattern(folder ? `${rel}/x` : rel);
-    if (!pattern || session.confirmed.has(`${rootId}:${pattern}`)) return null;
+  // folder is checked as the file it will hold, `rel/x`, since the pattern matches parents (LF52). A
+  // move names its landing `to` and the folder `into`, and one box covers both ends (LF55).
+  async function sensitiveRefusal(session, rootId, rel, { folder = false, to = null, into } = {}) {
+    const patternOf = (name) => sensitivePattern(folder ? `${name}/x` : name);
+    const keys = [rel, ...(to === null ? [] : [to])].map(patternOf).filter(Boolean).map((pattern) => `${rootId}:${pattern}`);
+    if (keys.every((key) => session.confirmed.has(key))) return null;
     const root = await roots.describe(rootId);
     if (!root) return "PermissionDenied";
-    const asked = await inOneBox(() => confirmSensitive({ label: root.label, name: rel, ...(folder && { folder }) }));
+    const box = { label: root.label, name: rel, ...(folder && { folder }), ...(to !== null && { into }) };
+    const asked = await inOneBox(() => confirmSensitive(box));
     if (asked.refused) return "Interrupted";
     if (asked.answer !== true) return "PermissionDenied";
-    session.confirmed.add(`${rootId}:${pattern}`);
+    for (const key of keys) session.confirmed.add(key);
     return null;
   }
 
@@ -252,6 +259,7 @@ export function createFsSessions({
     if (request.op === "asWorkspace") return spaces.asWorkspace(request.root);
     if (request.op === "write") return write(session, request);
     if (request.op === "mkdir") return folders.mkdir(session, request);
+    if (request.op === "move") return folders.move(session, request);
     if (CONNECTOR_ONLY.has(request.op) || !Object.hasOwn(PERFORM, request.op)) return { error: "Unsupported" };
     return enqueue(session, () => PERFORM[request.op](session, request));
   }

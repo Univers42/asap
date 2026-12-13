@@ -120,6 +120,20 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
     assert.equal(fs.existsSync(path.join(dir, "new")), false);
   });
 
+  it("LF65 takes a move of exactly root, rel and toDir, toDir \"\" for the top, and nothing else", async () => {
+    const session = await hello();
+    const bad = [
+      { op: "move", session, root: ID_A, rel: "a" }, { op: "move", session, root: ID_A, rel: "a", toDir: "b", name: "c" },
+      { op: "move", session, root: ID_A, rel: "", toDir: "b" }, { op: "move", session, root: ID_A, rel: "a/..", toDir: "b" },
+      { op: "move", session, root: ID_A, rel: "a", toDir: "." }, { op: "move", session, root: ID_A, rel: "a", toDir: 1 },
+    ];
+    for (const body of bad) assert.equal((await api.handle(post(body))).status, 400, JSON.stringify(body));
+    for (const toDir of ["b", ""]) {
+      const response = await api.handle(post({ op: "move", session, root: ID_A, rel: "a", toDir }));
+      assert.deepEqual(await response.json(), { error: "ReadOnly" }, toDir);
+    }
+  });
+
   it("puts no Access-Control-Allow-* header on any answer (LF3)", async () => {
     const session = await hello();
     const answers = await Promise.all([

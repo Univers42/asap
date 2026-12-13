@@ -122,6 +122,13 @@ export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = (
     return others.some((other) => touches(other.realpath, record.realpath)) ? "another root" : null;
   }
 
+  /** Every root's realpath and every workspace folder, read fresh (LF51): what a move may not take or land on. */
+  async function claimedDirs() {
+    const spaces = (await workspaceDirs()).map(spaceOf);
+    const dirs = await Promise.all(spaces.map((space) => realOr(space.dir)));
+    return [...(await records()).map((record) => record.realpath), ...dirs];
+  }
+
   const remove = (id) => serial(() => store.remove(id, FILES_ORIGIN));
 
   const allowEdits = (id) => serial(async () => {
@@ -134,5 +141,5 @@ export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = (
     await rename(temp, file);
   });
 
-  return { list, resolve, access, describe, add, remove, allowEdits, workspaceRefusal };
+  return { list, resolve, access, describe, add, remove, allowEdits, workspaceRefusal, claimedDirs };
 }

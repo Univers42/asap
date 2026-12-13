@@ -3,7 +3,7 @@
 // Electron 44, so the caller is told by `request.initiatorOrigin` and by the frame main stamped
 // on it (`frameOf`, LF4). Nothing here sets an Access-Control-* header: the page at app://osionos
 // is never meant to read an answer (LF1, LF3).
-import { readFsRequest } from "./.generated/hostfs/fs-wire.mjs";
+import { isFsRel, readFsRequest } from "./.generated/hostfs/fs-wire.mjs";
 import { GateRefusal } from "./hostFsSessions.mjs";
 import { FILES_ORIGIN } from "./hostRoots.mjs";
 
@@ -56,6 +56,11 @@ function readCall(message) {
   if (op === "chooseRoot") return keysAre(fields, []) ? { op, session, fields } : null;
   if (op === "allowEdits" || op === "asWorkspace") return keysAre(fields, ["root"]) && isRoot(fields.root) ? { op, session, fields } : null;
   if (op === "pageOf") return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && isRel(fields.rel) ? { op, session, fields } : null;
+  // LF65: a move names what moves and the folder it goes into, never a new name; "" is the top.
+  if (op === "move") {
+    const shaped = keysAre(fields, ["root", "rel", "toDir"]) && isRoot(fields.root) && fields.rel !== "" && isFsRel(fields.rel) && isFsRel(fields.toDir);
+    return shaped ? { op, session, fields } : null;
+  }
   if (op === "events") return keysAre(fields, ["after"]) && isCursor(fields.after) ? { op, session, fields } : null;
   const checked = readFsRequest(JSON.stringify({ id: 1, op, ...fields }));
   if (!checked) return null;

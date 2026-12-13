@@ -150,6 +150,13 @@ describe("the boxes that guard a save are main's own (ADR 0099 LF32, LF37)", () 
     assert.match(box.message, /\.github\/workflows\/ci\.yml/);
   });
 
+  it("LF55 names a move into a folder tools run by both ends, Cancel first", () => {
+    const box = sensitiveBox({ label: "~/site", name: "hooks/pre-commit", into: ".husky" });
+    assert.deepEqual(box.buttons, ["Cancel", "Move"]);
+    assert.match(box.message, /Move “hooks\/pre-commit” into “\.husky” in “~\/site”\?/);
+    assert.match(sensitiveBox({ label: "~/site", name: ".husky", folder: true, into: "" }).message, /Move “\.husky” to the top of “~\/site”\?/);
+  });
+
   it("LF52 names a new folder tools run as a folder to create, Cancel first", () => {
     const box = sensitiveBox({ label: "~/site", name: ".husky", folder: true });
     assert.deepEqual(box.buttons, ["Cancel", "Create folder"]);

@@ -7,9 +7,11 @@ function fakeRoots(dirs, { label = (id) => `~/${id.slice(0, 2)}` } = {}) {
   const map = new Map(Object.entries(dirs));
   const edits = new Set();
   const refusals = new Map();
+  // `claimed` stands in for the workspace folders hostRoots.claimedDirs adds to the roots (LF51).
+  const claimed = [];
   const named = (id) => label(id, map.get(id));
   return {
-    map, edits, refusals,
+    map, edits, refusals, claimed,
     list: async () => [...map.keys()].map((id) => ({ id, label: named(id), missing: false, allowEdits: edits.has(id) })),
     resolve: async (id) => map.get(id) ?? null,
     access: async (id) => (map.has(id) ? { real: map.get(id), allowEdits: edits.has(id) } : null),
@@ -17,6 +19,7 @@ function fakeRoots(dirs, { label = (id) => `~/${id.slice(0, 2)}` } = {}) {
     allowEdits: async (id) => { edits.add(id); },
     add: async (abs) => { map.set(PICKED, abs); return { id: PICKED, label: "~/picked" }; },
     remove: async (id) => map.delete(id),
+    claimedDirs: async () => [...map.values(), ...claimed],
     workspaceRefusal: async (id) => (map.has(id) ? refusals.get(id) ?? null : "not a served folder"),
   };
 }
