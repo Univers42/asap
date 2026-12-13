@@ -14,6 +14,7 @@ import { posix } from "node:path";
 import { ConflictError, hashOf, portableName, readPage, resolveInside, scanWorkspace, sweepTemps, uniqueName, writePage } from "./workspaceFs.mjs";
 import { parsePage, summaryOf } from "./pageSummary.mjs";
 import { fileTextOf } from "./pageFileText.mjs";
+import { searchPages } from "./pageSearch.mjs";
 
 export class ApiError extends Error {
   constructor(status, body) { super(body?.error || body?.code || `http ${status}`); this.status = status; this.body = body; }
@@ -257,23 +258,9 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       return rows;
     },
 
-    // Caveat: a linear scan of every page's title and Markdown body: fine for thousands of
-    // pages, not for 100 000 (the `.asap/` index is the upgrade, ADR 0092 Open).
     search(q, limit = 12) {
-      const needle = String(q ?? "").trim().toLowerCase();
-      if (!needle) return [];
-      ensureFresh();
-      const hits = [];
-      for (const entry of entries.values()) {
-        const full = readFull(entry);
-        const page = pageOf(entry, full);
-        const body = full.body ?? "";
-        const at = body.toLowerCase().indexOf(needle);
-        if (!String(page.title).toLowerCase().includes(needle) && at === -1) continue;
-        hits.push(at === -1 ? page : { ...page, snippet: body.slice(Math.max(0, at - 40), at + needle.length + 40).replace(/\s+/g, " ").trim() });
-        if (hits.length >= limit) break;
-      }
-      return hits;
+      if (String(q ?? "").trim()) ensureFresh();
+      return searchPages({ entries: entries.values(), readFull, pageOf }, q, limit);
     },
   };
 }
