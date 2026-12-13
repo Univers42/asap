@@ -27,7 +27,7 @@ on:
         default: develop
       grobase_ref:
         description: "grobase commit the router is built from (full SHA)"
-        default: af0927f3e81f41323d4c604037aad65c71f8b1f6
+        default: b273ded10b947be2072400f40d6f46065e4fd711
       publish:
         description: "Create the GitHub pre-release after every OS passed"
         type: boolean
@@ -43,7 +43,7 @@ permissions:
 env:
   OSIONOS_REF: ${{ inputs.osionos_ref || 'develop' }}
   VERSION: ${{ inputs.version || '0.5.4-ci' }}
-  GROBASE_REF: ${{ inputs.grobase_ref || 'af0927f3e81f41323d4c604037aad65c71f8b1f6' }}
+  GROBASE_REF: ${{ inputs.grobase_ref || 'b273ded10b947be2072400f40d6f46065e4fd711' }}
   PUBLISH: ${{ inputs.publish || false }}
 
 jobs:
