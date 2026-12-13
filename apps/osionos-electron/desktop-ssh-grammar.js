@@ -3,6 +3,7 @@
 // request with it and native/sshArgv.mjs checks the record again right before ssh, so a value
 // refused here can never become an ssh option, a proxy or a second destination. CommonJS because
 // the store (desktop-systems.js) is CommonJS; the ESM side imports it by default import.
+const { createHash } = require("node:crypto");
 const { isIP } = require("node:net");
 
 const ID = /^(?!-)[A-Za-z0-9_-]{1,64}$/;
@@ -32,4 +33,19 @@ function keyLineType(line) {
   return match && SIGNATURES.has(match[1]) ? match[1] : null;
 }
 
-module.exports = { SIGNATURES, validId, validUser, validPort, validHost, keyLineType };
+/** ssh-keygen -lf's form: "SHA256:" and the unpadded base64 of the blob's digest; null for no key line. */
+function keyFingerprint(line) {
+  if (!keyLineType(line)) return null;
+  const blob = Buffer.from(line.split(" ")[1], "base64");
+  return `SHA256:${createHash("sha256").update(blob).digest("base64").replace(/=+$/, "")}`;
+}
+
+// The key box 2 shows first. ecdsa ranks by curve size and rsa last because its strength depends
+// on a modulus length the line does not state without decoding it.
+// Caveat: a type outside this table (an sk key) sorts after rsa, so a pin set of only such keys
+// shows its first line as given.
+const STRENGTH = ["ssh-ed25519", "ecdsa-sha2-nistp521", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp256", "ssh-rsa"];
+const rank = (line) => { const at = STRENGTH.indexOf(keyLineType(line)); return at === -1 ? STRENGTH.length : at; };
+const byStrength = (lines) => [...lines].sort((a, b) => rank(a) - rank(b));
+
+module.exports = { SIGNATURES, validId, validUser, validPort, validHost, keyLineType, keyFingerprint, byStrength };

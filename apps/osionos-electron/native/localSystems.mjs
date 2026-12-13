@@ -27,9 +27,11 @@ function inUse(count) {
 // systems: the store (records, find, add, remove). databases: the attached databases (records).
 // readBody(request): the size-capped JSON body reader localApi uses.
 export function systemRoutes({ systems, databases, readBody }) {
+  // A store refusal may name its own error (a machine add's busy, unreachable, routes_disagree,
+  // system_exists) and carry route-name details; otherwise the status decides.
   const failed = (e) => {
     if (!e?.status) throw e;
-    return json(e.status, { error: ERRORS[e.status] ?? "system_refused", message: e.message });
+    return json(e.status, { error: e.error ?? ERRORS[e.status] ?? "system_refused", message: e.message, ...(e.details ? { details: e.details } : {}) });
   };
   const groups = () => groupMounts(databases.records(), systems.records());
   return {

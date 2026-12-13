@@ -36,6 +36,16 @@ test("ssh is taken from the system path first, then from absolute PATH entries o
   assert.equal(resolveSsh({ platform: "win32", env: win, exists: has("C:\\Tools\\ssh.exe", "here\\ssh.exe") }), "C:\\Tools\\ssh.exe");
 });
 
+test("MS15: ssh-keyscan is found the way ssh is, beside it in the system folder first", async () => {
+  const { resolveSsh } = await load();
+  const has = (...files) => (file) => files.includes(file);
+  assert.equal(resolveSsh({ name: "ssh-keyscan", platform: "linux", env: { PATH: "/opt/bin" }, exists: has("/usr/bin/ssh-keyscan", "/opt/bin/ssh-keyscan") }), "/usr/bin/ssh-keyscan");
+  assert.equal(resolveSsh({ name: "ssh-keyscan", platform: "linux", env: { PATH: "bin:/opt/bin" }, exists: has("bin/ssh-keyscan", "/opt/bin/ssh-keyscan") }), "/opt/bin/ssh-keyscan");
+  assert.equal(resolveSsh({ name: "ssh-keyscan", platform: "linux", env: { PATH: "/opt/bin" }, exists: has("/usr/bin/ssh") }), null);
+  const win = { SystemRoot: "C:\\Windows", PATH: "C:\\Tools" };
+  assert.equal(resolveSsh({ name: "ssh-keyscan", platform: "win32", env: win, exists: has("C:\\Windows\\System32\\OpenSSH\\ssh-keyscan.exe") }), "C:\\Windows\\System32\\OpenSSH\\ssh-keyscan.exe");
+});
+
 test("MS11: the ssh child sees the allowlist and SSH_AUTH_SOCK only, never an askpass or a display", async () => {
   const { sshEnv } = await load();
   const parent = {

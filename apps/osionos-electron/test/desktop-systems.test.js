@@ -29,8 +29,8 @@ describe("validSystem", () => {
     assert.equal(validSystem({ kind: "address", label: "VPS", host: "db.example.com" }, ID, AT).address.host, "db.example.com");
   });
 
-  it("refuses every kind but address: ssh and kube come with their own phases, local is built in", () => {
-    for (const kind of ["ssh", "kube", "local", "", undefined, "__proto__"]) {
+  it("refuses every kind but address and ssh: kube comes with its own phase, local is built in", () => {
+    for (const kind of ["kube", "local", "", undefined, "__proto__"]) {
       assert.throws(() => validSystem({ kind, label: "x", host: "10.0.0.5" }, ID, AT), { status: 422, message: /address/ }, String(kind));
     }
   });

@@ -43,12 +43,13 @@ function hostOf(typed) {
   return host;
 }
 
-// A name the owner gives a database or a system: 1 to 80 characters. Names reach native dialogs,
-// so control and format characters (U+202E reorders a line, U+200B hides) and line or paragraph
-// separators are refused (ruling systems-p1 S5). Look-alike letters stay: no trust reads a name.
-function validLabel(value, noun) {
+// A name the owner gives a database, a system or a route: 1 to 80 characters unless the caller
+// asks for fewer. Names reach native dialogs, so control and format characters (U+202E reorders a
+// line, U+200B hides) and line or paragraph separators are refused (ruling systems-p1 S5).
+// Look-alike letters stay: no trust reads a name.
+function validLabel(value, noun, max = 80) {
   const label = String(value ?? "").trim();
-  if (!label || label.length > 80 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label)) fail(`Give the ${noun} a name of 1 to 80 characters.`);
+  if (!label || label.length > max || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label)) fail(`Give the ${noun} a name of 1 to ${max} characters.`);
   return label;
 }
 

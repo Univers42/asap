@@ -27,7 +27,23 @@ function createConfirms({ dialog, window = () => null }) {
       type: "question", buttons: ["Save system", "Cancel"], defaultId: 1, cancelId: 1, title: "Save a system",
       message: `Save the system "${label}"?`, detail: `ASAP will remember ${host} under this name. It connects to nothing now.`,
     }),
+    // Box 1 of a machine (ruling machines-ssh MS14): every route it would dial, before it dials one.
+    confirmRoutes: ({ label, routes }) => yes(dialog, onWindow, {
+      type: "question", buttons: ["Contact the machine", "Cancel"], defaultId: 1, cancelId: 1, title: "Add a machine",
+      message: `Add the machine "${label}"?`,
+      detail: ["ASAP will ask each route for the machine's host key, then show it to you:", ...routes.map(routeLine)].join("\n"),
+    }),
+    // Box 2 (MS15): the owner compares this fingerprint with the machine's own before ASAP pins it.
+    confirmKey: ({ label, type, fingerprint, others, routes }) => yes(dialog, onWindow, {
+      type: "question", buttons: ["Trust and add", "Cancel"], defaultId: 1, cancelId: 1, title: "Trust a machine's key",
+      message: `Trust this key for the machine "${label}"?`,
+      detail: [fingerprint, others ? `${type} +${others} other key types` : type, `Answered on: ${routes.join(", ")}`,
+        `Compare with \`ssh-keygen -lf /etc/ssh/ssh_host_${keyFile(type)}_key.pub\` on that machine.`].join("\n"),
+    }),
   };
 }
+
+const routeLine = ({ name, user, host, port }) => `${name} — ${user}@${host.includes(":") ? `[${host}]` : host}:${port}`;
+const keyFile = (type) => (type.startsWith("ecdsa-") ? "ecdsa" : type.replace(/^ssh-/, ""));
 
 module.exports = { createConfirms };

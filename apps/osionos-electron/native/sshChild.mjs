@@ -20,13 +20,16 @@ const STOP_CLOSE_MS = 2000;
 // The system copy before PATH, so a writable PATH entry cannot swap the binary that holds the
 // pins. Relative PATH entries are dropped: they resolve against whatever folder the app runs in.
 // Caveat: existence only — a directory named ssh on PATH is picked and the dial fails as no-ssh.
-export function resolveSsh({ platform = process.platform, env = process.env, exists = existsSync } = {}) {
+// ssh-keyscan (MS15) is looked up the same way, so the scan that picks the pins and the ssh that
+// holds them come from the same trusted folder.
+export function resolveSsh({ name = "ssh", platform = process.platform, env = process.env, exists = existsSync } = {}) {
   const windows = platform === "win32";
   const path = windows ? win32 : posix;
+  const file = windows ? `${name}.exe` : name;
   const root = env.SystemRoot ?? env.SYSTEMROOT;
-  const fixed = windows ? root && path.join(root, "System32", "OpenSSH", "ssh.exe") : "/usr/bin/ssh";
+  const fixed = windows ? root && path.join(root, "System32", "OpenSSH", file) : path.join("/usr/bin", file);
   const dirs = (env.PATH ?? env.Path ?? "").split(windows ? ";" : ":").filter((dir) => path.isAbsolute(dir));
-  const candidates = [fixed, ...dirs.map((dir) => path.join(dir, windows ? "ssh.exe" : "ssh"))];
+  const candidates = [fixed, ...dirs.map((dir) => path.join(dir, file))];
   return candidates.find((file) => file && exists(file)) ?? null;
 }
 
