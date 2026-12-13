@@ -64,23 +64,7 @@ const LOCAL_FOLDERS = IS_FILES && wantsLocalFolders(process.env, path.join(__dir
 // The packaged router (build.sh --files), else one next to a dev checkout; absent → no databases.
 const routerBinary = () => [process.resourcesPath, __dirname].filter(Boolean)
   .map((dir) => path.join(dir, "router-runtime", process.platform === "win32" ? "data-plane-router.exe" : "data-plane-router")).find(existsSync) ?? null;
-// An attach asked for by the app's page: only the owner's click in this native dialog lets the router dial it.
-const confirmAttach = async ({ engine, name, where }) => (await dialog.showMessageBox({
-  type: "question", buttons: ["Attach", "Cancel"], defaultId: 1, cancelId: 1, title: "Attach a database",
-  message: `Attach the ${engine} database "${name}"?`, detail: `ASAP will connect to ${where} with the credentials you entered.`,
-})).response === 0;
-// An AI provider saved by the page (ADR 0094 L4): the host is the URL parser's punycode form, so a
-// look-alike Unicode name shows as xn--…; Cancel is the default and the Escape answer.
-const confirmProvider = async ({ host, loopback }) => (await dialog.showMessageBox(...(mainWindow && !mainWindow.isDestroyed() ? [mainWindow] : []), {
-  type: "question", buttons: ["Use this provider", "Cancel"], defaultId: 1, cancelId: 1, title: "Use an AI provider",
-  message: `Send AI prompts to ${host}?`,
-  detail: loopback ? `${host} is on this computer: prompts stay on this device.` : `Prompts and the text you ask about will leave this device for ${host}, with the key you entered.`,
-})).response === 0;
-// A system named by the page (ruling systems-p1 S1): the name and host the owner is about to store.
-const confirmSystem = async ({ label, host }) => (await dialog.showMessageBox(...(mainWindow && !mainWindow.isDestroyed() ? [mainWindow] : []), {
-  type: "question", buttons: ["Save system", "Cancel"], defaultId: 1, cancelId: 1, title: "Save a system",
-  message: `Save the system "${label}"?`, detail: `ASAP will remember ${host} under this name. It connects to nothing now.`,
-})).response === 0;
+const { confirmAttach, confirmProvider, confirmSystem } = require("./desktop-confirms").createConfirms({ dialog, window: () => mainWindow });
 const EDITION = editionOf({ isFiles: IS_FILES, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
 let filesEdition = null, stopFolderGuard = null, filesHost = null, mountsWindow = null;
 const appHome = () => (filesEdition ? filesEdition.homeUrl() : "app://osionos/index.html");
