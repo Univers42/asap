@@ -1,8 +1,11 @@
 // The folders ASAP Local's Explorer may read (groot ADR 0098). The Connector's root store keeps the
 // list; this adds the refusals only the desktop knows (LF14: its bundle, its data, the workspaces,
 // the OS), re-checked on every use, keeps a root that went missing in view instead of dropping it
-// (LF18), and labels roots without their absolute path, which never reaches the page (LF25).
-import { mkdir, readFile, realpath } from "node:fs/promises";
+// (LF18), and labels roots without their absolute path, which never reaches the page (LF25). A root
+// is read-only until its record says `allowEdits`, which only the owner's yes in main's own box
+// sets (ADR 0099, LF32-LF34); removing a root deletes the record, so adding it again starts read-only.
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createRootStore } from "./.generated/hostfs/fs-roots.mjs";
@@ -64,23 +67,47 @@ export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = (
     }));
   }
 
-  async function resolve(id) {
+  // The served root as it is on disk now, read fresh on every call (LF34), or null.
+  async function access(id) {
     if (typeof id !== "string" || !ROOT_ID.test(id)) return null;
     const record = (await records()).find((candidate) => candidate.id === id);
     if (!record) return null;
     const { missing, refused } = await state(record);
-    return missing || refused ? null : record.realpath;
+    return missing || refused ? null : { real: record.realpath, allowEdits: record.allowEdits === true };
   }
 
-  async function add(absolute) {
+  const resolve = async (id) => (await access(id))?.real ?? null;
+
+  /** What main's own box names: the label the page knows and the path only main may show (LF32). */
+  async function describe(id) {
+    const served = await access(id);
+    return served ? { label: await label(served.real), path: served.real, allowEdits: served.allowEdits } : null;
+  }
+
+  // One change to the file at a time, the store's own included: a rewrite from a stale read would
+  // bring a removed folder back or drop a new one.
+  let chain = Promise.resolve();
+  const serial = (task) => { const next = chain.then(task, task); chain = next.catch(() => {}); return next; };
+
+  const add = (absolute) => serial(async () => {
     const real = await realpath(absolute).catch((error) => { throw fsFail(error); });
     if (await refusal(real)) throw fsFail("PermissionDenied");
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     const record = await store.add(real, FILES_ORIGIN);
     return { id: record.id, label: await label(record.realpath) };
-  }
+  });
 
-  const remove = (id) => store.remove(id, FILES_ORIGIN);
+  const remove = (id) => serial(() => store.remove(id, FILES_ORIGIN));
 
-  return { list, resolve, add, remove };
+  const allowEdits = (id) => serial(async () => {
+    const parsed = await readFile(file, "utf8").then(JSON.parse).catch(() => null);
+    const record = Array.isArray(parsed?.roots) && parsed.roots.find((candidate) => candidate?.id === id && candidate.appOrigin === FILES_ORIGIN);
+    if (!record) throw fsFail("PermissionDenied");
+    record.allowEdits = true;
+    const temp = path.join(path.dirname(file), `.roots.${randomBytes(6).toString("hex")}.tmp`);
+    await writeFile(temp, `${JSON.stringify(parsed, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    await rename(temp, file);
+  });
+
+  return { list, resolve, access, describe, add, remove, allowEdits };
 }

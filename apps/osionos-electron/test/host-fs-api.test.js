@@ -113,7 +113,7 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
     assert.deepEqual(performed, []);
   });
 
-  it("answers a write ReadOnly when its shape is right", async () => {
+  it("answers a new folder ReadOnly when its shape is right", async () => {
     const session = await hello();
     const response = await api.handle(post({ op: "mkdir", session, root: ID_A, rel: "new" }));
     assert.deepEqual(await response.json(), { error: "ReadOnly" });

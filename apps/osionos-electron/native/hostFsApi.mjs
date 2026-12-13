@@ -8,6 +8,7 @@ import { GateRefusal } from "./hostFsSessions.mjs";
 import { FILES_ORIGIN } from "./hostRoots.mjs";
 
 const SESSION = /^[a-f0-9]{32}$/;
+const ROOT = /^[a-f0-9]{16}$/;
 const ENCODER = new TextEncoder();
 
 // Caveat: 1 MiB is the Connector's frame cap (FS_LIMITS.maxPayload), not a need; the largest
@@ -51,6 +52,7 @@ function readCall(message) {
   if (op === "hello") return keysAre(message, ["op"]) ? { op } : null;
   if (typeof session !== "string" || !SESSION.test(session)) return null;
   if (op === "chooseRoot") return keysAre(fields, []) ? { op, session, fields } : null;
+  if (op === "allowEdits") return keysAre(fields, ["root"]) && typeof fields.root === "string" && ROOT.test(fields.root) ? { op, session, fields } : null;
   if (op === "events") return keysAre(fields, ["after"]) && isCursor(fields.after) ? { op, session, fields } : null;
   const checked = readFsRequest(JSON.stringify({ id: 1, op, ...fields }));
   if (!checked) return null;

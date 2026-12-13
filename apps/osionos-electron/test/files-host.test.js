@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { resolveAppRequest, filesCsp, createAppHandler } = require("../desktop-app-protocol");
 const { isAllowedSubframeUrl, rendererCsp } = require("../desktop-guards");
-const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders } = require("../desktop-files-host");
+const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders, askOver, editsBox, sensitiveBox } = require("../desktop-files-host");
 
 const rendererDir = "/opt/osionos/renderer";
 const present = new Set(["index.html", "editor/index.html", "editor/assets/main.js", "terminal/index.html"].map((f) => path.join(rendererDir, f)));
@@ -117,5 +117,36 @@ describe("one switch turns the folders off (LF22)", () => {
     assert.equal(wantsLocalFolders({}, file), false);
     assert.equal(wantsLocalFolders({ ASAP_LOCAL_FOLDERS: "1" }, file), true);
     fs.rmSync(dir, { recursive: true });
+  });
+});
+
+describe("the boxes that guard a save are main's own (ADR 0099 LF32, LF37)", () => {
+  const dialogAnswering = (response, seen) => ({ showMessageBox: async (win, options) => { seen.push({ win, options }); return { response }; } });
+
+  it("names the folder's label and path, and only the second button allows edits", async () => {
+    const seen = [];
+    const win = {};
+    const box = editsBox({ label: "~/notes", path: "/Users/me/notes" });
+    assert.equal(await askOver(dialogAnswering(1, seen), win, box), true);
+    assert.equal(await askOver(dialogAnswering(0, seen), win, box), false);
+    const { options } = seen[0];
+    assert.equal(seen[0].win, win);
+    assert.deepEqual(options.buttons, ["Keep read-only", "Allow edits"]);
+    assert.equal(options.defaultId, 0);
+    assert.equal(options.cancelId, 0);
+    assert.match(options.message, /~\/notes/);
+    assert.match(options.detail, /\/Users\/me\/notes/);
+  });
+
+  it("keeps things as they are with no window to draw over", async () => {
+    const seen = [];
+    assert.equal(await askOver(dialogAnswering(1, seen), null, editsBox({ label: "a", path: "/a" })), false);
+    assert.deepEqual(seen, []);
+  });
+
+  it("defaults the confirm before a file tools run to Cancel", () => {
+    const box = sensitiveBox({ label: "~/site", name: ".github/workflows/ci.yml" });
+    assert.deepEqual(box.buttons, ["Cancel", "Save"]);
+    assert.match(box.message, /\.github\/workflows\/ci\.yml/);
   });
 });

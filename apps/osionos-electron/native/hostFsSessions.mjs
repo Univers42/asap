@@ -1,14 +1,19 @@
-// The sessions behind app://files/api/fs (groot ADR 0098), read-only this round. A session belongs
+// The sessions behind app://files/api/fs (groot ADR 0098, ADR 0099). A session belongs
 // to the frame that opened it (LF4), and main serves a bounded number of files frames of its own
 // window: the Explorer's tree and one per file pane (ruling 2026-12-13 disk file tabs). Roots
 // reach the page by label only (LF25), the folder dialog is focus-bound and rate-capped across
 // every frame (LF11), a removed root stops answering everywhere (LF17), every queue is capped
-// (LF19, LF21). The ops themselves are the Connector's (fs-ops), copied byte-identical (LF10).
+// (LF19, LF21). The ops themselves are the Connector's (fs-ops, fs-save), copied byte-identical
+// (LF10). The one write served is a file save, into a folder whose owner allowed edits in main's
+// own box, past the rules in hostFsWrites (LF32-LF37); folders, renames and deletes stay refused.
 import { randomBytes } from "node:crypto";
 import * as fsOps from "./.generated/hostfs/fs-ops.mjs";
+import { createStagedSaves, save as fsSave } from "./.generated/hostfs/fs-save.mjs";
 import { createWatchHub } from "./.generated/hostfs/fs-watch.mjs";
 import { resolveTarget } from "./.generated/hostfs/fs-confine.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
+import { createBoxLimiter } from "./hostFsBoxes.mjs";
+import { createKeyedQueue, saveLanding, saveMode, sensitivePattern } from "./hostFsWrites.mjs";
 
 // Caveat: every number here is a cap, not a measured need. inFlight 8 / queued 64 / nodeWide 2
 // copy the Connector (fs-service); a page with more than 72 requests outstanding gets 429 and must
@@ -50,12 +55,14 @@ export function createLimiter(size) {
   };
 }
 
-const WRITES = new Set(["write", "mkdir", "rename", "delete"]);
+// Each would need its own native confirm (LF13); nothing in the desktop Explorer asks for them.
+const REFUSED_WRITES = new Set(["mkdir", "rename", "delete"]);
 // The Connector browses $HOME by relative path; the desktop asks the OS dialog instead (chooseRoot).
 const CONNECTOR_ONLY = new Set(["pick", "addRoot"]);
 
 export function createFsSessions({
-  roots, chooseFolder, isFocused, isLive, ops = fsOps, hub = createWatchHub(),
+  roots, chooseFolder, confirmEdits = async () => false, confirmSensitive = async () => false, isFocused, isLive,
+  ops = { ...fsOps, save: fsSave }, hub = createWatchHub(),
   newSecret = () => randomBytes(16).toString("hex"), now = Date.now,
   // Caveat: an op past this deadline is answered Interrupted, but the fs call cannot be cancelled;
   // it keeps its node-wide slot until the kernel answers, so a hung mount can hold both slots.
@@ -63,11 +70,12 @@ export function createFsSessions({
 }) {
   const sessions = new Map();
   const limiter = createLimiter(nodeWide);
-  let picks = [];
-  let dialogOpen = false;
+  const oneSavePerFile = createKeyedQueue();
+  const inOneBox = createBoxLimiter({ isFocused, now, limits });
 
   function close(session) {
     sessions.delete(session.id);
+    session.saves.drop();
     session.watches.closeAll();
     session.watchRoots.clear();
     wake(session);
@@ -104,7 +112,7 @@ export function createFsSessions({
     if ((held.get(frameKey) ?? 0) >= limits.perFrame || sessions.size >= limits.maxSessions) throw new GateRefusal(429);
     const session = {
       id: newSecret(), frameKey, seen: now(), running: 0, queue: [], events: [], seq: 0,
-      waiters: new Set(), watchRoots: new Map(),
+      waiters: new Set(), watchRoots: new Map(), saves: createStagedSaves(), confirmed: new Set(),
     };
     session.watches = hub.forSocket((message) => push(session, message));
     sessions.set(session.id, session);
@@ -159,10 +167,10 @@ export function createFsSessions({
     },
   };
 
-  function run(session, request) {
+  function run(task) {
     let timer;
     const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve({ error: "Interrupted" }), opTimeoutMs); });
-    const work = limiter.run(() => PERFORM[request.op](session, request))
+    const work = limiter.run(task)
       .then((result) => ({ ok: true, ...result }), (error) => ({ error: fsFail(error).wireCode }));
     return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
   }
@@ -178,37 +186,98 @@ export function createFsSessions({
     }
   }
 
-  // Outside the queue: the dialog waits on a person, and the op deadline must not cut it short.
   async function choose() {
-    const at = now();
-    picks = picks.filter((time) => at - time < limits.pickWindowMs);
-    if (!isFocused() || dialogOpen || picks.length >= limits.picks) return { error: "Interrupted" };
-    dialogOpen = true;
-    picks.push(at);
     try {
-      const chosen = await chooseFolder();
-      if (!chosen) return { ok: true, root: null };
-      const root = await roots.add(chosen);
-      broadcast({ op: "roots" });
-      return { ok: true, root };
+      const asked = await inOneBox(async () => {
+        const chosen = await chooseFolder();
+        return chosen ? roots.add(chosen) : null;
+      });
+      if (asked.refused) return { error: "Interrupted" };
+      if (asked.answer) broadcast({ op: "roots" });
+      return { ok: true, root: asked.answer };
     } catch (error) {
       return { error: fsFail(error).wireCode };
-    } finally {
-      dialogOpen = false;
     }
+  }
+
+  // The owner's yes in main's own box is the only thing that turns a folder's edits on (LF32).
+  async function allowEdits(rootId) {
+    try {
+      const root = await roots.describe(rootId);
+      if (!root) return { error: "PermissionDenied" };
+      if (root.allowEdits) return { ok: true, allowEdits: true };
+      const asked = await inOneBox(() => confirmEdits({ label: root.label, path: root.path }));
+      if (asked.refused) return { error: "Interrupted" };
+      if (asked.answer !== true) return { ok: true, allowEdits: false };
+      await roots.allowEdits(rootId);
+      broadcast({ op: "roots" });
+      return { ok: true, allowEdits: true };
+    } catch (error) {
+      return { error: fsFail(error).wireCode };
+    }
+  }
+
+  // Once per session for each (folder, pattern): a file that tools on this computer run (LF37).
+  async function sensitiveRefusal(session, rootId, rel) {
+    const pattern = sensitivePattern(rel);
+    if (!pattern || session.confirmed.has(`${rootId}:${pattern}`)) return null;
+    const root = await roots.describe(rootId);
+    if (!root) return "PermissionDenied";
+    const asked = await inOneBox(() => confirmSensitive({ label: root.label, name: rel }));
+    if (asked.refused) return "Interrupted";
+    if (asked.answer !== true) return "PermissionDenied";
+    session.confirmed.add(`${rootId}:${pattern}`);
+    return null;
+  }
+
+  // The folder as it is allowed now, read fresh (LF34), or the wire code that refuses the save.
+  async function editable(rootId) {
+    const served = await roots.access(rootId);
+    if (!served) throw fsFail("PermissionDenied");
+    if (!served.allowEdits) throw fsFail("ReadOnly");
+    return served.real;
+  }
+
+  // Caveat: a save past the op deadline is answered Interrupted yet may still land; the page then
+  // finds the disk differs from what it loaded and asks the person, it never saves over blindly.
+  async function write(session, request) {
+    try {
+      if (!saveMode(request)) return { error: "Unsupported" };
+      const root = await editable(request.root);
+      const landing = await saveLanding(root, request.rel);
+      const refused = await sensitiveRefusal(session, request.root, request.rel);
+      if (refused) return { error: refused };
+      const step = session.saves.take(request);
+      if (!step.commit) return { ok: true, received: step.received };
+      const { rel, bytes, options } = step.commit;
+      return await enqueue(session, () => oneSavePerFile(landing, async () => {
+        await ops.save(await editable(request.root), rel, bytes, options);
+        return { saved: bytes.length };
+      }));
+    } catch (error) {
+      session.saves.drop();
+      if (error instanceof GateRefusal) throw error;
+      return { error: fsFail(error).wireCode };
+    }
+  }
+
+  function enqueue(session, task) {
+    if (session.running + session.queue.length >= limits.inFlight + limits.queued) throw new GateRefusal(429);
+    return new Promise((resolve) => {
+      session.queue.push(() => run(task).then(resolve));
+      drain(session);
+    });
   }
 
   /** One op for a session; resolves to the wire answer, rejects with GateRefusal (403, 429). */
   async function call(id, frameKey, request) {
     const session = sessionOf(id, frameKey);
-    if (WRITES.has(request.op)) return { error: "ReadOnly" };
+    if (REFUSED_WRITES.has(request.op)) return { error: "ReadOnly" };
     if (request.op === "chooseRoot") return choose();
+    if (request.op === "allowEdits") return allowEdits(request.root);
+    if (request.op === "write") return write(session, request);
     if (CONNECTOR_ONLY.has(request.op) || !Object.hasOwn(PERFORM, request.op)) return { error: "Unsupported" };
-    if (session.running + session.queue.length >= limits.inFlight + limits.queued) throw new GateRefusal(429);
-    return new Promise((resolve) => {
-      session.queue.push(() => run(session, request).then(resolve));
-      drain(session);
-    });
+    return enqueue(session, () => PERFORM[request.op](session, request));
   }
 
   /** The events after `after` (the earlier ones are acknowledged and dropped), and the cursor. */

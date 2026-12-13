@@ -37,6 +37,48 @@ describe("hostRoots (ADR 0098 LF14 LF18 LF25)", { skip: process.platform === "wi
     assert.equal(await roots.resolve(added.id), dir);
   });
 
+  it("serves a folder read-only until its edits are allowed, and says so fresh on every read (LF33, LF34)", async () => {
+    const dir = make("home", "notes");
+    const other = await roots.add(make("home", "other"));
+    const { id } = await roots.add(dir);
+    assert.deepEqual(await roots.access(id), { real: dir, allowEdits: false });
+    assert.deepEqual(await roots.describe(id), { label: "~/notes", path: dir, allowEdits: false });
+    await roots.allowEdits(id);
+    assert.deepEqual(await roots.access(id), { real: dir, allowEdits: true });
+    assert.deepEqual((await roots.list()).map((root) => root.allowEdits), [false, true]);
+    assert.deepEqual(await open().access(other.id), { real: path.join(home, "other"), allowEdits: false });
+    const file = path.join(userData, "files-edition", "folders.json");
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ["folders.json"]);
+  });
+
+  it("starts read-only again when a folder is removed and added back (LF33)", async () => {
+    const dir = make("home", "notes");
+    const first = await roots.add(dir);
+    await roots.allowEdits(first.id);
+    await roots.remove(first.id);
+    assert.equal(await roots.access(first.id), null);
+    const second = await roots.add(dir);
+    assert.deepEqual(await roots.access(second.id), { real: dir, allowEdits: false });
+  });
+
+  it("allows edits only on a folder it holds, and a record with any other value stays read-only (LF33)", async () => {
+    await assert.rejects(roots.allowEdits("f".repeat(16)), { wireCode: "PermissionDenied" });
+    const { id } = await roots.add(make("home", "notes"));
+    const file = path.join(userData, "files-edition", "folders.json");
+    const stored = JSON.parse(fs.readFileSync(file, "utf8"));
+    stored.roots[0].allowEdits = "yes";
+    fs.writeFileSync(file, JSON.stringify(stored));
+    assert.equal((await roots.access(id)).allowEdits, false);
+  });
+
+  it("keeps both changes when a folder is added while another's edits are being allowed", async () => {
+    const { id } = await roots.add(make("home", "notes"));
+    const [, added] = await Promise.all([roots.allowEdits(id), roots.add(make("home", "more"))]);
+    assert.equal((await roots.access(id)).allowEdits, true);
+    assert.equal((await roots.access(added.id)).allowEdits, false);
+  });
+
   it("labels a folder outside home by its base name only", async () => {
     const dir = make("srv", "data");
     assert.equal((await roots.add(dir)).label, "data");

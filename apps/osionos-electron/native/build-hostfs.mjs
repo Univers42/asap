@@ -1,7 +1,7 @@
 // Copies the Connector's fs modules (apps/osionos/app/packages/osionos-node) byte-identical into
 // native/.generated/hostfs/ for the files edition's app://files API (ADR 0098, LF10). A copy, not
 // a bundle: the hash test can then prove there is no fork, and the modules' relative imports keep
-// working because they all land in one folder. fs-save (writes) joins in the write round.
+// working because they all land in one folder.
 // Usage: node native/build-hostfs.mjs [out]
 import { copyFile, mkdir, rename } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const HOSTFS_MODULES = Object.freeze([
-  "fs-errors.mjs", "fs-confine.mjs", "wire-credentials.mjs", "fs-wire.mjs", "fs-ops.mjs", "fs-watch.mjs", "fs-roots.mjs",
+  "fs-errors.mjs", "fs-confine.mjs", "wire-credentials.mjs", "fs-wire.mjs", "fs-ops.mjs", "fs-save.mjs", "fs-watch.mjs", "fs-roots.mjs",
 ]);
 
 const here = dirname(fileURLToPath(import.meta.url));

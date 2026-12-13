@@ -2,7 +2,10 @@
 // app://files/api/fs wired into Electron (groot ADR 0098): the folder view's caller is told by the
 // frame main stamps on each request, never by anything the page sends (files-origin spike RESULT
 // (a): no Origin header arrives cross-origin, and the page can set any header it likes). The picker
-// is Electron's dialog, handed in, so tests drive it and the product has no way around it.
+// is Electron's dialog, handed in, so tests drive it and the product has no way around it. So are
+// the two boxes that guard a save (ADR 0099, LF32, LF37): main draws them over its own window, the
+// button a stray Return or Escape presses changes nothing, and the folder's path is shown by main
+// and never sent to a page.
 const path = require("node:path");
 const { readFileSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
@@ -43,6 +46,26 @@ function filesFrameKey(key, { fromId, mainFrame }) {
   return key;
 }
 
+// The owner's answer to a box over `win`, true only for its second button. Button 0 is the default
+// and the cancel, so Return, Escape and a closed box all keep things as they are.
+async function askOver(dialog, win, { buttons, message, detail }) {
+  if (!win) return false;
+  const { response } = await dialog.showMessageBox(win, { type: "question", buttons, defaultId: 0, cancelId: 0, noLink: true, message, detail });
+  return response === 1;
+}
+
+const editsBox = ({ label, path: folder }) => ({
+  buttons: ["Keep read-only", "Allow edits"],
+  message: `Allow edits in “${label}”?`,
+  detail: `ASAP will be able to save changes to files in:\n${folder}\n\nNothing changes on disk until you save a file. Removing the folder from the Explorer turns this off.`,
+});
+
+const sensitiveBox = ({ label, name }) => ({
+  buttons: ["Cancel", "Save"],
+  message: `Save “${name}” in “${label}”?`,
+  detail: "Tools on this computer read this file and can run what it says.",
+});
+
 // window() is the app's BrowserWindow or null; workspaceDirs() lists the workspace folders (LF14).
 async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, session, webFrameMain, dialog, window, log = console.error }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
@@ -61,6 +84,8 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   const roots = openHostRoots({ userData: userDataDir, home, appPaths, asapDir, workspaceDirs });
   const sessions = createFsSessions({
     roots, chooseFolder,
+    confirmEdits: (root) => askOver(dialog, live(), editsBox(root)),
+    confirmSensitive: (file) => askOver(dialog, live(), sensitiveBox(file)),
     isFocused: () => Boolean(live() && live().isFocused()),
     isLive: (key) => frameOf(key) !== null,
   });
@@ -81,4 +106,4 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   };
 }
 
-module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, startFilesHost };
+module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, sensitiveBox, startFilesHost };

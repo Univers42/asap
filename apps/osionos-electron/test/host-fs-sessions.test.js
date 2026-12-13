@@ -16,10 +16,15 @@ const ID_B = "b".repeat(16);
 
 function fakeRoots(dirs) {
   const map = new Map(Object.entries(dirs));
+  const edits = new Set();
+  const label = (id) => `~/${id.slice(0, 2)}`;
   return {
-    map,
-    list: async () => [...map.keys()].map((id) => ({ id, label: `~/${id.slice(0, 2)}`, missing: false, allowEdits: false })),
+    map, edits,
+    list: async () => [...map.keys()].map((id) => ({ id, label: label(id), missing: false, allowEdits: edits.has(id) })),
     resolve: async (id) => map.get(id) ?? null,
+    access: async (id) => (map.has(id) ? { real: map.get(id), allowEdits: edits.has(id) } : null),
+    describe: async (id) => (map.has(id) ? { label: label(id), path: map.get(id), allowEdits: edits.has(id) } : null),
+    allowEdits: async (id) => { edits.add(id); },
     add: async (abs) => { map.set(ID_B, abs); return { id: ID_B, label: "~/picked" }; },
     remove: async (id) => map.delete(id),
   };
@@ -109,9 +114,10 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
     assert.deepEqual(await sessions.call(id, "1:1", { op: "read", root: ID_A, rel: "..", offset: 0, length: 1 }), { error: "PermissionDenied" });
   });
 
-  it("refuses every write this round, and the Connector's own picker ops", async () => {
+  it("refuses folders, renames and deletes whatever the folder allows, and the Connector's own picker ops (LF34)", async () => {
     const id = sessions.hello("1:1");
-    for (const op of ["write", "mkdir", "rename", "delete"]) {
+    roots.edits.add(ID_A);
+    for (const op of ["mkdir", "rename", "delete"]) {
       assert.deepEqual(await sessions.call(id, "1:1", { op, root: ID_A, rel: "src" }), { error: "ReadOnly" });
     }
     for (const op of ["pick", "addRoot"]) assert.deepEqual(await sessions.call(id, "1:1", { op }), { error: "Unsupported" });
@@ -229,5 +235,139 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
     live.delete("1:1");
     sessions.sweep();
     assert.equal(sessions.size(), 0);
+  });
+
+  describe("saving a file (ADR 0099)", () => {
+    const crypto = require("node:crypto");
+    const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
+    const file = () => path.join(dir, "src", "a.md");
+    const save = (text, extra = {}) => ({
+      op: "write", root: ID_A, rel: "src/a.md", data: Buffer.from(text).toString("base64"), offset: 0, total: Buffer.byteLength(text),
+      expect: sha("# hello"), create: false, overwrite: true, ...extra,
+    });
+
+    it("answers ReadOnly in a folder whose edits were never allowed, and changes nothing (LF34)", async () => {
+      const id = sessions.hello("1:1");
+      assert.deepEqual(await sessions.call(id, "1:1", save("# mine")), { error: "ReadOnly" });
+      assert.equal(fs.readFileSync(file(), "utf8"), "# hello");
+    });
+
+    it("saves over the file it loaded, and answers Conflict once the disk has moved on (LF15)", async () => {
+      const id = sessions.hello("1:1");
+      roots.edits.add(ID_A);
+      assert.deepEqual(await sessions.call(id, "1:1", save("# mine")), { ok: true, saved: 6 });
+      assert.equal(fs.readFileSync(file(), "utf8"), "# mine");
+      assert.deepEqual(await sessions.call(id, "1:1", save("# again")), { error: "Conflict" });
+      assert.equal(fs.readFileSync(file(), "utf8"), "# mine");
+    });
+
+    it("refuses a save that does not say what it expects on disk (LF35)", async () => {
+      const id = sessions.hello("1:1");
+      roots.edits.add(ID_A);
+      assert.deepEqual(await sessions.call(id, "1:1", save("# mine", { expect: "any" })), { error: "Unsupported" });
+      assert.deepEqual(await sessions.call(id, "1:1", save("# mine", { create: true })), { error: "Unsupported" });
+      assert.equal(fs.readFileSync(file(), "utf8"), "# hello");
+    });
+
+    it("creates a file that is not there, and never over one that is (LF35)", async () => {
+      const id = sessions.hello("1:1");
+      roots.edits.add(ID_A);
+      const fresh = { expect: null, create: true, overwrite: false };
+      assert.deepEqual(await sessions.call(id, "1:1", save("new", { rel: "src/b.omd", ...fresh })), { ok: true, saved: 3 });
+      assert.equal(fs.readFileSync(path.join(dir, "src", "b.omd"), "utf8"), "new");
+      assert.deepEqual(await sessions.call(id, "1:1", save("clobber", { ...fresh })), { error: "AlreadyExists" });
+      assert.equal(fs.readFileSync(file(), "utf8"), "# hello");
+    });
+
+    it("answers ReadOnly when edits are turned off between a save's first chunk and its last (LF34)", async () => {
+      const id = sessions.hello("1:1");
+      roots.edits.add(ID_A);
+      const text = "# two chunks";
+      const first = save(text, { data: Buffer.from("# two").toString("base64") });
+      assert.deepEqual(await sessions.call(id, "1:1", first), { ok: true, received: 5 });
+      roots.edits.delete(ID_A);
+      const last = save(text, { data: Buffer.from(" chunks").toString("base64"), offset: 5 });
+      assert.deepEqual(await sessions.call(id, "1:1", last), { error: "ReadOnly" });
+      assert.equal(fs.readFileSync(file(), "utf8"), "# hello");
+    });
+
+    it("lets one of two saves of the same file win and tells the other Conflict (LF36)", async () => {
+      const tree = sessions.hello("1:1");
+      const pane = sessions.hello("1:2");
+      roots.edits.add(ID_A);
+      const texts = ["# tree", "# pane"];
+      const answers = await Promise.all([sessions.call(tree, "1:1", save(texts[0])), sessions.call(pane, "1:2", save(texts[1]))]);
+      const winner = answers.findIndex((answer) => answer.ok === true);
+      assert.deepEqual(answers.toSorted((a, b) => Number(Boolean(b.ok)) - Number(Boolean(a.ok))), [{ ok: true, saved: 6 }, { error: "Conflict" }]);
+      assert.equal(fs.readFileSync(file(), "utf8"), texts[winner]);
+    });
+
+    it("never writes under .git, by name or through a link (LF12, LF37)", async () => {
+      const id = sessions.hello("1:1");
+      roots.edits.add(ID_A);
+      fs.mkdirSync(path.join(dir, ".git"));
+      fs.writeFileSync(path.join(dir, ".git", "config"), "# hello");
+      fs.symlinkSync(path.join(dir, ".git", "config"), path.join(dir, "x"));
+      for (const rel of [".git/config", "x", ".GIT/config"]) {
+        assert.deepEqual(await sessions.call(id, "1:1", save("[hooks]", { rel })), { error: "PermissionDenied" }, rel);
+      }
+      assert.equal(fs.readFileSync(path.join(dir, ".git", "config"), "utf8"), "# hello");
+    });
+
+    it("asks in main's box before a file tools run, once per session, and Cancel saves nothing (LF37)", async () => {
+      const asked = [];
+      let answer = false;
+      sessions = open({ confirmSensitive: async (what) => { asked.push(what); return answer; } });
+      roots.edits.add(ID_A);
+      fs.writeFileSync(path.join(dir, ".envrc"), "# hello");
+      const id = sessions.hello("1:1");
+      const envrc = (text, expect) => save(text, { rel: ".envrc", expect: sha(expect) });
+      assert.deepEqual(await sessions.call(id, "1:1", envrc("export A=1", "# hello")), { error: "PermissionDenied" });
+      assert.equal(fs.readFileSync(path.join(dir, ".envrc"), "utf8"), "# hello");
+      answer = true;
+      assert.deepEqual(await sessions.call(id, "1:1", envrc("export A=1", "# hello")), { ok: true, saved: 10 });
+      assert.deepEqual(await sessions.call(id, "1:1", envrc("export A=2", "export A=1")), { ok: true, saved: 10 });
+      assert.deepEqual(asked, [{ label: "~/aa", name: ".envrc" }, { label: "~/aa", name: ".envrc" }]);
+      const other = sessions.hello("1:2");
+      focused = false;
+      assert.deepEqual(await sessions.call(other, "1:2", envrc("export A=3", "export A=2")), { error: "Interrupted" });
+    });
+
+    it("turns a folder's edits on only by the owner's yes in main's box (LF32)", async () => {
+      const asked = [];
+      let answer = false;
+      sessions = open({ confirmEdits: async (what) => { asked.push(what); return answer; } });
+      const id = sessions.hello("1:1");
+      assert.deepEqual(await sessions.call(id, "1:1", { op: "allowEdits", root: ID_B }), { error: "PermissionDenied" });
+      assert.deepEqual(await sessions.call(id, "1:1", { op: "allowEdits", root: ID_A }), { ok: true, allowEdits: false });
+      assert.equal(roots.edits.has(ID_A), false);
+      answer = true;
+      assert.deepEqual(await sessions.call(id, "1:1", { op: "allowEdits", root: ID_A }), { ok: true, allowEdits: true });
+      assert.deepEqual(asked, [{ label: "~/aa", path: dir }, { label: "~/aa", path: dir }]);
+      assert.ok(sessions.events(id, "1:1", 0).events.some((event) => event.op === "roots"));
+      assert.deepEqual(await sessions.call(id, "1:1", { op: "allowEdits", root: ID_A }), { ok: true, allowEdits: true });
+      assert.equal(asked.length, 2, "an allowed folder is not asked about again");
+    });
+
+    it("counts the edits box in the same 3 per 10 s as the folder picker, and needs focus (LF29)", async () => {
+      sessions = open({ confirmEdits: async () => false });
+      const id = sessions.hello("1:1");
+      focused = false;
+      assert.deepEqual(await sessions.call(id, "1:1", { op: "allowEdits", root: ID_A }), { error: "Interrupted" });
+      focused = true;
+      await sessions.call(id, "1:1", { op: "chooseRoot" });
+      await sessions.call(id, "1:1", { op: "allowEdits", root: ID_A });
+      await sessions.call(id, "1:1", { op: "chooseRoot" });
+      assert.deepEqual(await sessions.call(id, "1:1", { op: "allowEdits", root: ID_A }), { error: "Interrupted" });
+    });
+
+    it("drops a half-sent save when its session ends", async () => {
+      const id = sessions.hello("1:1");
+      roots.edits.add(ID_A);
+      await sessions.call(id, "1:1", save("# two chunks", { data: Buffer.from("# two").toString("base64") }));
+      sessions.closeAll();
+      assert.equal(sessions.size(), 0);
+      assert.equal(fs.readFileSync(file(), "utf8"), "# hello");
+    });
   });
 });
