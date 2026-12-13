@@ -18,15 +18,20 @@ const MOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 const HOST = /^[A-Za-z0-9.-]{1,253}$|^\[[0-9A-Fa-f:.]+\]$/;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-// The loopback port a stored DSN dials, or null (a file, or another computer). Every loopback
-// spelling counts, so a database attached as "localhost" is not offered again as 127.0.0.1.
-function loopbackPortOf(dsn) {
+// The loopback port and database name a stored DSN dials, or null (a file, or another computer).
+// Every loopback spelling counts, so a database attached as "localhost" is not offered again as
+// 127.0.0.1. SQL Server's DSN keeps the name as typed; the others percent-encode it (mountDsn).
+function loopbackDatabaseOf(dsn) {
   const text = String(dsn ?? "");
   if (!text.includes("://")) return null;
   const address = text.slice(Math.max(text.lastIndexOf("@"), text.indexOf("://") + 2) + 1);
-  const match = /^(\[[^\]]+\]|[A-Za-z0-9.-]+):(\d+)/.exec(address);
-  return match && LOOPBACK.has(match[1]) ? Number(match[2]) : null;
+  const match = /^(\[[^\]]+\]|[A-Za-z0-9.-]+):(\d+)(?:\/([^?#]*))?/.exec(address);
+  if (!match || !LOOPBACK.has(match[1])) return null;
+  let database = match[3] ?? "";
+  if (!text.startsWith("mssql:")) { try { database = decodeURIComponent(database); } catch { /* kept as stored: it then matches no typed name */ } }
+  return { port: Number(match[2]), database };
 }
+const loopbackPortOf = (dsn) => loopbackDatabaseOf(dsn)?.port ?? null;
 
 function fail(message) { throw Object.assign(new Error(message), { status: 422 }); }
 
@@ -160,4 +165,4 @@ function saveMounts(file, mounts, safeStorage) {
   return sealedFiles(safeStorage).write(file, JSON.stringify(mounts));
 }
 
-module.exports = { ENGINES, hostOf, loopbackPortOf, validLabel, mountDsn, validMount, trustsLocalSqlServerCertificate, fieldsFromDsn, loadMounts, saveMounts };
+module.exports = { ENGINES, hostOf, loopbackPortOf, loopbackDatabaseOf, validLabel, mountDsn, validMount, trustsLocalSqlServerCertificate, fieldsFromDsn, loadMounts, saveMounts };

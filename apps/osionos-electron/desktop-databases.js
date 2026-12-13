@@ -61,6 +61,8 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
   const attach = queued(async (input) => {
     requireExistingSqliteFile(input);
     const current = records();
+    // The shared root of every attach path (ruling local-engine-offer LE24).
+    if (current.length >= MOUNTS_MAX) refuse(422, `ASAP keeps at most ${MOUNTS_MAX} attached databases.`);
     let mount, probe;
     for (const attempt of attempts(input)) {
       mount = validMount(attempt, reservedPorts());
@@ -152,8 +154,11 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
     }),
     // For the launch offers of main (ruling local-engine-offer LE3, LE10): one native box at a
     // time across folders and engines, and the loopback ports a mount or ASAP itself already uses.
+    // hasRoom(port): a login line in engine-logins.txt still names an unattached database there
+    // (LE15–LE30), so a mount on that port does not take it.
     whileAsking,
-    loopbackPorts: () => [...reservedPorts(), ...records().map((m) => loopbackPortOf(m.dsn)).filter(Boolean)],
+    reservedPorts,
+    loopbackPorts: (hasRoom = () => false) => [...reservedPorts(), ...records().map((m) => loopbackPortOf(m.dsn)).filter((port) => port && !hasRoom(port))],
     detach: queued(async (id) => {
       const next = records().filter((m) => m.id !== String(id));
       await running().setMounts(next);
@@ -169,4 +174,4 @@ function createDatabases({ file, safeStorage, router, reservedPorts = () => [], 
   };
 }
 
-module.exports = { createDatabases, probeClass };
+module.exports = { MOUNTS_MAX, createDatabases, probeClass };

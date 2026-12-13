@@ -37,4 +37,4 @@ function sqliteFilesIn(dir) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-module.exports = { sqliteFilesIn };
+module.exports = { sqliteFilesIn, isLocalFile };
