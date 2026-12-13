@@ -29,6 +29,8 @@ async function startRouter({ load, routerBinary, router = null, userDataDir, saf
   const { createFacadeCore } = await load("dataFacade.mjs");
   const dataDir = path.join(userDataDir, "files-edition");
   const child = router ?? createRouterChild({ binary: routerBinary, dataDir, acceptsUnverifiedSqlServer: trustsLocalSqlServerCertificate });
+  // WHY: Electron does not await will-quit, so the process can exit before stop()'s SIGKILL grace fires.
+  if (!router) process.once("exit", child.killNow);
   const databases = createDatabases({ file: path.join(dataDir, "mounts.json"), safeStorage, router: () => child, reservedPorts: () => [child.port()].filter(Boolean), confirm: confirmAttach, ...folderDialogs });
   const systems = createSystems({ file: path.join(dataDir, "systems.json"), safeStorage, confirm: confirmSystem });
   const open = async () => {
