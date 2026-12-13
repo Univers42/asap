@@ -26,7 +26,7 @@ const tempDir = (prefix) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
 
 function rig() {
-  const home = fs.realpathSync(tempDir("asap-registry-"));
+  const home = fs.realpathSync.native(tempDir("asap-registry-"));
   const configPath = path.join(home, "userData", "workspaces.json");
   const trashed = [];
   const open = () => openRegistry({ configPath, base: path.join(home, "Documents", "ASAP"), ownerId: "u1", codec, trash: async (p) => { trashed.push(p); } });
@@ -50,7 +50,7 @@ describe("attaching a folder as a workspace (ADR 0100 LF40-LF42)", () => {
     const w = await registry.attach({ dir, name: "repo", rootId: ROOT_ID });
     const record = JSON.parse(fs.readFileSync(configPath, "utf8")).workspaces.find((x) => x.id === w.id);
     assert.deepEqual(Object.keys(record).sort(), ["createdAt", "dir", "external", "id", "name", "rootId", "slug"]);
-    assert.equal(record.dir, fs.realpathSync(dir));
+    assert.equal(record.dir, fs.realpathSync.native(dir));
     assert.equal(record.external, true);
     assert.equal(record.rootId, ROOT_ID);
     assert.deepEqual(external(registry).map((x) => [x.id, x.settings.rootId, x.settings.missing]), [[w.id, ROOT_ID, false]]);

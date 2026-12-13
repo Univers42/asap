@@ -12,11 +12,13 @@ import { watchWorkspace } from "./workspaceWatch.mjs";
 import { portableName, uniqueName, writePage } from "./workspaceFs.mjs";
 import { countTree, externalRules } from "./externalPages.mjs";
 
-const realOr = (dir) => { try { return realpathSync(dir); } catch { return dir; } };
+// One realpath form everywhere, the OS's own: on Windows the JS form keeps an 8.3 short name
+// (RUNNER~1) that the promise form expands, and two spellings of one folder never compare equal.
+const realOr = (dir) => { try { return realpathSync.native(dir); } catch { return dir; } };
 const within = (inner, outer) => { const rel = relative(outer, inner); return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)); };
 const overlaps = (a, b) => within(a, b) || within(b, a);
 // LF46 / LF18: an attached folder is served only while its path still resolves to itself.
-const isGone = (w) => w.external === true && (() => { try { return realpathSync(w.dir) !== w.dir; } catch { return true; } })();
+const isGone = (w) => w.external === true && (() => { try { return realpathSync.native(w.dir) !== w.dir; } catch { return true; } })();
 
 // confirmTrashFolder({name, count}) => Promise<boolean>: the owner's yes before a page's folder of
 // pages goes to the Trash with it in an attached folder (ADR 0100 LF44).
