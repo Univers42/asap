@@ -1,7 +1,7 @@
 // The folders ASAP Local's Explorer may read (ADR 0098): the Connector's root store, plus the
 // refusals only the desktop knows about (LF14), roots that went missing kept in view (LF18), and
 // labels that never carry an absolute path to the page (LF25).
-const { describe, it, beforeEach } = require("node:test");
+const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -25,6 +25,8 @@ describe("hostRoots (ADR 0098 LF14 LF18 LF25)", { skip: process.platform === "wi
     workspaces = make("home", "Documents", "ASAP", "Work");
     roots = open();
   });
+
+  afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
   it("adds a folder under home with a ~/ label, then lists it without its path", async () => {
     const dir = make("home", "code", "site");
