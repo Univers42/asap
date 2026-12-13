@@ -2,9 +2,10 @@
 // installed app, which then fails at launch. Both builder configs must ship every local module.
 // The files edition and the this-computer host load native/*.mjs by load("x.mjs")
 // (desktop-files-edition.js, desktop-files-host.js), and those
-// import each other by `from "./x.mjs"`: both are followed too.
-// Caveat: reads require("./x"), load("x.mjs") and from "./x.mjs" by regex; a path built from a
-// variable, or the codec's ".generated" join, is not seen (the codec is listed by hand).
+// import each other by `from "./x.mjs"`, and the top-level CommonJS they share by
+// `from "../x.js"`: all three are followed too.
+// Caveat: reads require("./x"), load("x.mjs"), from "./x.mjs" and from "../x.js" by regex; a path
+// built from a variable, or the codec's ".generated" join, is not seen (the codec is listed by hand).
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -24,10 +25,11 @@ function nativeModules(file, seen = new Set()) {
   const source = fs.readFileSync(path.join(root, file), "utf8");
   const names = [...source.matchAll(/load\("([\w.-]+\.mjs)"\)|from "\.\/([\w.-]+\.mjs)"/g)].map((m) => m[1] || m[2]);
   for (const name of names) nativeModules(path.posix.join("native", name), seen);
+  for (const [, name] of source.matchAll(/from "\.\.\/([\w.-]+\.js)"/g)) localModules(name, seen);
   return seen;
 }
 const nativeSeen = nativeModules("desktop-files-host.js", nativeModules("desktop-files-edition.js"));
-const nativeShipped = [...nativeSeen].filter((f) => f.startsWith("native/"));
+const nativeShipped = [...nativeSeen].filter((f) => f.startsWith("native/") || !f.includes("/"));
 const shipped = [...localModules("main.js"), ...localModules("pty-host.js"), "preload.js", ...nativeShipped];
 
 describe("packaged files", () => {

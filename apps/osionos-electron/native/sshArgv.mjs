@@ -3,33 +3,13 @@
 // option, a proxy or a second destination. The command-line values win over any user ssh_config
 // because ssh keeps the first value it reads (proved by the ssh -G test).
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { isIP } from "node:net";
 import { join } from "node:path";
+import grammar from "../desktop-ssh-grammar.js";
 
-const ID = /^(?!-)[A-Za-z0-9_-]{1,64}$/;
-const USER = /^(?!-)[A-Za-z0-9._-]{1,32}$/;
-const HOSTNAME = /^(?!-)[A-Za-z0-9._-]{1,253}$/;
-const KEY_LINE = /^([a-z0-9@.-]+) ([A-Za-z0-9+/]+={0,2})$/;
-// The sha1 "ssh-rsa" signature is never offered: an rsa pin accepts only the sha2 signatures.
-const SIGNATURES = new Map([
-  ["ssh-ed25519", ["ssh-ed25519"]],
-  ["ecdsa-sha2-nistp256", ["ecdsa-sha2-nistp256"]],
-  ["ecdsa-sha2-nistp384", ["ecdsa-sha2-nistp384"]],
-  ["ecdsa-sha2-nistp521", ["ecdsa-sha2-nistp521"]],
-  ["sk-ssh-ed25519@openssh.com", ["sk-ssh-ed25519@openssh.com"]],
-  ["sk-ecdsa-sha2-nistp256@openssh.com", ["sk-ecdsa-sha2-nistp256@openssh.com"]],
-  ["ssh-rsa", ["rsa-sha2-512", "rsa-sha2-256"]],
-]);
+const { SIGNATURES, validId, validUser, validPort, validHost, keyLineType } = grammar;
 
 const refuse = (what) => { throw new TypeError(`machine ${what} refused`); };
-
-const validHost = (host) => typeof host === "string"
-  && (isIP(host) ? !/[%[\]]/.test(host) : HOSTNAME.test(host));
-
-function keyType(line) {
-  const match = typeof line === "string" ? KEY_LINE.exec(line) : null;
-  return match && SIGNATURES.has(match[1]) ? match[1] : refuse("host key");
-}
+const keyType = (line) => keyLineType(line) ?? refuse("host key");
 
 /** The HostKeyAlgorithms value: the pinned types only, each once, in pin order. */
 export function hostKeyAlgorithms(hostKeys) {
@@ -39,9 +19,9 @@ export function hostKeyAlgorithms(hostKeys) {
 
 function checkedSsh(machine, route) {
   const { user, port = 22 } = machine?.ssh ?? {};
-  if (typeof machine?.id !== "string" || !ID.test(machine.id)) refuse("id");
-  if (typeof user !== "string" || !USER.test(user)) refuse("user");
-  if (!Number.isInteger(port) || port < 1 || port > 65535) refuse("port");
+  if (!validId(machine?.id)) refuse("id");
+  if (!validUser(user)) refuse("user");
+  if (!validPort(port)) refuse("port");
   if (!validHost(route?.host)) refuse("host");
   return { user, port, host: route.host, algorithms: hostKeyAlgorithms(machine.ssh.hostKeys) };
 }
@@ -61,7 +41,7 @@ export const knownHostsPath = (dataDir, id) => join(dataDir, "machines", `${id}.
 /** Rewrite the machine's pin file from its record (0600 in a 0700 folder); answers its path. */
 export function writeKnownHosts(dataDir, machine) {
   hostKeyAlgorithms(machine?.ssh?.hostKeys);
-  if (!ID.test(machine.id)) refuse("id");
+  if (!validId(machine.id)) refuse("id");
   const file = knownHostsPath(dataDir, machine.id);
   const folder = join(dataDir, "machines");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
