@@ -113,4 +113,4 @@ function createSuggester({ engines = ENGINES, fetch = globalThis.fetch, now = Da
   return { query, cancel };
 }
 
-module.exports = { ENGINES, TIMEOUT_MS, MAX_BYTES, PER_MINUTE, cleanSuggestions, createSuggester };
+module.exports = { ENGINES, TIMEOUT_MS, MAX_BYTES, PER_MINUTE, UNSAFE, cleanSuggestions, createSuggester, readCapped };
