@@ -240,6 +240,19 @@ export function createMachineLink(options) {
       });
     },
 
+    /**
+     * `task(client, { step, now })` for a read longer than one op (ADR 0113 BF13-cap5): it holds one
+     * limiter slot, and each request it wraps in `step` gets the op deadline, a miss dropping the link.
+     */
+    runLong(task) {
+      return limiter.run(async () => {
+        const client = await link.client();
+        const attempt = current;
+        const step = (work) => withDeadline(work, { ms: limits.opDeadline, timers, onMiss: () => drop(attempt) });
+        return task(client, { step, now: timers.now });
+      });
+    },
+
     /** Ends every child; settles within `limits.stopBound` ms, and the same promise every call. */
     stop() {
       stopping ??= stopAll();
