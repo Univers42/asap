@@ -1,7 +1,8 @@
 // The host actions a files frame asks of main (ADR 0109, ruling WB5 WB6 WB10): copy a path, reveal an
-// entry in the OS file manager, open a terminal in a folder. The frame names root + rel only (LF25);
-// main resolves the realpath inside the granted root, never under `.git` (LF37), and answers `{ok}`:
-// no path ever travels back. The clipboard, the file manager and the terminal are main's deps.
+// entry in the OS file manager, open a terminal in a folder, preview a page in the web tab (ADR 0112).
+// The frame names root + rel only (LF25); main resolves the realpath inside the granted root, never
+// under `.git` (LF37), and answers `{ok}` or, for a preview, the minted URL: no path ever travels back.
+// The clipboard, the file manager, the terminal and the preview registry are main's deps.
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { resolveTarget } from "./.generated/hostfs/fs-confine.mjs";
@@ -10,7 +11,8 @@ import { relOf } from "./hostFsEntryChecks.mjs";
 import { touchesGit } from "./hostFsWrites.mjs";
 import { refusedFor } from "./hostFsWhy.mjs";
 
-export const ACTION_OPS = new Set(["reveal", "copyPath", "openTerminal"]);
+export const ACTION_OPS = new Set(["reveal", "copyPath", "openTerminal", "preview"]);
+const PREVIEWABLE = new Set([".html", ".htm", ".pdf"]);
 
 // A C0 control or DEL in a copied path would paste as a line break or an escape into a shell (WB5).
 const UNSAFE_TEXT = /[\u0000-\u001f\u007f]/;
@@ -33,7 +35,7 @@ async function realInside(rootReal, rel) {
 }
 
 /** `{ reveal, copyPath, openTerminal }` over `rootOf(id) → realpath`; a missing dep answers Unsupported. */
-export function createHostActions({ rootOf, copyText, reveal, openTerminal }) {
+export function createHostActions({ rootOf, copyText, reveal, openTerminal, preview }) {
   const needs = (dep) => { if (typeof dep !== "function") throw fsFail("Unsupported"); };
   return {
     async copyPath({ root, rel, relative }) {
@@ -55,6 +57,16 @@ export function createHostActions({ rootOf, copyText, reveal, openTerminal }) {
       const dir = (await stat(real)).isDirectory() ? real : path.dirname(real);
       if (!(await openTerminal(dir))) throw fsFail("PermissionDenied");
       return {};
+    },
+    // LP11: the token serves the realpath's folder, so a link inside the root previews its target's.
+    async preview({ root, rel }) {
+      if (typeof preview !== "function") throw refusedFor("no-web-tab");
+      const real = await realInside(await rootOf(root), rel);
+      const isFile = (await stat(real)).isFile();
+      if (!isFile || !PREVIEWABLE.has(path.extname(real).toLowerCase())) throw refusedFor("not-previewable");
+      const url = preview(path.dirname(real), path.basename(real));
+      if (!url) throw refusedFor("no-web-tab");
+      return { url };
     },
   };
 }

@@ -10,6 +10,8 @@ const { createOwnNetwork } = require("./desktop-browser-network");
 const { guardView } = require("./desktop-browser-view");
 const { viewBounds } = require("./desktop-view-bounds");
 const { HARDENED_EDITIONS } = require("./desktop-guards");
+const { createPreviewRegistry } = require("./desktop-browser-preview");
+const { createPreviewHandler } = require("./desktop-browser-preview-serve");
 
 // Caveat (WM2): each live view is a renderer process; 3 is the ceiling WM5's 250 MB per simple
 // page allows, not a measure of a heavy page. A fourth closes the least recently shown, which
@@ -22,6 +24,9 @@ const IDLE_MS = 5 * 60 * 1000;
 const MIN_SIZE = { width: 200, height: 120 };
 const TAB_ID = /^[A-Za-z0-9_.:-]{1,128}$/u;
 const OFF = { ok: false, reason: "off" };
+// WHY (G2-22): a page with no background of its own draws on the view's. Over a see-through main
+// window that must stay the web's white, never the desktop behind the window.
+const PAGE_BACKGROUND = "#ffffff";
 
 const isTabId = (tabId) => typeof tabId === "string" && TAB_ID.test(tabId);
 const liveContents = (tab) => (tab && tab.view && !tab.view.webContents.isDestroyed() ? tab.view.webContents : null);
@@ -31,10 +36,11 @@ function webTabFor(edition, { remote, noSandbox }) {
   return HARDENED_EDITIONS.has(edition) && !remote && !noSandbox;
 }
 
-// BD3: the one place a URL reaches a view, and it is checked here whatever the caller checked.
-function load(tab, url) {
+// BD3: the one place a URL reaches a view, and it is checked here whatever the caller checked. A
+// preview passes only with the registry, which only openPreview hands over, and binds it (LP9).
+function load(tab, url, previews = null) {
   const wc = liveContents(tab);
-  if (!wc || !isBrowsableUrl(url)) return false;
+  if (!wc || !(isBrowsableUrl(url) || (previews !== null && previews.claim(url, tab.id)))) return false;
   // Only the chain moves now: the reported url follows the committed page (did-navigate), so a
   // load that is still pending, stopped or refused never shows as the tab's address.
   tab.chainUrl = url;
@@ -64,6 +70,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   let partition = null;
   let browserSession = null;
   let attachedTo = null;
+  const previews = createPreviewRegistry({ timers, clearOrigin: (origin) => { if (browserSession) browserSession.clearStorageData({ origin }).catch(() => {}); } });
   const win = () => {
     const w = mainWindow();
     return w && !w.isDestroyed() ? w : null;
@@ -86,11 +93,15 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   const refuseClientCertificates = () => {
     if (certificatesRefused) return;
     certificatesRefused = true;
-    (app || require("electron").app).on("select-client-certificate", (event, contents, _url, _list, callback) => {
+    const electronApp = app || require("electron").app;
+    electronApp.on("select-client-certificate", (event, contents, _url, _list, callback) => {
       if (!ownsContents(contents)) return;
       event.preventDefault();
       callback();
     });
+    // LP9. Caveat: a crash or a kill skips before-quit; the tokens die with the process, but what a
+    // preview left in its origin's storage stays on disk until the partition is next cleared.
+    electronApp.on("before-quit", previews.killAll);
   };
 
   const ensurePartition = () => {
@@ -98,6 +109,10 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
       session,
       network,
       onReport: (contents, patch) => { const tab = tabOf(contents); if (tab) report(tab, { ...patch, url: contents.getURL() }); },
+      preview: {
+        serve: createPreviewHandler({ folderOf: previews.folderOf }),
+        boundHere: (contents, url) => { const tab = tabOf(contents); return Boolean(tab) && previews.isBoundTo(url, tab.id); },
+      },
     }).then((ses) => { browserSession = ses; refuseClientCertificates(); return ses; }, (error) => { partition = null; throw error; });
     return partition;
   };
@@ -160,13 +175,14 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
       onCrash: () => hide(tab),
       platform,
     });
+    tab.view.setBackgroundColor(PAGE_BACKGROUND);
     tab.view.setVisible(false);
     w.contentView.addChildView(tab.view);
     startIdle(tab);
   }
 
   // open and search share everything past their own check: one partition, one view, one load.
-  async function openUrl(tabId, url) {
+  async function openUrl(tabId, url, isPreview = false) {
     let ses;
     try {
       ses = await ensurePartition();
@@ -180,9 +196,9 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     tabs.set(tabId, tab);
     if (!tab.view) build(tab, w, ses);
     // Only the owner's own open or search reaches here, so only their names gain the LAN; a page's
-    // window.open and a redirect go through load alone and never do.
-    await network.addOwnerHost(new URL(url).hostname);
-    return load(tab, url) ? { ok: true, url } : OFF;
+    // window.open and a redirect go through load alone and never do. A preview names no host (LP8).
+    if (!isPreview) await network.addOwnerHost(new URL(url).hostname);
+    return load(tab, url, isPreview ? previews : null) ? { ok: true, url } : OFF;
   }
 
   async function open(tabId, text) {
@@ -197,6 +213,13 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     if (!isTabId(tabId)) return OFF;
     const url = fillSearchTemplate(template, query);
     return url && isBrowsableUrl(url) ? openUrl(tabId, url) : { ok: false, reason: "refused-template" };
+  }
+
+  // LP13: only a URL main minted, into the tab that first opened it.
+  async function openPreview(tabId, url) {
+    if (!isTabId(tabId)) return OFF;
+    const reason = previews.refusalFor(url, tabId);
+    return reason ? { ok: false, reason } : openUrl(tabId, url, true);
   }
 
   function place(tabId, rect) {
@@ -230,6 +253,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     if (!tab) return;
     retire(tab, { quiet: true });
     tabs.delete(tabId);
+    previews.releaseTab(tabId);
   }
 
   const hideAll = () => { for (const tab of tabs.values()) hide(tab); };
@@ -244,6 +268,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     w.on("closed", () => {
       for (const tab of tabs.values()) retire(tab, { quiet: true });
       tabs.clear();
+      previews.killAll();
       attachedTo = null;
     });
   }
@@ -252,13 +277,14 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   // partition by anything else would count as a web tab too, and nothing else makes one.
   const ownsContents = (contents) => browserSession !== null && Boolean(contents) && contents.session === browserSession;
 
-  return { open, search, place, act, close, ownsContents };
+  return { open, search, openPreview, mintPreview: previews.mint, place, act, close, ownsContents };
 }
 
 /** The contract of 2026-12-14; allowed(event) is the C12 check (main window top frame, app page). */
 function registerBrowserIpc(ipcMain, tabs, allowed) {
   ipcMain.handle("browser:open", async (event, tabId, text) => (allowed(event) ? tabs.open(tabId, text) : OFF));
   ipcMain.handle("browser:search", async (event, tabId, template, query) => (allowed(event) ? tabs.search(tabId, template, query) : OFF));
+  ipcMain.handle("browser:preview", async (event, tabId, url) => (allowed(event) ? tabs.openPreview(tabId, url) : OFF));
   ipcMain.on("browser:place", (event, tabId, rect) => { if (allowed(event)) tabs.place(tabId, rect); });
   ipcMain.on("browser:act", (event, tabId, action) => { if (allowed(event)) tabs.act(tabId, action); });
   ipcMain.on("browser:close", (event, tabId) => { if (allowed(event)) tabs.close(tabId); });

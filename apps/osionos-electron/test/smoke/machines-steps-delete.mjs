@@ -63,7 +63,7 @@ async function sharedSave(ctx) {
   await until(() => fr.evaluate(tree, rows), (l) => l?.includes(SHARED_DOC), 5000);
   const before = new Set((await fr.live()).map((f) => f.id));
   await fr.press(tree, treeIframe, `${treeRow(SHARED_DOC)}?.querySelector("div")`);
-  const pane = await fr.find((u, f) => u.startsWith(FILES_PAGE) && !u.includes("?machine=") && !before.has(f.id), `Boolean(document.querySelector(".monaco-editor .view-lines"))`, 15_000);
+  const pane = await fr.find((u, f) => u.startsWith(`${FILES_PAGE}?machine=`) && !before.has(f.id), `Boolean(document.querySelector(".monaco-editor .view-lines"))`, 15_000);
   if (!pane) return say("shared-path-save-refused", false, "no pane for the shared file");
   await until(() => fr.evaluate(pane, `document.querySelector(".monaco-editor .view-lines")?.innerText ?? ""`), (t) => t?.includes("Under a folder"), 8000);
   await fr.press(pane, paneIframe, `document.querySelector(".monaco-editor .view-lines")`);

@@ -79,17 +79,19 @@ function reportFullScreen(win, send) {
 
 // The title bar's IPC, registered once so a second window cannot double-register. allowed(event)
 // is the C12 sender check: only the main window's top frame drives the window. current() is the
-// main window, or null once it is closed.
-function registerWindowIpc(ipcMain, { allowed, current, workAreaOf }) {
-  const guarded = (refused, act) => (event) => {
+// main window, or null once it is closed. glass, the see-through mode, is handed only that window.
+function registerWindowIpc(ipcMain, { allowed, current, workAreaOf, glass }) {
+  const guarded = (refused, act) => (event, ...args) => {
     const win = current();
-    return win && allowed(event) ? act(win) : refused;
+    return win && allowed(event) ? act(win, ...args) : refused;
   };
   ipcMain.on("win:minimize", guarded(undefined, (win) => { win.minimize(); }));
   ipcMain.on("win:toggle-maximize", guarded(undefined, (win) => { toggleMaximize(win, workAreaOf(win)); }));
   ipcMain.on("win:close", guarded(undefined, (win) => { win.close(); }));
   ipcMain.handle("win:is-maximized", guarded(false, (win) => isMaximizedLike(win, workAreaOf(win))));
   ipcMain.handle("win:is-fullscreen", guarded(false, (win) => win.isFullScreen()));
+  ipcMain.handle("win:glass-get", guarded("off", () => glass.get()));
+  ipcMain.handle("win:glass-set", guarded({ ok: false, mode: "off" }, (win, mode) => glass.set(win, mode)));
 }
 
 module.exports = { toggleMaximize, fillsWorkArea, isMaximizedLike, titleBarOptions, hasNativeButtons, reportMaximized, reportFullScreen, registerWindowIpc };

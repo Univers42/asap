@@ -77,7 +77,7 @@ function readCall(message) {
   }
   if (op === "paste") return keysAre(fields, ["root", "toDir"]) && isRoot(fields.root) && isFsRel(fields.toDir) ? { op, session, fields } : null;
   // ADR 0109: the host actions name an entry, never a path; copyPath says which of its two texts.
-  if (op === "reveal" || op === "openTerminal") return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && isFsRel(fields.rel) ? { op, session, fields } : null;
+  if (op === "reveal" || op === "openTerminal" || op === "preview") return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && isFsRel(fields.rel) ? { op, session, fields } : null;
   if (op === "copyPath") {
     const shaped = keysAre(fields, ["root", "rel", "relative"]) && isRoot(fields.root) && isFsRel(fields.rel) && typeof fields.relative === "boolean";
     return shaped ? { op, session, fields } : null;

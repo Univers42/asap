@@ -43,7 +43,7 @@ const BAAS_TARGET = baasTargetOf(process.env.OSIONOS_BAAS_URL, bakedBaasUrl());
 // registered before the app is ready. webSecurity depends on the edition (see EDITION).
 // standard + secure apply to every host, so app://terminal (ADR 0039) is its own secure origin.
 protocol.registerSchemesAsPrivileged([
-  { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }, { scheme: "asap-preview", privileges: { standard: true, secure: true } },
 ]);
 
 // Chromium GPU: rasterize on the GPU even if the driver is on the blocklist
@@ -131,14 +131,13 @@ app.on("web-contents-created", (_e, contents) => {
 // WHY: win:* registered once here so a second window cannot double-register; the C12 sender check stops framed pages driving the window.
 const workAreaOf = (w) => screen.getDisplayMatching(w.getBounds()).workArea;
 const appTopFrame = (event) => senderAllowed(event, mainWindow && mainWindow.webContents);
-registerWindowIpc(ipcMain, { allowed: appTopFrame, current: () => mainWindow, workAreaOf });
-
+const glass = require("./desktop-window-glass").createWindowGlass({ platform: process.platform, fs: require("node:fs"), userData: app.getPath("userData") });
+registerWindowIpc(ipcMain, { allowed: appTopFrame, current: () => mainWindow, workAreaOf, glass });
 // The local terminal (devil verdict 2026-10-31): FULL in the app's panel (C2); FILES in a view on
 // app://terminal laid over that panel (ADR 0097), so the app's page never holds a pty: it can only
-// place, show or hide the view. Shells live in a utilityProcess started on the first create
-// (C6); create and kill are re-checked by the broker against the one webContents allowed to drive
-// them (C5, T4). Each pty's I/O runs on its own MessageChannelMain, page to host, never through
-// main (ADR 0039).
+// place, show or hide the view. Shells live in a utilityProcess started on the first create (C6);
+// create and kill are re-checked by the broker against the one webContents allowed to drive them
+// (C5, T4). Each pty's I/O runs on its own MessageChannelMain, page to host, not main (ADR 0039).
 const PTY_ENABLED = ptyEnabledFor(EDITION);
 const TERMINAL_VIEW = terminalViewFor(EDITION) && !PROFILE.origin;
 const terminalView = TERMINAL_VIEW ? createTerminalView({ endShells: (id) => ptyBroker.killOwnedBy(id), mainWindow: () => mainWindow, allowed: appTopFrame }) : null;
@@ -154,6 +153,7 @@ const ptyBroker = PTY_ENABLED || TERMINAL_VIEW ? createPtyBroker({
 if (terminalView) {
   ipcMain.on("terminal:place", terminalView.placeFromApp);
   ipcMain.on("terminal:show", terminalView.showFromApp);
+  ipcMain.handle("terminal:clipboard-read", (event) => terminalView.readClipboard(event, () => clipboard.readText()));
 }
 const webTab = startWebTab({ edition: EDITION, remote: Boolean(PROFILE.origin), noSandbox: app.commandLine.hasSwitch("no-sandbox"), ipcMain, allowed: appTopFrame, mainWindow: () => mainWindow, session, shell, app });
 function startPtyHost() {
@@ -189,7 +189,7 @@ function createWindow() {
       // navigation/window-open guards (web-contents-created) keep foreign pages out
       // of this window, and authz stays in the auth-gateway + Postgres RLS.
       webSecurity: webSecurityFor(EDITION),
-      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(webTab ? ["--osionos-web-tab"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : [])],
+      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(webTab ? ["--osionos-web-tab"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : []), ...(glass.supported ? ["--osionos-window-glass"] : [])],
     },
   });
   mainWindow = win;
@@ -201,7 +201,7 @@ function createWindow() {
   win.webContents.on("destroyed", endShells);
   // A destroyed BrowserWindow throws on .webContents; the win:* handlers read it on every message.
   win.on("closed", () => { if (mainWindow === win) mainWindow = null; });
-
+  glass.restore(win);
   reportMaximized(win, workAreaOf, (maximized) => win.webContents.send("win:maximized", maximized));
   reportFullScreen(win, (fullScreen) => win.webContents.send("win:fullscreen", fullScreen));
   win.once("ready-to-show", () => win.show());
@@ -257,7 +257,7 @@ app.whenReady().then(async () => {
     // Keep Finder’s Desktop shortcut available when ASAP loses focus.
     if (filesEdition.databases) shortcuts.set("CommandOrControl+Shift+D", () => openMounts());
     // A host that fails to start leaves app://files a 404; the workspace itself still opens.
-    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, workspaces: filesEdition.workspaces, registry: filesEdition.machines, systems: filesEdition.systems, inOneBox: filesEdition.inOneBox, trash: (p) => shell.trashItem(p), safeStorage, host: hostActionsFor({ clipboard, shell, terminalView, tickets: ptyTickets, windowId: () => mainWindow && mainWindow.id }), session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
+    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, workspaces: filesEdition.workspaces, registry: filesEdition.machines, systems: filesEdition.systems, inOneBox: filesEdition.inOneBox, trash: (p) => shell.trashItem(p), safeStorage, host: hostActionsFor({ clipboard, shell, terminalView, tickets: ptyTickets, windowId: () => mainWindow && mainWindow.id, preview: webTab && webTab.mintPreview }), session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
   }
   protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi, filesApi: filesHost && filesHost.handle, terminalTopLevel: TERMINAL_VIEW }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.

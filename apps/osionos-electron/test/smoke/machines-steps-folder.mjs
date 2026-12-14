@@ -84,7 +84,7 @@ async function openFile(ctx, frame) {
   const before = new Set((await fr.live()).map((f) => f.id));
   await fr.press(frame, machineIframe(studio), `${treeRow(TEXT_NAME)}?.querySelector("div")`);
   const probe = `Boolean(document.querySelector(".monaco-editor .view-lines") || ${FILE_MESSAGES}.test(document.body.innerText))`;
-  const pane = await fr.find((u, f) => u.startsWith(FILES_PAGE) && !u.includes("?machine=") && !before.has(f.id), probe, 15_000);
+  const pane = await fr.find((u, f) => u.startsWith(`${FILES_PAGE}?machine=`) && !before.has(f.id), probe, 15_000);
   ctx.filePane = pane;
   const read = () => fr.evaluate(pane, `[document.querySelector(".monaco-editor .view-lines")?.innerText ?? null, document.body.innerText]`);
   const shown = pane ? await until(read, (s) => s && (flat(s[0]) === flat(TEXT_BODY) || FILE_MESSAGES.test(s[1])), 10_000) : null;

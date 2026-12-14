@@ -25,7 +25,8 @@ const JSON_IDLE_MS = 150_000;
 const RETURN_MIB = 60;
 const rowOf = (name) => `${treeRow(name)}?.querySelector("div")`;
 const chip = (count) => `document.querySelector(${JSON.stringify(`button[aria-label="${count} problems"]`)})`;
-const activeTab = `document.querySelector("[data-tab-id][data-active]")?.getAttribute("title") ?? null`;
+// Every pane's active tab: the menus steps leave an Open to the Side pane in front of this one.
+const activeTab = `[...document.querySelectorAll("[data-tab-id][data-active]")].map((t) => t.getAttribute("title")).join(" | ") || null`;
 // A Problems row: a button whose last span reads "line:col" (IdeProblemsPanel).
 const problemRow = `[...document.querySelectorAll("button[title]")].find((b) => /^\\d+:\\d+$/.test(b.lastElementChild?.textContent.trim() ?? ""))`;
 const showsFile = (name) => `Boolean(document.querySelector(".monaco-editor") && document.querySelector(${JSON.stringify(`span[title="${name}"]`)}))`;

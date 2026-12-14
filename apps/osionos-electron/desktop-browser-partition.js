@@ -3,6 +3,7 @@
 // before its first request. electron's session module is passed in; this file never loads electron.
 
 const { applyProxyBypass } = require("./desktop-proxy");
+const { PREVIEW_SCHEME, sameToken } = require("./desktop-browser-preview");
 
 const PARTITION = "persist:osionos-browser";
 const NETWORK_SCHEMES = new Set(["http:", "https:", "ws:", "wss:"]);
@@ -76,6 +77,15 @@ function privateResponseFilter(network, onReport) {
   };
 }
 
+// LP17: a token answers only its own page. A main frame's details.frame is still the page it leaves
+// (measured, Electron 44), so that load is judged by the tab the token is bound to; anything else
+// asks by its frame's top. With no preview given, every asap-preview request is cancelled.
+function previewRequestCancels(details, preview) {
+  if (!preview) return true;
+  if (details.resourceType === "mainFrame") return !preview.boundHere(details.webContents, details.url);
+  return !sameToken(askerUrls(details)[1], details.url);
+}
+
 function refuseEverything(ses, onReport) {
   ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   ses.setPermissionCheckHandler(() => false);
@@ -88,12 +98,20 @@ function refuseEverything(ses, onReport) {
 }
 
 /** The hardened partition, once its proxy rule is in place. Rejects when the proxy step fails. */
-async function openPartition({ session, network, onReport }) {
+async function openPartition({ session, network, onReport, preview = null }) {
   const ses = session.fromPartition(PARTITION);
   refuseEverything(ses, onReport);
+  // LP7: the scheme answers in this partition alone; a retry after a failed proxy step reuses it.
+  if (preview && !ses.protocol.isProtocolHandled(PREVIEW_SCHEME)) ses.protocol.handle(PREVIEW_SCHEME, preview.serve);
   const cancels = privateRequestFilter(network, onReport);
   // An unexpected throw cancels: both filters fail closed.
   ses.webRequest.onBeforeRequest((details, callback) => {
+    if (String(details.url).startsWith(`${PREVIEW_SCHEME}:`)) {
+      let cancel = true;
+      try { cancel = previewRequestCancels(details, preview); } catch { /* fail closed */ }
+      callback({ cancel });
+      return;
+    }
     cancels(details).then((cancel) => callback({ cancel }), () => callback({ cancel: true }));
   });
   const withholds = privateResponseFilter(network, onReport);

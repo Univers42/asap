@@ -51,6 +51,12 @@ describe("createBrowserTabs", () => {
     assert.deepEqual(view.webContents.loads, ["https://example.com/", "https://other.example/"]);
   });
 
+  it("G2-22: the view paints the web's white itself, so a see-through main window does not show through a page", async () => {
+    const w = world();
+    await w.tabs.open("t1", "example.com");
+    assert.equal(w.made[0].background, "#ffffff", "six hex digits: no alpha channel");
+  });
+
   it("answers off when the partition's proxy step fails, and retries on the next open", async () => {
     const w = world({ proxy: "PROXY corp:8080" });
     const setProxy = w.ses.setProxy;
@@ -223,7 +229,7 @@ describe("registerBrowserIpc", () => {
 
   it("registers the contract's five channels", () => {
     const { handles, ons } = wired(true);
-    assert.deepEqual(Object.keys(handles), ["browser:open", "browser:search"]);
+    assert.deepEqual(Object.keys(handles), ["browser:open", "browser:search", "browser:preview"]);
     assert.deepEqual(Object.keys(ons).sort(), ["browser:act", "browser:close", "browser:place"]);
   });
 
