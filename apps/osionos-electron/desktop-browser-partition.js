@@ -1,0 +1,109 @@
+"use strict";
+// The web tab's partition (ADR 0111): made on the first open, never at start (WM1), and hardened
+// before its first request. electron's session module is passed in; this file never loads electron.
+
+const { applyProxyBypass } = require("./desktop-proxy");
+
+const PARTITION = "persist:osionos-browser";
+const NETWORK_SCHEMES = new Set(["http:", "https:", "ws:", "wss:"]);
+
+// SB16: the owner's network goes direct, never through the system proxy, so a LAN name or address
+// never reaches the proxy's operator. Caveat: Chromium takes fixed rules, so the system proxy is
+// copied once (desktop-proxy.js): a PAC script's per-URL choices become its answer for
+// https://example.com, and a public name that resolves to a LAN address still goes to the proxy.
+const OWN_NETWORK_BYPASS = [
+  "*.local", "*.lan", "*.home.arpa", "*.internal", "*.localhost",
+  "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "0.0.0.0/8",
+  "[::1]", "fc00::/7", "fe80::/10",
+].join(";");
+
+function networkHostOf(url) {
+  try {
+    const parsed = new URL(url);
+    return NETWORK_SCHEMES.has(parsed.protocol) ? parsed.hostname : null;
+  } catch {
+    return null;
+  }
+}
+
+// A destroyed frame throws on read; that page is unknown, and unknown counts as public.
+function askerUrls(details) {
+  try {
+    const frame = details.frame;
+    return frame ? [frame.url, frame.top ? frame.top.url : null] : [null];
+  } catch {
+    return [null];
+  }
+}
+
+// A refused main frame takes the page with it, so the last page's title no longer names the tab.
+const PRIVATE_ADDRESS = { problem: { kind: "blocked", detail: "private-address" }, title: "" };
+const NAME_NOT_RESOLVED = { problem: { kind: "failed", detail: "ERR_NAME_NOT_RESOLVED" }, title: "" };
+
+// BM1, judged by the one own-network predicate (desktop-browser-network.js). Caveat: the name is
+// resolved here and Chromium resolves it again to connect; an answer that changes in between (DNS
+// rebinding with a zero TTL) gets one request out, and the response filter below withholds only its
+// answer. A failed lookup fails closed: the load is cancelled and reported as ERR_NAME_NOT_RESOLVED.
+// WebRTC's non-proxied UDP is off (desktop-browser-view.js), but TURN over TCP to a server the page
+// names, and WebTransport, never pass webRequest.
+function privateRequestFilter(network, onReport) {
+  const fromOwnNetwork = (details) => askerUrls(details).every((url) => network.isOwnNetwork(networkHostOf(url)));
+  return async (details) => {
+    const host = networkHostOf(details.url);
+    if (host === null) return false;
+    if (details.resourceType === "mainFrame") {
+      if (network.isOwnNetwork(host)) return false;
+      const kind = await network.targetKind(host);
+      if (kind === "public") return false;
+      onReport(details.webContents, kind === "private" ? PRIVATE_ADDRESS : NAME_NOT_RESOLVED);
+      return true;
+    }
+    return !fromOwnNetwork(details) && network.isPrivateTarget(host);
+  };
+}
+
+// Caveat: by the time headers arrive the request was already sent to whatever address Chromium
+// connected to; this withholds only the response. Without details.ip (absent from Electron's
+// typings, cached or proxied responses) it does nothing.
+function privateResponseFilter(network, onReport) {
+  return (details) => {
+    const host = networkHostOf(details.url);
+    if (!details.ip || host === null || !network.isPrivateIp(details.ip) || network.isOwnNetwork(host)) return false;
+    const isMainFrame = details.resourceType === "mainFrame";
+    if (!isMainFrame && askerUrls(details).every((url) => network.isOwnNetwork(networkHostOf(url)))) return false;
+    if (isMainFrame) onReport(details.webContents, PRIVATE_ADDRESS);
+    return true;
+  };
+}
+
+function refuseEverything(ses, onReport) {
+  ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  ses.setPermissionCheckHandler(() => false);
+  ses.setDevicePermissionHandler(() => false);
+  ses.setSpellCheckerEnabled(false);
+  ses.on("will-download", (event, _item, contents) => {
+    event.preventDefault();
+    onReport(contents, { problem: { kind: "blocked", detail: "download" } });
+  });
+}
+
+/** The hardened partition, once its proxy rule is in place. Rejects when the proxy step fails. */
+async function openPartition({ session, network, onReport }) {
+  const ses = session.fromPartition(PARTITION);
+  refuseEverything(ses, onReport);
+  const cancels = privateRequestFilter(network, onReport);
+  // An unexpected throw cancels: both filters fail closed.
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    cancels(details).then((cancel) => callback({ cancel }), () => callback({ cancel: true }));
+  });
+  const withholds = privateResponseFilter(network, onReport);
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    let cancel = true;
+    try { cancel = withholds(details); } catch { /* fail closed: cancel stays true */ }
+    callback(cancel ? { cancel: true } : {});
+  });
+  await applyProxyBypass(ses, OWN_NETWORK_BYPASS);
+  return ses;
+}
+
+module.exports = { openPartition, PARTITION };

@@ -1,0 +1,87 @@
+"use strict";
+// startWebTab is main's one call for the web tab (BD6 gate, C12 channels), and the tabs follow
+// whichever main window they open in without main attaching them (BD13).
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const { startWebTab, createBrowserTabs } = require("../desktop-browser");
+const { fakeSession, fakeViewClass, fakeWindow } = require("./support/fake-browser");
+const { createFakeClock } = require("./support/fake-clock");
+
+const RECT = { x: 10, y: 40, width: 800, height: 600 };
+
+function started(gate, allowed = () => true) {
+  const handles = {};
+  const ons = {};
+  const ipcMain = { handle: (name, fn) => { handles[name] = fn; }, on: (name, fn) => { ons[name] = fn; } };
+  const ses = fakeSession();
+  const { View, made } = fakeViewClass();
+  let current = fakeWindow();
+  const clock = createFakeClock(1000);
+  const tabs = startWebTab({
+    edition: "full", remote: false, noSandbox: false, ...gate, ipcMain, allowed,
+    mainWindow: () => current, session: { fromPartition: () => ses }, shell: { openExternal() {} },
+    app: new EventEmitter(), View, now: clock.now, timers: clock, resolveHost: async () => ({ endpoints: [] }), networkInterfaces: () => ({}), platform: "linux",
+  });
+  const swap = () => { current = fakeWindow(); return current; };
+  return { tabs, handles, ons, made, win: () => current, swap };
+}
+
+describe("startWebTab", () => {
+  for (const [name, gate] of [["a remote profile", { remote: true }], ["--no-sandbox", { noSandbox: true }], ["an unhardened edition", { edition: "web" }]]) {
+    it(`makes nothing and answers no channel under ${name} (BD6)`, () => {
+      const s = started(gate);
+      assert.equal(s.tabs, null);
+      assert.deepEqual([...Object.keys(s.handles), ...Object.keys(s.ons)], []);
+    });
+  }
+
+  it("registers the five channels behind the sender check (C12)", async () => {
+    const s = started({}, () => false);
+    assert.deepEqual(Object.keys(s.handles), ["browser:open", "browser:search"]);
+    assert.deepEqual(Object.keys(s.ons).sort(), ["browser:act", "browser:close", "browser:place"]);
+    assert.deepEqual(await s.handles["browser:open"]({}, "t1", "example.com"), { ok: false, reason: "off" });
+    assert.equal(s.made.length, 0);
+  });
+
+  it("opens through the channel for an allowed sender, into the main window", async () => {
+    const s = started({});
+    assert.deepEqual(await s.handles["browser:open"]({}, "t1", "example.com"), { ok: true, url: "https://example.com/" });
+    assert.deepEqual(s.win().children, [s.made[0]]);
+  });
+});
+
+describe("the tabs attach themselves (BD13)", () => {
+  it("keeps attach out of the public surface", () => {
+    assert.equal(startWebTab.length, 1);
+    assert.equal(started({}).tabs.attach, undefined);
+    assert.equal(typeof createBrowserTabs, "function");
+  });
+
+  it("follow the window the first open landed in, once", async () => {
+    const s = started({});
+    await s.tabs.open("t1", "example.com");
+    await s.tabs.open("t2", "example.org");
+    assert.equal(s.win().listenerCount("closed"), 1);
+    assert.equal(s.win().webContents.listenerCount("render-process-gone"), 1);
+    s.tabs.place("t1", RECT);
+    s.win().webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+    assert.equal(s.made[0].visible, false);
+  });
+
+  it("follow a new main window after the old one closed", async () => {
+    const s = started({});
+    await s.tabs.open("t1", "example.com");
+    s.win().emit("closed");
+    assert.equal(s.made[0].webContents.closed, true);
+    const next = s.swap();
+    await s.tabs.open("t1", "example.com");
+    assert.deepEqual(next.children, [s.made[1]]);
+    s.tabs.place("t1", RECT);
+    next.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+    assert.equal(s.made[1].visible, false);
+    next.emit("closed");
+    assert.equal(s.made[1].webContents.closed, true);
+  });
+});

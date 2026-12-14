@@ -1,0 +1,104 @@
+// The web tab's wiring in main.js and preload.js. main.js cannot load without electron, so its
+// half is pinned on the source; the preload runs in a vm with fake electron pieces.
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const root = path.join(__dirname, "..");
+const source = (file) => fs.readFileSync(path.join(root, file), "utf8");
+
+function runPreload({ argv, origin }) {
+  const exposed = {};
+  const calls = [];
+  const listeners = new Map();
+  const ipcRenderer = {
+    invoke: (...args) => { calls.push(["invoke", ...args]); return Promise.resolve({ ok: true }); },
+    send: (...args) => calls.push(["send", ...args]),
+    on: (channel, fn) => listeners.set(channel, [...(listeners.get(channel) || []), fn]),
+    removeListener: (channel, fn) => listeners.set(channel, (listeners.get(channel) || []).filter((f) => f !== fn)),
+  };
+  const electron = { contextBridge: { exposeInMainWorld: (name, api) => { exposed[name] = api; } }, ipcRenderer };
+  const sandbox = { require: (id) => (id === "electron" ? electron : require(id)), process: { argv }, location: { origin }, window: { postMessage() {} } };
+  vm.runInNewContext(source("preload.js"), sandbox);
+  const emit = (channel, payload) => { for (const fn of listeners.get(channel) || []) fn({}, payload); };
+  return { api: exposed.osionosDesktop, calls, emit, listeners };
+}
+
+describe("web tab wiring", () => {
+  it("BD6/SB1: the gate is the hardened, local, sandboxed window, and only then is the page told", () => {
+    const main = source("main.js");
+    assert.match(main, /const webTab = startWebTab\(\{ edition: EDITION, remote: Boolean\(PROFILE\.origin\), noSandbox: app\.commandLine\.hasSwitch\("no-sandbox"\),/);
+    assert.match(main, /\.\.\.\(webTab \? \["--osionos-web-tab"\] : \[\]\)/);
+    assert.equal((main.match(/createBrowserTabs|registerBrowserIpc|webTabFor/g) || []).length, 0);
+  });
+
+  it("C12: main answers the browser channels only behind the app's top frame check", () => {
+    assert.match(source("main.js"), /startWebTab\(\{[^\n]*, ipcMain, allowed: appTopFrame, mainWindow: \(\) => mainWindow,/);
+    assert.match(source("main.js"), /const appTopFrame = \(event\) => senderAllowed\(event, mainWindow && mainWindow\.webContents\);/);
+  });
+
+  it("BD1/BD2: the app's own navigation guards leave the web tab's views to their own", () => {
+    const main = source("main.js");
+    const handler = main.slice(main.indexOf('app.on("web-contents-created"'));
+    const first = handler.split(/\r?\n/)[1].trim();
+    assert.equal(first, "if (webTab && webTab.ownsContents(contents)) return;");
+  });
+
+  it("BD13: the views follow the main window's reloads, crashes and close without main attaching them", () => {
+    assert.doesNotMatch(source("main.js"), /webTab\.attach/);
+    assert.match(source("desktop-browser.js"), /if \(w !== attachedTo\) attach\(w\);/);
+  });
+
+  it("SB13: the reload shortcut targets the main window, never a focused web view", () => {
+    const main = source("main.js");
+    const line = main.split(/\r?\n/).findIndex((l) => l.includes('shortcuts.set("CommandOrControl+Shift+R"'));
+    const body = main.split(/\r?\n/).slice(line, line + 3).join("\n");
+    assert.doesNotMatch(body, /getFocusedWindow/);
+    assert.match(body, /mainWindow && !mainWindow\.isDestroyed\(\)/);
+  });
+
+  it("main.js stays within the 300-line file limit", () => {
+    assert.ok(source("main.js").split(/\r?\n/).length <= 301);
+  });
+
+  it("BD6: the preload has no browser member without the flag, or on another origin", () => {
+    assert.equal(runPreload({ argv: [], origin: "app://osionos" }).api.browser, undefined);
+    assert.equal(runPreload({ argv: ["--osionos-web-tab"], origin: "http://127.0.0.1:4000" }).api.browser, undefined);
+  });
+
+  it("contract: open and search invoke, place/act/close send, on the browser channels", async () => {
+    const { api, calls } = runPreload({ argv: ["--osionos-web-tab"], origin: "app://osionos" });
+    assert.deepEqual(Object.keys(api.browser).sort(), ["act", "close", "onChord", "onState", "open", "place", "search"]);
+    await api.browser.open("t1", "example.com");
+    await api.browser.search("t1", "https://s.example/?q={query}", "x");
+    api.browser.place("t1", { x: 1, y: 2, width: 300, height: 200 });
+    api.browser.act("t1", "back");
+    api.browser.close("t1");
+    assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+      ["invoke", "browser:open", "t1", "example.com"],
+      ["invoke", "browser:search", "t1", "https://s.example/?q={query}", "x"],
+      ["send", "browser:place", "t1", { x: 1, y: 2, width: 300, height: 200 }],
+      ["send", "browser:act", "t1", "back"],
+      ["send", "browser:close", "t1"],
+    ]);
+  });
+
+  it("contract: onState and onChord relay main's messages and return the unsubscribe", () => {
+    const { api, emit, listeners } = runPreload({ argv: ["--osionos-web-tab"], origin: "app://osionos" });
+    const states = [];
+    const chords = [];
+    const stopState = api.browser.onState((s) => states.push(s));
+    const stopChord = api.browser.onChord((c) => chords.push(c));
+    emit("browser:state", { tabId: "t1", live: true });
+    emit("browser:chord", { tabId: "t1", chord: "address" });
+    stopState();
+    stopChord();
+    emit("browser:state", { tabId: "t1", live: false });
+    assert.deepEqual(states, [{ tabId: "t1", live: true }]);
+    assert.deepEqual(chords, [{ tabId: "t1", chord: "address" }]);
+    assert.equal(listeners.get("browser:state").length, 0);
+    assert.equal(listeners.get("browser:chord").length, 0);
+  });
+});

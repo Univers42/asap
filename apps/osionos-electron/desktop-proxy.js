@@ -55,10 +55,8 @@ function proxyRulesFrom(resolved) {
   return rules.join(",");
 }
 
-/** Keep the system proxy for everything else and send the data center's tailnet direct. */
-async function applyTailnetBypass(ses, dataCenterUrl) {
-  const bypass = tailnetBypassRules(dataCenterUrl);
-  if (!bypass) return null;
+/** Keep the system proxy for everything but `bypass` (Chromium bypass rules), or null when direct. */
+async function applyProxyBypass(ses, bypass) {
   const proxyRules = proxyRulesFrom(await ses.resolveProxy("https://example.com/"));
   if (!proxyRules) return null;
   const config = { mode: "fixed_servers", proxyRules, proxyBypassRules: `<local>;${bypass}` };
@@ -66,4 +64,10 @@ async function applyTailnetBypass(ses, dataCenterUrl) {
   return config;
 }
 
-module.exports = { tailnetBypassRules, proxyRulesFrom, applyTailnetBypass };
+/** Keep the system proxy for everything else and send the data center's tailnet direct. */
+async function applyTailnetBypass(ses, dataCenterUrl) {
+  const bypass = tailnetBypassRules(dataCenterUrl);
+  return bypass ? applyProxyBypass(ses, bypass) : null;
+}
+
+module.exports = { tailnetBypassRules, proxyRulesFrom, applyProxyBypass, applyTailnetBypass };

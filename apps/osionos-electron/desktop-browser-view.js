@@ -1,0 +1,140 @@
+"use strict";
+// The guards on one web tab's view (ADR 0111). main.js's app-wide handlers are written for the
+// app's own pages and skip this view, so everything a browsed page can try to leave by is
+// answered here: window.open, every navigation and redirect, certificates, webviews, focus.
+
+const { isBrowsableUrl } = require("./desktop-browser-url");
+
+// about:srcdoc and data: frames have no origin of their own to reach the owner's network with,
+// and BM1 still filters each request such a frame makes.
+const INERT_FRAME = /^(?:about:blank|about:srcdoc|data:|blob:https?:)/iu;
+const CHORDS = { KeyL: "address", KeyK: "launcher", KeyW: "close-tab" };
+const ABORTED = -3;
+// ERR_BLOCKED_BY_CLIENT: our own request filter cancelled the load and already said why.
+const BLOCKED_BY_CLIENT = -20;
+// Chromium's net error list keeps -200 to -299 for certificate errors. A refused certificate ends
+// as a failed load, which would otherwise replace the reason the owner needs to read.
+const isCertificateError = (code) => code <= -200 && code > -300;
+
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
+};
+
+// BM2, by the partition's own-network predicate (desktop-browser-network.js), never by resolution:
+// the navigation events are synchronous. Caveat: a public name that resolves to a private address
+// passes here; BM1 then cancels that main frame and every subresource it asks of the LAN.
+function moveAllowed(from, to, isOwnNetwork) {
+  if (!isBrowsableUrl(to)) return false;
+  return isOwnNetwork(hostOf(from)) || !isOwnNetwork(hostOf(to));
+}
+
+const subframeAllowed = (url) => isBrowsableUrl(url) || INERT_FRAME.test(url);
+
+function chordOf(input, platform) {
+  if (input.type !== "keyDown" || input.alt || input.shift) return null;
+  const mac = platform === "darwin";
+  const held = mac ? input.meta && !input.control : input.control && !input.meta;
+  return held ? CHORDS[input.code] || null : null;
+}
+
+const refusal = (url) => ({ kind: "blocked", detail: isBrowsableUrl(url) ? "private-address" : "scheme" });
+
+// The frame that asked for the move speaks for it, so a public frame inside a LAN page cannot move
+// the tab there; a destroyed initiator is unknown, and unknown counts as public.
+function startedFrom(event, chainUrl) {
+  if (!event.initiator) return chainUrl();
+  try {
+    return event.initiator.url;
+  } catch {
+    return null;
+  }
+}
+
+function guardNavigation(wc, { chainUrl, advanceChain, isOwnNetwork, load, report }) {
+  const judge = (event, from) => {
+    const allowed = event.isMainFrame === false ? subframeAllowed(event.url) : moveAllowed(from, event.url, isOwnNetwork);
+    if (allowed) return true;
+    event.preventDefault();
+    if (event.isMainFrame !== false) report({ title: "", problem: refusal(event.url) });
+    return false;
+  };
+  const judgeStarted = (event) => { judge(event, startedFrom(event, chainUrl)); };
+  // A redirect has no initiator of its own: each hop is judged from the last, so the chain moves.
+  const judgeRedirect = (event) => {
+    if (judge(event, chainUrl()) && event.isMainFrame !== false) advanceChain(event.url);
+  };
+  // Caveat: a page that strips its referrer (rel=noreferrer) reads as public, so a LAN page's own
+  // noreferrer link to its LAN is refused; the owner can still type the address.
+  wc.setWindowOpenHandler(({ url, referrer }) => {
+    if (moveAllowed((referrer && referrer.url) || "", url, isOwnNetwork)) load(url);
+    return { action: "deny" };
+  });
+  wc.on("will-navigate", judgeStarted);
+  wc.on("will-redirect", judgeRedirect);
+  wc.on("will-frame-navigate", judgeStarted);
+  wc.on("will-attach-webview", (event) => event.preventDefault());
+  wc.on("certificate-error", (event, _url, error, _certificate, callback) => {
+    event.preventDefault();
+    callback(false);
+    report({ problem: { kind: "certificate", detail: String(error) } });
+  });
+}
+
+function guardKeyboard(wc, { isShown, mainContents, onChord, platform }) {
+  const focusMain = () => {
+    const main = mainContents();
+    if (main && !main.isDestroyed()) main.focus();
+  };
+  // WHY (spike U1c): a hidden view whose page calls focus() takes the keyboard anyway.
+  wc.on("focus", () => { if (!isShown()) focusMain(); });
+  wc.on("before-input-event", (event, input) => {
+    const chord = chordOf(input, platform);
+    if (!chord) return;
+    event.preventDefault();
+    focusMain();
+    onChord(chord);
+  });
+}
+
+function trackState(wc, { report, onCrash }) {
+  wc.on("did-start-loading", () => report({ loading: true, problem: null }));
+  wc.on("did-stop-loading", () => report({ loading: false, url: wc.getURL() }));
+  wc.on("did-navigate", () => report({ url: wc.getURL() }));
+  wc.on("did-navigate-in-page", (_event, _url, isMainFrame) => { if (isMainFrame) report({ url: wc.getURL() }); });
+  wc.on("page-title-updated", () => report({ title: wc.getTitle() }));
+  wc.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
+    if (!isMainFrame || code === ABORTED || code === BLOCKED_BY_CLIENT) return;
+    // The page the tab showed before is gone, so its title must not label the failure.
+    report({ title: "", problem: { kind: isCertificateError(code) ? "certificate" : "failed", detail: String(description) } });
+  });
+  wc.on("render-process-gone", (_event, details) => {
+    report({ problem: { kind: "crashed", detail: String(details && details.reason) } });
+    onCrash();
+  });
+}
+
+// BM7: a site never picks the owner's bluetooth device, and never holds the tab open with a
+// "leave this page?" prompt the owner cannot see behind the app.
+function refusePrompts(wc) {
+  wc.on("select-bluetooth-device", (event, _devices, callback) => {
+    event.preventDefault();
+    callback("");
+  });
+  wc.on("will-prevent-unload", (event) => event.preventDefault());
+}
+
+/** Every guard on a fresh view's webContents; the hooks are the tab's, so this file holds no state. */
+function guardView(wc, hooks) {
+  // BM8: a page learns no LAN address from a WebRTC candidate; only proxied UDP leaves.
+  wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+  guardNavigation(wc, hooks);
+  guardKeyboard(wc, hooks);
+  trackState(wc, hooks);
+  refusePrompts(wc);
+}
+
+module.exports = { guardView, moveAllowed, chordOf };

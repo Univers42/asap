@@ -4,6 +4,7 @@
 // registers those channels, so this file listens to no IPC; it sends the view one message,
 // terminal:open, carrying a cwd ticket (ADR 0109 WB13).
 const path = require("node:path");
+const { viewBounds } = require("./desktop-view-bounds");
 
 // WHY (ADR 0097 TP7, from ADR 0096 TO4): a hostile script in the app's page could put a command on
 // the clipboard, wait for the owner to hold Ctrl or Cmd, and show or move the terminal under the
@@ -15,30 +16,13 @@ const path = require("node:path");
 const KEY_HOLD_MS = 1000;
 
 // Caveat: below this the shell is unusable, so a panel squeezed smaller hides the view instead.
-const MIN_WIDTH = 120;
-const MIN_HEIGHT = 60;
+const MIN_SIZE = { width: 120, height: 60 };
 
 // Caveat: an open the view's page could not hear within 30 s (a slow first load) is dropped, so
 // that click opens nothing; the owner clicks again.
 const OPEN_WAIT_MS = 30_000;
 
-const isFiniteNumber = (n) => typeof n === "number" && Number.isFinite(n);
-
-// The page's rect is CSS pixels relative to the content area; the view wants integer DIP. Edges are
-// rounded, not sizes, so the view meets the panel's edges without a gap. Anything malformed, off
-// the window or too small is a hide (null).
-function toViewBounds(rect, zoom, content) {
-  if (!rect || typeof rect !== "object" || Array.isArray(rect)) return null;
-  const { x, y, width, height } = rect;
-  if (![x, y, width, height, zoom].every(isFiniteNumber)) return null;
-  if (x < 0 || y < 0 || width <= 0 || height <= 0 || zoom <= 0) return null;
-  const x0 = Math.round(x * zoom);
-  const y0 = Math.round(y * zoom);
-  const x1 = Math.min(Math.round((x + width) * zoom), content.width);
-  const y1 = Math.min(Math.round((y + height) * zoom), content.height);
-  if (x1 - x0 < MIN_WIDTH || y1 - y0 < MIN_HEIGHT) return null;
-  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
-}
+const toViewBounds = (rect, zoom, content) => viewBounds(rect, zoom, content, MIN_SIZE);
 
 // The owner's chord between the page and the shell; the renderer binds the same key to the dock.
 const isChord = (input) => input.type === "keyDown" && input.control && !input.meta && !input.alt && !input.shift && input.code === "Backquote";
