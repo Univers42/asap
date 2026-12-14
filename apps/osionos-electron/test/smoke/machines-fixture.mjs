@@ -14,7 +14,7 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
-const { startSshd } = require("/app/test/support/sshd-fixture.js");
+const { startSshd } = require("../support/sshd-fixture.js");
 
 // ssh expands ~ from the passwd entry, not from $HOME (the entry script sets HOME=/tmp/home).
 export const PASSWD_HOME = userInfo().homedir;
