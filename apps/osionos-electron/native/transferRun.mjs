@@ -5,7 +5,7 @@
 // Caveat: a file edited between its re-hash and the Trash call goes to the Trash with its edit (a
 // same-user race, LF53's named residual); the copy holds the bytes from before the edit.
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, rm, statfs } from "node:fs/promises";
+import { chmod, mkdir, rm, statfs, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { tempName } from "./remoteNames.mjs";
@@ -21,6 +21,24 @@ const HEADROOM = 1.01;
 export async function freeBytesOf(dir) {
   const info = await statfs(dir);
   return info.bavail * info.bsize;
+}
+
+// MW30, U8: a cut learns its source's Trash works before its box, so a copy is never placed to find
+// out after. A zero-byte file made beside the source (same folder, so the same volume's Trash) must
+// leave its place through the Trash; when it does not, it is removed here and the cut is refused.
+// Caveat: the probe stays in the Trash, one empty `.asap-trash-check-*` per cut, since trashItem
+// names no way back. A Trash that takes a file and later refuses the source still fails after the
+// copy is placed (a volume unmounted between, or a folder the Trash rejects): the answer is then
+// no-trash with the copy placed and the source where it was, both kept.
+export async function trashTakesBeside(trash, entry) {
+  const probe = path.join(path.dirname(entry), `.asap-trash-check-${randomUUID()}`);
+  await writeFile(probe, "", { flag: "wx" }).catch((error) => { throw fsFail(error); });
+  try {
+    await intoTrash(trash, probe);
+  } catch (error) {
+    await rm(probe, { force: true });
+    throw error;
+  }
 }
 
 const under = (base, rel) => (rel === "" ? base : path.join(base, rel));

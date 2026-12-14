@@ -5,7 +5,11 @@ const { describe, it, beforeEach, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { createHash } = require("node:crypto");
+const path = require("node:path");
 const { pasteRig, ID_A, ID_B } = require("./paste-rig");
+
+// MW30: the zero-byte file a cut trashes beside its source to learn the Trash works.
+const PROBE = /^(dir\/)?\.asap-trash-check-[0-9a-f-]{36}$/;
 
 const made = [];
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -29,7 +33,8 @@ describe("Cut and paste across This computer roots (MW29-MW32)", { skip: process
     assert.deepEqual(await paste(), { ok: true, pasted: true, rel: "dir", kept: [] });
     assert.equal(rig.read(ID_B, "dir/sub/b.txt"), "bb");
     assert.equal(rig.has(ID_A, "dir"), false);
-    assert.deepEqual(rig.trashed, [rig.at(ID_A, "dir")]);
+    assert.deepEqual(rig.trashed.slice(1), [rig.at(ID_A, "dir")]);
+    assert.match(path.relative(rig.a, rig.trashed[0]), PROBE);
     assert.deepEqual(rig.phases.map((entry) => entry.phase), ["writing", "placed", "deleting", "done"]);
     assert.deepEqual(await paste(), { error: "NotFound" });
   });
@@ -39,7 +44,7 @@ describe("Cut and paste across This computer roots (MW29-MW32)", { skip: process
     rig.onPhase = async (entry) => { seen.push([entry.phase, rig.trashed.length, rig.has(ID_A, "x.txt")]); };
     await cut("x.txt");
     await paste();
-    assert.deepEqual(seen, [["writing", 0, true], ["placed", 0, true], ["deleting", 0, true], ["done", 1, false]]);
+    assert.deepEqual(seen, [["writing", 1, true], ["placed", 1, true], ["deleting", 1, true], ["done", 2, false]]);
   });
 
   it("MW30 a source file edited mid-cut is kept and reported; the rest goes to the Trash", async () => {
@@ -56,6 +61,32 @@ describe("Cut and paste across This computer roots (MW29-MW32)", { skip: process
     await cut("x.txt");
     assert.deepEqual(await paste(), { error: "Io", why: "no-trash" });
     assert.deepEqual(rig.boxes, []);
+  });
+
+  for (const [how, trash] of [
+    ["rejects", async () => { throw new Error("no Trash on this volume"); }],
+    ["answers but leaves the entry", async () => {}],
+  ]) {
+    it(`MW30 a Trash that ${how} refuses the cut before its box; nothing is placed and no probe stays`, async () => {
+      win = rig.window({ trash });
+      await cut("dir/a.md");
+      assert.deepEqual(await paste(), { error: "Io", why: "no-trash" });
+      assert.deepEqual(rig.boxes, []);
+      assert.deepEqual(rig.phases, []);
+      assert.deepEqual(rig.names(ID_B), []);
+      assert.deepEqual(rig.names(ID_A, "dir"), ["a.md", "sub"]);
+    });
+  }
+
+  it("MW30 the Trash probe sits beside the source, and a copy makes none", async () => {
+    await cut("dir/a.md");
+    await paste();
+    assert.match(path.relative(rig.a, rig.trashed[0]), PROBE);
+    assert.ok(rig.trashed[0].startsWith(rig.at(ID_A, "dir/")));
+    rig.trashed.length = 0;
+    await win.call({ op: "clip", root: ID_A, rel: "x.txt", mode: "copy" });
+    await paste();
+    assert.deepEqual(rig.trashed, []);
   });
 
   it("MW22 a cut needs the source's edits too; MW24 a tree holding .git is never cut", async () => {

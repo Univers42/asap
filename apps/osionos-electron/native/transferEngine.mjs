@@ -14,7 +14,7 @@ import { entryOf, isPage, relOf } from "./hostFsEntryChecks.mjs";
 import { intoFolder } from "./hostFsMoves.mjs";
 import { createClipboard } from "./transferClip.mjs";
 import { walkTransfer } from "./transferWalk.mjs";
-import { freeBytesOf, runTransfer } from "./transferRun.mjs";
+import { freeBytesOf, runTransfer, trashTakesBeside } from "./transferRun.mjs";
 
 // MW32: one transfer runs per window and at most this many wait behind it, the running one included.
 const MAX_PENDING = 8;
@@ -104,6 +104,7 @@ export function createTransfers(deps) {
       if (request.cut && typeof deps.trash !== "function") throw refusedFor("no-trash");
       const first = await checked(request);
       if (pending >= MAX_PENDING) throw new GateRefusal(429);
+      if (request.cut) await trashTakesBeside(deps.trash, first.entry);
       pending += 1;
       try {
         if (!(await asked(session, request, first))) return { ok: true, pasted: false };
