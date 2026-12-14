@@ -3,14 +3,27 @@
 // cannot drift between the ops that need it.
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
+import { resolveEntry } from "./.generated/hostfs/fs-confine.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { isPage, walkFolder } from "./folderWalk.mjs";
+import { touchesGit } from "./hostFsWrites.mjs";
 import { refusedFor } from "./hostFsWhy.mjs";
 
 export { isPage };
 export const relOf = (real, abs) => path.relative(real, abs).split(path.sep).join("/");
 // An unreadable folder is a plain PermissionDenied: no why in the set names it.
 const WALK_REFUSALS = { git: () => refusedFor("git"), page: () => refusedFor("page"), budget: () => refusedFor("too-large"), unreadable: () => fsFail("PermissionDenied") };
+
+/**
+ * The entry a structural op acts on: itself, never where a link at its end leads, in a folder strictly
+ * inside the root and never under a `.git` reached through a link (LF49, LF51). resolveEntry turns
+ * "." and "a/.." into the root, so the root itself is refused here too.
+ */
+export async function entryOf(real, rel) {
+  const entry = await resolveEntry(real, rel);
+  if (entry === real || touchesGit(relOf(real, entry))) throw fsFail("PermissionDenied");
+  return entry;
+}
 
 export async function isThere(abs) {
   try {

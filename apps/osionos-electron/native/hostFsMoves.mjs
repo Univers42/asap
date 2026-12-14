@@ -13,12 +13,12 @@
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { isFsRel } from "./.generated/hostfs/fs-wire.mjs";
-import { isInside, resolveEntry, resolveTarget } from "./.generated/hostfs/fs-confine.mjs";
+import { isInside, resolveTarget } from "./.generated/hostfs/fs-confine.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { GateRefusal } from "./hostFsLimits.mjs";
 import { touchesGit } from "./hostFsWrites.mjs";
 import { refusalOf, refusedFor } from "./hostFsWhy.mjs";
-import { isThere, pageRefusal, relOf, walkedOrRefused } from "./hostFsEntryChecks.mjs";
+import { entryOf, isThere, pageRefusal, relOf, walkedOrRefused } from "./hostFsEntryChecks.mjs";
 
 // The folder the entry goes into, as a realpath inside the root; "" is the root itself (LF65).
 async function intoFolder(real, toDir) {
@@ -41,8 +41,7 @@ async function checkEnds({ real, request, landing, claimed, pages, walk }, targe
   // landing refuses a `.git` by name or where a link leads (LF49, LF51); what moves is the entry
   // itself, a link included, so its name is basename(rel) (LF65).
   await landing(real, request.rel);
-  const entry = await resolveEntry(real, request.rel);
-  if (entry === real || touchesGit(relOf(real, entry))) throw fsFail("PermissionDenied");
+  const entry = await entryOf(real, request.rel);
   const info = await lstat(entry).catch((error) => { throw fsFail(error); });
   const folder = info.isDirectory();
   const target = await targetOf({ real, entry, request, landing });
