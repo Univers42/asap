@@ -41,7 +41,7 @@ const fileUrl = /^(app:\/\/files\/|blob:|data:)/;
 // Caveat: B0 and B1 drift with the host (another smoke, page cache, xvfb) by tens of MiB between
 // runs (734-772 tree only on one host, 2026-12-14); only the deltas inside one run are gated, and
 // develop's B0 is compared to this unit's by alternating runs (WB60), not by this absolute line.
-async function treeAndOneTs(ctx) {
+export async function treeAndOneTs(ctx) {
   const { fr, say, info } = ctx;
   await watchWorkers(await fr.live());
   const before = languageWorkers(fr);
@@ -60,7 +60,7 @@ async function treeAndOneTs(ctx) {
   say("wb61-one-ts-tab-within-130-mib-of-the-tree", Boolean(ts.pane) && others === 0 && delta <= TS1_DELTA_MIB, `B1 ${b1} − B0 ${b0} = ${delta} MiB, budget ${TS1_DELTA_MIB}; ${await aliveInPanes(ctx, TS_WORKER)} TS and ${others} JSON/CSS/HTML workers alive (GC, 5 s settle)`);
 }
 
-async function countAndReveal(ctx) {
+export async function countAndReveal(ctx) {
   const { p, fr, say, info } = ctx;
   const json = await openFile(ctx, BROKEN_JSON);
   const one = json.pane && await until(() => p.evaluate(`Boolean(${chip(1)})`), Boolean, 20_000);
@@ -85,7 +85,7 @@ async function countAndReveal(ctx) {
 // every hidden TS frame the pane keeps has parked its worker. A parked frame is one CDP saw start a
 // TS worker and saw that worker detach; X spreads B10 − B1 over them. Fewer than MIN_PARKED is a
 // FAIL to measure: the fix is more tabs or panes, never a larger budget.
-async function tenTabs(ctx) {
+export async function tenTabs(ctx) {
   const { p, say, info } = ctx;
   const timings = [];
   let last = Date.now();
