@@ -372,3 +372,15 @@ esac"
   helper "publish_env ssh '$env_local'"
   grep -qx 'OSIONOS_BAAS_KEEPALIVE=' "$env_local"
 }
+
+@test "resolve auto: a reachable alias that is not grobase does not hide the next one" {
+  # A real ssh reads stdin; the candidates are read from stdin, so without -n the first
+  # answering alias swallowed the rest of the list (2026-12-14: mac hid b2b after a reboot).
+  stub docker 'exit 1'
+  stub ssh 'case " $* " in *" -n "*) ;; *) cat >/dev/null ;; esac; case " $* " in *" b2b "*) echo mini-baas-kong ;; esac'
+  mkdir -p "$BATS_TEST_TMPDIR/home/.ssh"
+  printf 'Host *\nHost mac\nHost b2b vm\n' >"$BATS_TEST_TMPDIR/home/.ssh/config"
+  HOME="$BATS_TEST_TMPDIR/home" resolve_target auto
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = "ssh b2b" ]
+}

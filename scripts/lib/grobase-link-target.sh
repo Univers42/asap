@@ -15,7 +15,9 @@
 # ssh, then http://host:8000, then https://host, so a Kong on another port needs the URL.
 
 # One-off ssh with the user's config but none of its forwards; "$@" = [[-p port]] dest cmd.
-ssh_once() { ssh -o ClearAllForwardings=yes -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR "$@"; }
+# -n: probed inside `while read` over the candidates, an ssh that reads stdin eats the rest of
+# the list (a reachable mac alias first in ~/.ssh/config hid b2b, 2026-12-14).
+ssh_once() { ssh -n -o ClearAllForwardings=yes -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR "$@"; }
 local_has_grobase() { docker ps --format '{{.Names}}' 2>/dev/null | grep -qx mini-baas-kong; }
 # ssh://[user@]host[:port] -> "dest" or "dest -p port" (also accepts alias, user@host, host).
 ssh_args() {
