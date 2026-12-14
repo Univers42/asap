@@ -1,9 +1,11 @@
-// A read-only SFTP v3 client over two streams (an ssh child's stdout and stdin), for the machines
-// edition (groot ruling machines-ssh MS1–MS3). It owns no process, file or timer: a fault is
-// reported once through onFatal and the owner of the child kills it. Every reply is checked
-// against what was asked, because the far end is a machine the owner trusts less than this one.
+// An SFTP v3 client over two streams (an ssh child's stdout and stdin), for the machines edition
+// (groot rulings machines-ssh MS1–MS3, machines-writes MW8–MW11, MW31). It owns no process, file or
+// timer: a fault is reported once through onFatal and the owner of the child kills it. Every reply
+// is checked against what was asked, because the far end is a machine the owner trusts less than
+// this one. The write methods live in sftpWrites.mjs; this file is the session and the reads.
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
-import { REPLY, STATUS, Reader, createFramer, encodeInit, encodeRequest, readAttrs } from "./sftpWire.mjs";
+import { EXTENSIONS, REPLY, STATUS, Reader, createFramer, encodeInit, encodeRequest, readAttrs } from "./sftpWire.mjs";
+import { writeMethods } from "./sftpWrites.mjs";
 
 // Caveat: every number is a cap against a hostile server, not a measured need. A packet over
 // 1 MiB, a listing whose replies pass 16 MiB or a read over 16 MiB is refused even from an honest
@@ -18,10 +20,14 @@ export const SFTP_LIMITS = Object.freeze({
 // OpenSSH folds ENOTDIR into NO_SUCH_FILE and lets a directory be opened, so NotADirectory and
 // IsADirectory come from a STAT afterwards, not from this table.
 const STATUS_WIRE = Object.freeze({ 2: "NotFound", 3: "PermissionDenied", 6: "Interrupted", 7: "Interrupted", 8: "Unsupported" });
+const STATUS_ONLY = ["close", "write", "fsetstat", "remove", "mkdir", "rmdir", "rename", "posix-rename", "fsync", "hardlink"];
 const EXPECTS = Object.freeze({
-  open: REPLY.handle, opendir: REPLY.handle, close: REPLY.status, read: REPLY.data,
-  readdir: REPLY.name, realpath: REPLY.name, lstat: REPLY.attrs, stat: REPLY.attrs,
+  open: REPLY.handle, opendir: REPLY.handle, read: REPLY.data, readdir: REPLY.name, realpath: REPLY.name,
+  lstat: REPLY.attrs, stat: REPLY.attrs, fstat: REPLY.attrs, statvfs: REPLY.extended,
+  ...Object.fromEntries(STATUS_ONLY.map((name) => [name, REPLY.status])),
 });
+const SHORT_NAME = new Map(Object.entries(EXTENSIONS).map(([short, full]) => [full, short]));
+const STATVFS_FIELDS = ["bsize", "frsize", "blocks", "bfree", "bavail", "files", "ffree", "favail", "fsid", "flag", "namemax"];
 const KIND = Object.freeze({ 0o040000: "dir", 0o100000: "file", 0o120000: "symlink" });
 const EOF = Symbol("eof");
 const utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -47,6 +53,7 @@ function decodeBody(type, reader, request, limits) {
   if (type === REPLY.status) return { status: reader.u32() };
   if (type !== EXPECTS[request.name]) throw new Error(`reply ${type} to ${request.name}`);
   if (type === REPLY.attrs) return readAttrs(reader);
+  if (type === REPLY.extended) return Object.fromEntries(STATVFS_FIELDS.map((name) => [name, reader.bigU64()]));
   if (type === REPLY.handle || type === REPLY.data) {
     const bytes = reader.bytes();
     const cap = type === REPLY.handle ? limits.maxHandle : request.args.length;
@@ -67,7 +74,7 @@ function decodeBody(type, reader, request, limits) {
 function settle(request, type, value) {
   if (type !== REPLY.status) return request.resolve(value);
   if (value.status === STATUS.eof && (request.name === "read" || request.name === "readdir")) return request.resolve(EOF);
-  if (value.status === STATUS.ok && request.name === "close") return request.resolve(null);
+  if (value.status === STATUS.ok && EXPECTS[request.name] === REPLY.status) return request.resolve(null);
   return request.reject(fsFail(STATUS_WIRE[value.status] ?? "Io"));
 }
 
@@ -95,10 +102,15 @@ function createSession({ input, output, onFatal, limits }) {
 
   const onVersion = (reader) => {
     if (reader.u32() !== 3) throw new Error("not version 3");
-    const extensions = {};
-    while (reader.remaining) extensions[reader.bytes().toString("utf8")] = reader.bytes().toString("utf8");
+    // MW31: an extension outside the four is not kept, so no code path can ever ask for it.
+    const extensions = new Set();
+    while (reader.remaining) {
+      const short = SHORT_NAME.get(reader.bytes().toString("latin1"));
+      reader.bytes();
+      if (short) extensions.add(short);
+    }
     versionSeen = true;
-    readyHooks.resolve({ version: 3, extensions });
+    readyHooks.resolve({ version: 3, extensions: [...extensions].sort() });
   };
   const onPacket = (packet) => {
     const type = packet[0];
@@ -107,7 +119,8 @@ function createSession({ input, output, onFatal, limits }) {
       if (type !== REPLY.version) throw new Error("first packet is not a VERSION");
       return onVersion(reader);
     }
-    if (type < REPLY.status || type > REPLY.attrs || packet.length < 9) throw new Error(`packet type ${type}`);
+    const known = (type >= REPLY.status && type <= REPLY.attrs) || type === REPLY.extended;
+    if (!known || packet.length < 9) throw new Error(`packet type ${type}`);
     const request = pending.get(reader.u32());
     // An id we did not send or already answered: drop it, the stream itself is still in step.
     if (!request) return undefined;
@@ -228,6 +241,7 @@ export function createSftpClient({ input, output, onFatal, limits: overrides = {
         await closeQuietly(session, handle);
       }
     },
+    ...writeMethods(session, { checkPath, kindOf: describe }),
     close: session.close,
   };
 }

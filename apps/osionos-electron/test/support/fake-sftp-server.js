@@ -25,15 +25,29 @@ const reply = {
     ...entries.flatMap((e) => [str(e.name), str(e.longname ?? ""), attrs(e)])),
   attrs: (id, a) => packet(105, u32(id), attrs(a)),
 };
-const TYPE = { 1: "init", 3: "open", 4: "close", 5: "read", 7: "lstat", 11: "opendir", 12: "readdir", 16: "realpath", 17: "stat" };
+const TYPE = {
+  1: "init", 3: "open", 4: "close", 5: "read", 6: "write", 7: "lstat", 8: "fstat", 9: "setstat", 10: "fsetstat",
+  11: "opendir", 12: "readdir", 13: "remove", 14: "mkdir", 15: "rmdir", 16: "realpath", 17: "stat", 18: "rename", 20: "symlink",
+};
 
+const field = (buf) => {
+  const length = buf.readUInt32BE(0);
+  return [buf.subarray(4, 4 + length), buf.subarray(4 + length)];
+};
+
+// An EXTENDED request is named by its extension (`posix-rename@openssh.com` reads as op
+// "posix-rename"), and its first argument is the one after the name.
 function parseRequest(pkt) {
   const type = pkt[0];
   if (type === 1) return { type, op: "init", version: pkt.readUInt32BE(1) };
   const id = pkt.readUInt32BE(1);
-  const length = pkt.readUInt32BE(5);
-  const arg = pkt.subarray(9, 9 + length);
-  return { type, op: TYPE[type] ?? `unknown-${type}`, id, arg, text: arg.toString("utf8"), rest: pkt.subarray(9 + length) };
+  let [arg, rest] = field(pkt.subarray(5));
+  let op = TYPE[type] ?? `unknown-${type}`;
+  if (type === 200) {
+    op = arg.toString("utf8").replace(/@openssh\.com$/, "");
+    [arg, rest] = rest.length >= 4 ? field(rest) : [Buffer.alloc(0), rest];
+  }
+  return { type, op, id, arg, text: arg.toString("utf8"), rest };
 }
 
 function treeHandlers(tree) {
@@ -103,4 +117,62 @@ function startFake(createSftpClient, { handlers, tree, limits } = {}) {
   return { client, fatals, requests, send, toClient, fromClient };
 }
 
-module.exports = { startFake, serveFake, reply, packet, u32, u64, str, attrs, parseRequest, DEFAULT_TREE };
+/** Cuts a byte stream into SFTP frames (length included) and hands each one to `onFrame`. */
+function framesOf(stream, onFrame) {
+  let held = Buffer.alloc(0);
+  stream.on("data", (chunk) => {
+    held = Buffer.concat([held, chunk]);
+    while (held.length >= 4 && held.length >= 4 + held.readUInt32BE(0)) {
+      const size = 4 + held.readUInt32BE(0);
+      onFrame(held.subarray(0, size));
+      held = held.subarray(size);
+    }
+  });
+}
+
+const SFTP_SERVER = "/usr/lib/openssh/sftp-server";
+const sftpServerSkipReason = () => (require("node:fs").existsSync(SFTP_SERVER) ? null : `${SFTP_SERVER} is absent`);
+
+/**
+ * The client against OpenSSH's own sftp-server (a child on stdio, its cwd in TMPDIR, nothing but
+ * loopback pipes), through a proxy a test can bend: `onRequest(req)` returns nothing to forward,
+ * `{ answer }` to answer itself, `{ answer, forward: true }` to forward and swap the server's reply,
+ * or `{ replace }` to forward other bytes; `onReply(frame, req)` may return a replacement frame.
+ */
+function startProxied(createSftpClient, { cwd, allow, onRequest = () => undefined, onReply = () => undefined, limits } = {}) {
+  const { spawn } = require("node:child_process");
+  const args = allow ? ["-p", allow] : [];
+  const child = spawn(SFTP_SERVER, args, { cwd, env: { PATH: "/usr/bin:/bin", HOME: cwd }, stdio: ["pipe", "pipe", "ignore"] });
+  const toClient = new PassThrough();
+  const fromClient = new PassThrough();
+  const requests = [];
+  const asked = new Map();
+  const swaps = new Map();
+  framesOf(fromClient, (frame) => {
+    const req = parseRequest(frame.subarray(4));
+    requests.push(req);
+    asked.set(req.id ?? "init", req);
+    const plan = onRequest(req) ?? {};
+    if (plan.answer && !plan.forward) return toClient.write(plan.answer);
+    if (plan.answer) swaps.set(req.id, plan.answer);
+    return child.stdin.write(plan.replace ?? frame);
+  });
+  framesOf(child.stdout, (frame) => {
+    const id = frame[4] === 2 ? "init" : frame.readUInt32BE(5);
+    const req = asked.get(id);
+    asked.delete(id);
+    const swap = swaps.get(id);
+    swaps.delete(id);
+    toClient.write(swap ?? onReply(frame, req) ?? frame);
+  });
+  child.stdout.once("end", () => toClient.end());
+  child.stdin.on("error", () => {});
+  const fatals = [];
+  const client = createSftpClient({ input: toClient, output: fromClient, onFatal: (r) => fatals.push(r), limits });
+  const stop = () => { client.close(); child.kill("SIGKILL"); };
+  return { client, child, fatals, requests, stop };
+}
+
+module.exports = {
+  startFake, serveFake, startProxied, sftpServerSkipReason, reply, packet, u32, u64, str, attrs, parseRequest, DEFAULT_TREE,
+};

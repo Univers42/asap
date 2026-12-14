@@ -1,13 +1,25 @@
-// The SFTP v3 codec (draft-ietf-secsh-filexfer-02) for the machines' read-only phase 1 (groot
-// ruling machines-ssh MS1, MS2). The request table below is the whole encoder: a write, remove,
-// rename or setstat cannot be sent because no code builds one, and OPEN takes no flags from its
-// caller. The reader treats the server as hostile: every length is checked before it is used.
+// The SFTP v3 codec (draft-ietf-secsh-filexfer-02) for the machines edition (groot rulings
+// machines-ssh MS1, MS2 and machines-writes MW8, MW9, MW31). The request table below is the whole
+// encoder: SETSTAT, SYMLINK and any server-side copy cannot be sent because no code builds one,
+// OPEN takes no flags from its caller (READ, or WRITE|CREAT|EXCL for a fresh temp), and no request
+// can carry a permission bit above 0o777. The reader treats the server as hostile: every length is
+// checked before it is used.
 
-export const REQUEST = Object.freeze({ init: 1, open: 3, close: 4, read: 5, lstat: 7, opendir: 11, readdir: 12, realpath: 16, stat: 17 });
-export const REPLY = Object.freeze({ version: 2, status: 101, handle: 102, data: 103, name: 104, attrs: 105 });
-export const STATUS = Object.freeze({ ok: 0, eof: 1 });
+export const REQUEST = Object.freeze({
+  init: 1, open: 3, close: 4, read: 5, write: 6, lstat: 7, fstat: 8, fsetstat: 10, opendir: 11, readdir: 12,
+  remove: 13, mkdir: 14, rmdir: 15, realpath: 16, stat: 17, rename: 18, extended: 200,
+});
+export const REPLY = Object.freeze({ version: 2, status: 101, handle: 102, data: 103, name: 104, attrs: 105, extended: 201 });
+export const STATUS = Object.freeze({ ok: 0, eof: 1, failure: 4 });
 
-const READ_ONLY = 0x01;
+// MW8: the only two OPEN shapes. EXCL is what refuses an existing name or a dangling link (F2);
+// there is no truncate, so a save never rewrites a file in place (F3).
+const OPEN_FLAGS = Object.freeze({ read: 0x01, create: 0x2a });
+// MW31: exactly these four, by their OpenSSH names; any other extension has no encoder.
+export const EXTENSIONS = Object.freeze({
+  "posix-rename": "posix-rename@openssh.com", fsync: "fsync@openssh.com",
+  hardlink: "hardlink@openssh.com", statvfs: "statvfs@openssh.com",
+});
 const ATTR = Object.freeze({ size: 0x1, uidgid: 0x2, permissions: 0x4, acmodtime: 0x8, extended: 0x80000000 });
 const KNOWN_ATTRS = 0x8000000f;
 
@@ -22,15 +34,43 @@ const frame = (type, parts) => {
   return Buffer.concat([u32(body.length), body]);
 };
 
+const NO_ATTRS = u32(0);
+// MW9: setuid, setgid and sticky survive a save on OpenSSH (F5), so a mode is masked by the caller
+// and refused here if it was not.
+const permissions = (mode) => {
+  if (!Number.isInteger(mode) || mode < 0 || mode > 0o777) throw new TypeError(`permissions ${String(mode)}`);
+  return [u32(ATTR.permissions), u32(mode)];
+};
+const openFlags = (mode = "read") => {
+  if (!Object.hasOwn(OPEN_FLAGS, mode)) throw new TypeError(`open mode ${String(mode)}`);
+  return OPEN_FLAGS[mode];
+};
+const two = ({ from, to }) => [str(from), str(to)];
+const extended = (name, body) => [REQUEST.extended, (args) => [str(EXTENSIONS[name]), ...body(args)]];
+
 const BODIES = Object.freeze({
-  open: ({ path }) => [str(path), u32(READ_ONLY), u32(0)],
-  close: ({ handle }) => [str(handle)],
-  read: ({ handle, offset, length }) => [str(handle), u64(offset), u32(length)],
-  lstat: ({ path }) => [str(path)],
-  opendir: ({ path }) => [str(path)],
-  readdir: ({ handle }) => [str(handle)],
-  realpath: ({ path }) => [str(path)],
-  stat: ({ path }) => [str(path)],
+  open: [REQUEST.open, ({ path, mode }) => {
+    const flags = openFlags(mode);
+    return [str(path), u32(flags), ...(flags === OPEN_FLAGS.create ? permissions(0o600) : [NO_ATTRS])];
+  }],
+  close: [REQUEST.close, ({ handle }) => [str(handle)]],
+  read: [REQUEST.read, ({ handle, offset, length }) => [str(handle), u64(offset), u32(length)]],
+  write: [REQUEST.write, ({ handle, offset, data }) => [str(handle), u64(offset), str(data)]],
+  lstat: [REQUEST.lstat, ({ path }) => [str(path)]],
+  fstat: [REQUEST.fstat, ({ handle }) => [str(handle)]],
+  fsetstat: [REQUEST.fsetstat, ({ handle, permissions: mode }) => [str(handle), ...permissions(mode)]],
+  opendir: [REQUEST.opendir, ({ path }) => [str(path)]],
+  readdir: [REQUEST.readdir, ({ handle }) => [str(handle)]],
+  remove: [REQUEST.remove, ({ path }) => [str(path)]],
+  mkdir: [REQUEST.mkdir, ({ path, permissions: mode }) => [str(path), ...permissions(mode)]],
+  rmdir: [REQUEST.rmdir, ({ path }) => [str(path)]],
+  realpath: [REQUEST.realpath, ({ path }) => [str(path)]],
+  stat: [REQUEST.stat, ({ path }) => [str(path)]],
+  rename: [REQUEST.rename, two],
+  "posix-rename": extended("posix-rename", two),
+  hardlink: extended("hardlink", two),
+  fsync: extended("fsync", ({ handle }) => [str(handle)]),
+  statvfs: extended("statvfs", ({ path }) => [str(path)]),
 });
 export const ENCODABLE = Object.freeze(Object.keys(BODIES));
 
@@ -38,7 +78,8 @@ export const encodeInit = () => frame(REQUEST.init, [u32(3)]);
 
 export function encodeRequest(name, id, args) {
   if (!Object.hasOwn(BODIES, name)) throw new TypeError(`no encoder for ${String(name)}`);
-  return frame(REQUEST[name], [u32(id), ...BODIES[name](args)]);
+  const [type, body] = BODIES[name];
+  return frame(type, [u32(id), ...body(args)]);
 }
 
 /** Bounded reads over one packet body; running past its end is a ProtocolError, never a throw from Buffer. */
@@ -62,15 +103,18 @@ export class Reader {
     return Number(v);
   }
 
+  /** statvfs fields (fsid, block counts) may pass 2^53; they are read whole and judged by the caller. */
+  bigU64() { this.need(8); const v = this.buffer.readBigUInt64BE(this.at); this.at += 8; return v; }
+
   bytes() { const n = this.u32(); this.need(n); const v = this.buffer.subarray(this.at, this.at + n); this.at += n; return v; }
 }
 
 export function readAttrs(reader) {
   const flags = reader.u32();
   if (flags & ~KNOWN_ATTRS) throw new ProtocolError("unknown attr flag");
-  const out = { size: null, permissions: null, mtime: null };
+  const out = { size: null, uid: null, gid: null, permissions: null, mtime: null };
   if (flags & ATTR.size) out.size = reader.u64();
-  if (flags & ATTR.uidgid) { reader.u32(); reader.u32(); }
+  if (flags & ATTR.uidgid) { out.uid = reader.u32(); out.gid = reader.u32(); }
   if (flags & ATTR.permissions) out.permissions = reader.u32();
   if (flags & ATTR.acmodtime) { reader.u32(); out.mtime = reader.u32(); }
   if (flags & ATTR.extended) {

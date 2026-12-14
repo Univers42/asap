@@ -17,21 +17,85 @@ async function fake(options) {
   return startFake(createSftpClient, options);
 }
 
-test("MS2: the encoder emits only the nine phase-1 opcodes and OPEN only ever asks for read", async () => {
+const WRITE_OPS = ["write", "fstat", "fsetstat", "remove", "mkdir", "rmdir", "rename", "posix-rename", "fsync", "hardlink", "statvfs"];
+const READ_OPS = ["close", "lstat", "open", "opendir", "read", "readdir", "realpath", "stat"];
+
+test("MS2/MW31: the encoder emits the read ops, the W2 write ops and four extensions, and no setstat, symlink or copy-data", async () => {
   const { ENCODABLE, encodeRequest, encodeInit, REQUEST } = await load("sftpWire.mjs");
-  assert.deepEqual([...ENCODABLE].sort(), ["close", "lstat", "open", "opendir", "read", "readdir", "realpath", "stat"]);
-  assert.deepEqual(Object.values(REQUEST).sort((a, b) => a - b), [1, 3, 4, 5, 7, 11, 12, 16, 17]);
+  assert.deepEqual([...ENCODABLE].sort(), [...READ_OPS, ...WRITE_OPS].sort());
+  assert.deepEqual(Object.values(REQUEST).sort((a, b) => a - b), [1, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 200]);
   assert.equal(encodeInit()[4], 1);
-  const args = { path: "/x", handle: Buffer.from("h"), offset: 0, length: 1, pflags: 0x3a, flags: 0xff };
-  for (const name of ENCODABLE) assert.equal(encodeRequest(name, 7, args)[4], REQUEST[name]);
-  for (const name of ["write", "remove", "rename", "mkdir", "rmdir", "setstat", "fsetstat", "symlink", "extended", "init", "__proto__", "toString"]) {
+  const args = { path: "/x", from: "/a", to: "/b", handle: Buffer.from("h"), offset: 0, length: 1, data: Buffer.from("d"), permissions: 0o644, pflags: 0x3a, flags: 0xff };
+  for (const name of ENCODABLE) assert.ok([REQUEST[name], 200].includes(encodeRequest(name, 7, args)[4]), name);
+  for (const name of ["setstat", "symlink", "extended", "copy-data", "readlink", "init", "__proto__", "toString"]) {
     assert.throws(() => encodeRequest(name, 1, args), /no encoder/, name);
   }
-  const open = encodeRequest("open", 1, args);
+  const source = fs.readFileSync(path.join(__dirname, "..", "native", "sftpWire.mjs"), "utf8");
+  assert.doesNotMatch(source, /copy-data/);
+});
+
+test("MW8: OPEN is READ or WRITE|CREAT|EXCL with mode 0600, nothing else, whatever the caller passes", async () => {
+  const { encodeRequest } = await load("sftpWire.mjs");
   const pathEnd = 9 + 4 + 2;
-  assert.equal(open.readUInt32BE(pathEnd), 0x01, "pflags are READ and nothing else, whatever the caller passes");
-  assert.equal(open.readUInt32BE(pathEnd + 4), 0, "no attrs are sent with OPEN");
-  assert.equal(open.length, pathEnd + 8);
+  const read = encodeRequest("open", 1, { path: "/x", pflags: 0x3a });
+  assert.equal(read.readUInt32BE(pathEnd), 0x01, "pflags are READ and nothing else");
+  assert.equal(read.readUInt32BE(pathEnd + 4), 0, "no attrs are sent with a read OPEN");
+  assert.equal(read.length, pathEnd + 8);
+  const create = encodeRequest("open", 1, { path: "/x", mode: "create", pflags: 0x1a });
+  assert.equal(create.readUInt32BE(pathEnd), 0x2a, "WRITE|CREAT|EXCL");
+  assert.deepEqual([create.readUInt32BE(pathEnd + 4), create.readUInt32BE(pathEnd + 8)], [0x4, 0o600]);
+  assert.equal(create.length, pathEnd + 12);
+  for (const mode of ["write", "truncate", "append", 0x1a, null]) {
+    assert.throws(() => encodeRequest("open", 1, { path: "/x", mode }), TypeError, String(mode));
+  }
+});
+
+test("MW9: a permission above 0o777, negative or fractional is refused by the encoder, so no request carries a setuid bit", async () => {
+  const { encodeRequest } = await load("sftpWire.mjs");
+  const handle = Buffer.from("h");
+  for (const permissions of [0o4755, 0o2755, 0o1777, -1, 1.5, "0755", undefined]) {
+    assert.throws(() => encodeRequest("fsetstat", 1, { handle, permissions }), TypeError, String(permissions));
+    assert.throws(() => encodeRequest("mkdir", 1, { path: "/d", permissions }), TypeError, String(permissions));
+  }
+  const set = encodeRequest("fsetstat", 1, { handle, permissions: 0o755 });
+  assert.deepEqual([set.readUInt32BE(9 + 5), set.readUInt32BE(9 + 9), set.length], [0x4, 0o755, 9 + 5 + 8]);
+  const mkdir = encodeRequest("mkdir", 1, { path: "/d", permissions: 0o755 });
+  assert.deepEqual([mkdir[4], mkdir.readUInt32BE(9 + 6), mkdir.readUInt32BE(9 + 10)], [14, 0x4, 0o755]);
+});
+
+test("the write ops and the four extensions lay out the bodies OpenSSH reads", async () => {
+  const { encodeRequest, Reader } = await load("sftpWire.mjs");
+  const body = (name, args) => {
+    const frame = encodeRequest(name, 9, args);
+    const reader = new Reader(frame, 9);
+    return { type: frame[4], reader };
+  };
+  const write = body("write", { handle: Buffer.from("hh"), offset: 2 ** 40, data: Buffer.from("abc") });
+  assert.deepEqual([write.type, write.reader.bytes().toString(), write.reader.u64(), write.reader.bytes().toString(), write.reader.remaining], [6, "hh", 2 ** 40, "abc", 0]);
+  const rename = body("rename", { from: "/a", to: "/b" });
+  assert.deepEqual([rename.type, rename.reader.bytes().toString(), rename.reader.bytes().toString(), rename.reader.remaining], [18, "/a", "/b", 0]);
+  for (const [name, args, rest] of [
+    ["posix-rename", { from: "/a", to: "/b" }, ["/a", "/b"]],
+    ["hardlink", { from: "/a", to: "/b" }, ["/a", "/b"]],
+    ["fsync", { handle: Buffer.from("h") }, ["h"]],
+    ["statvfs", { path: "/p" }, ["/p"]],
+  ]) {
+    const ext = body(name, args);
+    assert.equal(ext.type, 200, name);
+    assert.equal(ext.reader.bytes().toString(), `${name}@openssh.com`);
+    assert.deepEqual(rest.map(() => ext.reader.bytes().toString()), rest);
+    assert.equal(ext.reader.remaining, 0, name);
+  }
+  for (const name of ["remove", "rmdir"]) assert.equal(body(name, { path: "/p" }).type, name === "remove" ? 13 : 15);
+  assert.equal(body("fstat", { handle: Buffer.from("h") }).type, 8);
+});
+
+test("MW5: attrs keep the owner's uid and gid, and a u64 past 2^53 reads as a BigInt where asked", async () => {
+  const { readAttrs, Reader } = await load("sftpWire.mjs");
+  const attrs = readAttrs(new Reader(Buffer.concat([u32(0x2 | 0x4), u32(1000), u32(1001), u32(0o100644)])));
+  assert.deepEqual(attrs, { size: null, uid: 1000, gid: 1001, permissions: 0o100644, mtime: null });
+  const big = new Reader(Buffer.alloc(8, 0xff));
+  assert.equal(big.bigU64(), 2n ** 64n - 1n);
 });
 
 test("a good session lists, stats, reads and realpaths through the fake server", async () => {
@@ -188,8 +252,9 @@ test("frames split byte by byte still parse", async () => {
   const output = new PassThrough();
   output.resume();
   const client = createSftpClient({ input, output, onFatal: assert.fail });
-  for (const byte of reply.version([["a", "b"]])) { input.write(Buffer.from([byte])); await tick(); }
-  assert.deepEqual((await client.ready).extensions, { a: "b" });
+  const version = reply.version([["a", "b"], ["statvfs@openssh.com", "2"], ["posix-rename@openssh.com", "1"]]);
+  for (const byte of version) { input.write(Buffer.from([byte])); await tick(); }
+  assert.deepEqual((await client.ready).extensions, ["posix-rename", "statvfs"], "MW31: only the four known names are kept");
   client.close();
 });
 
