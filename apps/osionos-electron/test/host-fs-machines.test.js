@@ -72,6 +72,16 @@ describe("a machine session's Explorer (MS18, MS22, MS26)", { skip: process.plat
     assert.deepEqual(world.asked, []);
     assert.deepEqual(world.store.list(MACHINE), []);
   });
+
+  it("never asks for nor stores a folder whose REALPATH answers a 4 KiB name (MS57)", async (t) => {
+    const world = await setup(t);
+    const session = await world.hello(MACHINE);
+    const target = `/srv/${"n".repeat(4096)}`;
+    Object.assign(world.tree, { "/home/zz-probe-user/long": { to: target }, [target]: { kind: "dir" } });
+    assert.deepEqual((await world.answer({ op: "addRoot", session, rel: "long" })).body, { error: "PermissionDenied" });
+    assert.deepEqual(world.asked, []);
+    assert.deepEqual(world.store.list(MACHINE), []);
+  });
 });
 
 describe("one kind per root (MS19)", { skip: process.platform === "win32" && "Windows is off this round (LF23)" }, () => {

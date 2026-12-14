@@ -49,6 +49,14 @@ test("an absolute, empty, or control/format-character label is never stored (MS2
   }
 });
 
+test("a label past 80 characters is never stored, one of 80 is (MS57, validLabel parity)", async (t) => {
+  const { store } = await open(t);
+  for (const label of [`~/${"a".repeat(79)}`, "b".repeat(4096)]) {
+    await assert.rejects(store.add({ machine: A, path: "/srv/x", label }), (error) => error.wireCode === "Io", label.length);
+  }
+  assert.equal((await store.add({ machine: A, path: "/srv/x", label: `~/${"a".repeat(78)}` })).label.length, 80);
+});
+
 test("a new id skips one a local root or this store already holds", async (t) => {
   const ids = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "aaaaaaaaaaaaaaaa", "cccccccccccccccc"];
   const { store } = await open(t, { newId: () => ids.shift(), isTaken: async (id) => id === "bbbbbbbbbbbbbbbb" });

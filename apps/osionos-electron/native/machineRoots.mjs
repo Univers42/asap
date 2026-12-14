@@ -11,7 +11,12 @@ import mounts from "../desktop-mounts.js";
 const VERSION = 1;
 const ROOT_ID = /^[a-f0-9]{16}$/;
 // MS48: a label comes from the server's REALPATH answer, and the owner reads it in a box.
-export const isLabel = (label) => typeof label === "string" && label !== "" && !label.startsWith("/") && !mounts.hasHiddenCharacter(label);
+// MS57: at most 80 characters, validLabel's cap (desktop-mounts.js), so a server cannot fill the
+// box with a name as long as an SFTP packet.
+// Caveat: a real folder whose ~/path passes 80 characters is refused too (PermissionDenied); the
+// owner adds a shallower folder instead.
+const LABEL_MAX = 80;
+export const isLabel = (label) => typeof label === "string" && label !== "" && label.length <= LABEL_MAX && !label.startsWith("/") && !mounts.hasHiddenCharacter(label);
 const isRecord = (value) => value && ROOT_ID.test(value.id) && typeof value.machine === "string" && typeof value.path === "string" && isLabel(value.label);
 
 export function openMachineRoots({ file, files, isTaken = async () => false, newId = () => randomBytes(8).toString("hex") }) {

@@ -83,3 +83,12 @@ test("addable refuses /, the home, above it, system folders and ~/.ssh, and labe
   assert.deepEqual(await addable(fakeClient(tree), "notes/sub"), { path: `${ROOT}/sub`, label: "~/notes/sub" });
   assert.deepEqual(await addable(fakeClient(tree), "srv"), { path: "/srv/data", label: "data" });
 });
+
+test("addable refuses a folder whose label would pass 80 characters (MS57)", async () => {
+  const { addable } = await load();
+  const long = `/srv/${"n".repeat(4096)}`;
+  const tree = { ...TREE, [`${HOME}/long`]: { to: long }, [long]: { kind: "dir" }, [`${HOME}/${"d".repeat(79)}`]: { kind: "dir" } };
+  for (const rel of ["long", "d".repeat(79)]) {
+    await assert.rejects(addable(fakeClient(tree), rel), (error) => error.wireCode === "PermissionDenied", rel.length);
+  }
+});

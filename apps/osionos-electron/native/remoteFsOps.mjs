@@ -7,6 +7,7 @@
 import { posix } from "node:path";
 import { FS_LIMITS, isFsRel } from "./.generated/hostfs/fs-wire.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
+import { isLabel } from "./machineRoots.mjs";
 
 // Caveat: past 64 symlinks in one listing the rest show as "symlink" (not opened in the Explorer)
 // even when they point inside; it bounds one listing to 64 extra round trips. Under-reports only.
@@ -129,6 +130,7 @@ export async function addable(client, rel) {
   const path = await real(client, joined(base, rel));
   if ((await statOf(client, path)).kind !== "dir") throw fsFail("NotADirectory");
   const refused = inside(path, base) || inside(`${base}/.ssh`, path) || SYSTEM_DIRS.some((dir) => inside(dir, path));
-  if (refused) throw fsFail("PermissionDenied");
-  return { path, label: remoteLabel(base, path) };
+  const label = remoteLabel(base, path);
+  if (refused || !isLabel(label)) throw fsFail("PermissionDenied");
+  return { path, label };
 }
