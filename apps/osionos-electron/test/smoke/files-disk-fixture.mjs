@@ -8,8 +8,11 @@ const HOME = process.env.HOME;
 export const DISK_ROOT = join(HOME ?? "/tmp/home", "Local");
 export const DISK = {
   anchor: "anchor", renameMenu: "rename-menu.txt", renameF2: "rename-f2.txt", trash: "trash-me.txt",
-  link: "link.txt", linkTarget: "target-of-link.txt", git: "with-git",
+  link: "link.txt", linkTarget: "target-of-link.txt", git: "with-git", copy: "copy-me.txt", cut: "cut-me.txt",
 };
+// A second granted folder, already editable, for a paste from one root into another (MW33 step 1).
+export const OTHER_ROOT = join(HOME ?? "/tmp/home", "Other");
+export const OTHER = { inbox: "inbox" };
 export const LINK_TARGET_BODY = "the link points here\n";
 
 function write() {
@@ -17,13 +20,15 @@ function write() {
   mkdirSync(join(DISK_ROOT, DISK.git, ".git"), { recursive: true });
   writeFileSync(join(DISK_ROOT, DISK.git, ".git", "HEAD"), "ref: refs/heads/main\n");
   writeFileSync(join(DISK_ROOT, DISK.git, "README.txt"), "a repository\n");
-  for (const name of [DISK.renameMenu, DISK.renameF2, DISK.trash]) writeFileSync(join(DISK_ROOT, name), `${name}\n`);
+  mkdirSync(join(OTHER_ROOT, OTHER.inbox), { recursive: true });
+  for (const name of [DISK.renameMenu, DISK.renameF2, DISK.trash, DISK.copy, DISK.cut]) writeFileSync(join(DISK_ROOT, name), `${name}\n`);
   writeFileSync(join(DISK_ROOT, DISK.linkTarget), LINK_TARGET_BODY);
   symlinkSync(DISK.linkTarget, join(DISK_ROOT, DISK.link));
   const store = join(HOME, ".config", "osionos", "files-edition");
   mkdirSync(store, { recursive: true, mode: 0o700 });
   const root = { id: "5a0c1e7d2b3f4a69", realpath: DISK_ROOT, appOrigin: "app://files", addedAt: Date.now() };
-  writeFileSync(join(store, "folders.json"), `${JSON.stringify({ roots: [root] }, null, 2)}\n`, { mode: 0o600 });
+  const other = { id: "7b1d2e8f3c4a5b60", realpath: OTHER_ROOT, appOrigin: "app://files", addedAt: Date.now(), allowEdits: true };
+  writeFileSync(join(store, "folders.json"), `${JSON.stringify({ roots: [root, other] }, null, 2)}\n`, { mode: 0o600 });
 }
 
 if (process.argv[1]?.endsWith("files-disk-fixture.mjs")) write();
