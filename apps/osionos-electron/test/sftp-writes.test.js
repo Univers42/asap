@@ -129,3 +129,12 @@ test("MW11: a CLOSE answered with STATUS 4 rejects", { skip }, async (t) => {
   const handle = await client.createExclusive(at("t"));
   assert.equal(wire(await client.closeHandle(handle).catch((e) => e)), "Io");
 });
+
+test("W3: writeAt lands bytes at an offset, so a transfer writes a file in chunks over several link runs", { skip }, async (t) => {
+  const { client, at } = await server(t);
+  const handle = await client.createExclusive(at(".osionos-part.part"));
+  await client.writeAt(handle, 0, Buffer.from("abc"));
+  await client.writeAt(handle, 3, Buffer.alloc(40 << 10, 0x62));
+  await client.closeHandle(handle);
+  assert.deepEqual(fs.readFileSync(at(".osionos-part.part")), Buffer.concat([Buffer.from("abc"), Buffer.alloc(40 << 10, 0x62)]));
+});

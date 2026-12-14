@@ -20,7 +20,7 @@ export const ownerOf = (attrs, kindOf) => ({
 
 // Every lane stops taking chunks at the first failure, and the caller hears it only once every
 // request already sent has been answered, so a temp is never removed while a WRITE to it is in flight.
-async function writeAll(session, handle, bytes) {
+async function writeAll(session, handle, bytes, base = 0) {
   const count = Math.ceil(bytes.length / WRITE_CHUNK);
   let next = 0;
   let failure = null;
@@ -29,7 +29,7 @@ async function writeAll(session, handle, bytes) {
       const at = WRITE_CHUNK * next;
       next += 1;
       try {
-        await session.call("write", { handle, offset: at, data: bytes.subarray(at, at + WRITE_CHUNK) });
+        await session.call("write", { handle, offset: base + at, data: bytes.subarray(at, at + WRITE_CHUNK) });
       } catch (error) {
         failure ??= error;
       }
@@ -61,6 +61,7 @@ export function writeMethods(session, { checkPath, kindOf }) {
     inspectHandle: async (handle) => ownerOf(await session.call("fstat", { handle }), kindOf),
     createExclusive: (path) => session.call("open", { path: checkPath(path), mode: "create" }),
     writeAll: (handle, bytes) => writeAll(session, handle, bytes),
+    writeAt: (handle, offset, bytes) => writeAll(session, handle, bytes, offset),
     closeHandle: (handle) => session.call("close", { handle }),
     setMode: (handle, permissions) => session.call("fsetstat", { handle, permissions }),
     async fsync(handle) {
