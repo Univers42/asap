@@ -1,5 +1,5 @@
 "use strict";
-// The web search main checks and fills itself (ADR 0109 BD7), so the check does not rest on the page.
+// The web search main checks and fills itself (ADR 0110 BD7), so the check does not rest on the page.
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");

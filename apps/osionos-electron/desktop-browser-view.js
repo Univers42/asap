@@ -1,5 +1,5 @@
 "use strict";
-// The guards on one web tab's view (ADR 0109). main.js's app-wide handlers are written for the
+// The guards on one web tab's view (ADR 0110). main.js's app-wide handlers are written for the
 // app's own pages and skip this view, so everything a browsed page can try to leave by is
 // answered here: window.open, every navigation and redirect, certificates, webviews, focus.
 

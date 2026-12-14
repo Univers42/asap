@@ -1,5 +1,5 @@
 "use strict";
-// What the web tab may load (ADR 0109; contract: docs/superpowers/specs/2026-11-20-simple-browser-
+// What the web tab may load (ADR 0110; contract: docs/superpowers/specs/2026-11-20-simple-browser-
 // design.md "Address rules"). Pure: main checks every URL here before a view sees it, and the page's
 // copy of the rules (src/shared/lib/webTab) shares the fixture test/fixtures/browser-url-cases.json.
 // Every host goes through the WHATWG URL parser first, so http://2130706433/ and http://0x7f.1/ are

@@ -1,5 +1,5 @@
 "use strict";
-// Where a view laid over the main window goes (ADR 0109 BD10): the terminal and the web tab both
+// Where a view laid over the main window goes (ADR 0110 BD10): the terminal and the web tab both
 // take the page's rect, and one rule turns it into the view's bounds.
 
 const isFiniteNumber = (n) => typeof n === "number" && Number.isFinite(n);

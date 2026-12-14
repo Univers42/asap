@@ -1,5 +1,5 @@
 "use strict";
-// The web tab's partition (ADR 0109): refuse-all handlers, LAN off the system proxy and the
+// The web tab's partition (ADR 0110): refuse-all handlers, LAN off the system proxy and the
 // public-to-private request filter, against a fake session (electron is not installed here).
 
 const { describe, it } = require("node:test");

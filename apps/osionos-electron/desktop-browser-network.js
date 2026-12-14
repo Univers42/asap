@@ -1,5 +1,5 @@
 "use strict";
-// The one judge of "the owner's own network" (ADR 0109 BM1, BM2), shared by the navigation guard and
+// The one judge of "the owner's own network" (ADR 0110 BM1, BM2), shared by the navigation guard and
 // the request filter so the two can never disagree: a private literal or reserved suffix, a name the
 // owner opened themselves that resolved private, or an address inside this machine's own prefixes.
 

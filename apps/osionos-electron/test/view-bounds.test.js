@@ -1,6 +1,6 @@
 "use strict";
 // Tests for desktop-view-bounds.js: one rect rule for every view laid over the main window
-// (ADR 0109 BD10), and the terminal's answers unchanged by the move (node:test, CommonJS).
+// (ADR 0110 BD10), and the terminal's answers unchanged by the move (node:test, CommonJS).
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { viewBounds } = require("../desktop-view-bounds");
