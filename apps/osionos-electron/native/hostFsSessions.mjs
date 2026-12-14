@@ -17,6 +17,7 @@ import { createBoxLimiter } from "./hostFsBoxes.mjs";
 import { createFolderOps } from "./hostFsFolders.mjs";
 import { createWorkspaceOps } from "./hostFsWorkspaces.mjs";
 import { createEditOps } from "./hostFsEdits.mjs";
+import { refusalOf } from "./hostFsWhy.mjs";
 import { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
 export { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
@@ -165,7 +166,7 @@ export function createFsSessions({
     let timer;
     const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve({ error: "Interrupted" }), opTimeoutMs); });
     const work = through(task)
-      .then((result) => ({ ok: true, ...result }), (error) => ({ error: fsFail(error).wireCode }));
+      .then((result) => ({ ok: true, ...result }), refusalOf);
     return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
   }
 

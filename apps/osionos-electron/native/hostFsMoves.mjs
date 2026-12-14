@@ -13,6 +13,7 @@ import { isInside, resolveEntry, resolveTarget } from "./.generated/hostfs/fs-co
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { GateRefusal } from "./hostFsLimits.mjs";
 import { touchesGit } from "./hostFsWrites.mjs";
+import { refusalOf, refusedFor } from "./hostFsWhy.mjs";
 import { isThere, pageRefusal, relOf, walkedOrRefused } from "./hostFsEntryChecks.mjs";
 
 // The folder the entry goes into, as a realpath inside the root; "" is the root itself (LF65).
@@ -41,7 +42,7 @@ async function checkMove({ real, rel, toDir, landing, claimed, pages, walk }) {
   if ((await claimed()).some((dirOf) => isInside(entry, dirOf) || isInside(target, dirOf))) {
     throw fsFail("PermissionDenied");
   }
-  if (pages && (await pageRefusal(entry, target, folder))) throw fsFail("ReadOnly");
+  if (pages && (await pageRefusal(entry, target, folder))) throw refusedFor("page");
   if (walk && folder) await walkedOrRefused(entry, pages);
   return { targetRel: relOf(real, target), folder, into: relOf(real, dir) };
 }
@@ -69,7 +70,7 @@ export function createMove({ platform, ops, editable, sensitiveRefusal, enqueue,
       }));
     } catch (error) {
       if (error instanceof GateRefusal) throw error;
-      return { error: fsFail(error).wireCode };
+      return refusalOf(error);
     }
   };
 }
