@@ -108,7 +108,7 @@ The plan is accepted with the conditions below. An HTML preview runs in a sandbo
 ## Consequences
 
 - Risk: blast radius 3, reversibility 2, cost on failure 4 (silent exfiltration of local files), confidence 4 (LP3 and LP16 unmeasured). Worst: cost on failure, tied with confidence.
-- ADR 0111 gets an "Amended by NNNN" line naming BD2, BD3, BD4 (the partition now has one handler, `asap-preview`, and still no `app` handler), BD14, BM1, WM1 and the subframe rule.
+- ADR 0111 gets an "Amended by 0112" line naming BD2, BD3, BD4 (the partition now has one handler, `asap-preview`, and still no `app` handler), BD14, BM1, WM1 and the subframe rule.
 - The fact that would reopen LP1: a measurement that a CSP `sandbox` header from `protocol.handle` does not make the origin opaque on some OS (LP3 or LP24). That OS then loses HTML preview; it does not get a weaker CSP.
 
 ## Spike U-P1, measured 2026-12-14 (Linux x64, Electron 44.8.0, sandbox on)
