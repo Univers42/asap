@@ -271,3 +271,36 @@ lists what changes.
 - U3. Does a redirect (302 to `file:` or `app:`) reach a hook where main can refuse it.
 - U4. Does the FILES `app://files` host or the local router port answer a request from the
   browser partition.
+
+## Contract 2026-12-14 — what the desktop exposes and what the app expects
+
+One seam between `apps/osionos-electron` and the app. Conditions cited are ADR 0109's.
+
+### `window.osionosDesktop.browser` (absent when the tab is off: BD6, SB1)
+
+| Member | Direction | Meaning |
+| --- | --- | --- |
+| `open(tabId, text)` | page → main, `invoke` | Creates the tab's view if needed and loads `text` through main's check. `text` is what the owner typed or a built search URL. Resolves `{ ok: true, url }` or `{ ok: false, reason }` with `reason` one of `"not-an-address"`, `"refused-scheme"`, `"too-long"`, `"off"`. Never throws for bad input. |
+| `place(tabId, rect \| null)` | page → main, `send` | Where the tab's placeholder is, in CSS pixels of the viewport, or `null` to hide. Same meaning as `placeTerminal`. No reply. |
+| `act(tabId, action)` | page → main, `send` | `action` is `"back"`, `"forward"`, `"reload"`, `"stop"`, `"external"` (open the current URL in the system browser) or `"focus"` (give the view the keyboard; honoured only while the main window is focused and the view is shown). |
+| `close(tabId)` | page → main, `send` | Closes the view and its `webContents`. Closing an unknown tab is a no-op. |
+| `onState(listener)` | main → page | `listener({ tabId, url, title, canGoBack, canGoForward, loading, live, problem })`. `live` is false once the view was closed by the cap or by idling (WM2, WM3): the page shows the "Load" placeholder and calls `open` again on the owner's click. `problem` is `null` or `{ kind, detail }` with `kind` one of `"certificate"`, `"blocked"`, `"failed"`, `"crashed"`. Returns the unsubscribe. |
+| `onChord(listener)` | main → page | `listener({ tabId, chord })` when the owner types an app chord inside the view. `chord` is `"address"` (Ctrl/Cmd+L), `"launcher"` (the launcher's own chord), `"close-tab"` (Ctrl/Cmd+W). Main has already given the keyboard back to the page. Returns the unsubscribe. |
+
+`tabId` is a string of 1 to 128 characters from `[A-Za-z0-9_.:-]`. Anything else is ignored. Every channel is refused unless the sender is the main window's top frame on the app's own page (`senderAllowed`).
+
+### Address rules (`normalizeBrowserUrl`, one table, both sides)
+
+The table is `apps/osionos-electron/test/fixtures/browser-url-cases.json`; the app keeps a byte-identical copy and a test on the desktop side compares the two when the app's checkout is present.
+
+- `http://…` and `https://…`: kept, when the URL parses, has a host and carries no username or password.
+- IPv4 literal, bracketed IPv6 literal, `localhost`, a single-label host with a port, or a host ending in `.lan`, `.local`, `.home.arpa`, `.internal`, `.localhost` (each with an optional port and path): `http://`.
+- A dotted name with no space whose last label is letters only, two or more: `https://`.
+- Anything else, including every other scheme: not an address (`null`). The launcher offers a web search for it.
+- Longer than 2048 characters: refused.
+
+Caveat (belongs on the function): a file-like name whose extension is also a top-level domain (`notes.md`, `setup.sh`) reads as an address. The launcher keeps a page with that exact title first.
+
+### Search template rules (BD7, both sides)
+
+`https:` only; `{query}` at least once and never inside the host; no username or password before or after filling; the host is not private or loopback; 2048 characters at most; the query is percent-encoded and filled in one pass.

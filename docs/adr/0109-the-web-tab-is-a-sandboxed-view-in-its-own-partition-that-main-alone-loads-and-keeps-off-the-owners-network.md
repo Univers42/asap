@@ -26,6 +26,21 @@
 | U2 | Same, with a filter that resolves the target through `session.resolveHost` first | All four blocked; the server sees no request. |
 | U4 | A public page setting `location.href` to a loopback address | Navigates; `will-navigate` fires in main first. |
 
+Memory, measured 2026-12-14 on Linux (same Electron, `/mnt/storage/dlesieur/scratch/browser-spike/mem/`; resident size summed over processes, which counts shared pages more than once, so read the differences):
+
+| Step | Processes | Total |
+| --- | --- | --- |
+| empty window | 4 | 456 MB |
+| partition created, no view | 4 | 457 MB |
+| + example.com | 5 | 569 MB |
+| + a DuckDuckGo results page | 6 | 783 MB |
+| + a Wikipedia article | 7 | 954 MB |
+| + a GitHub repository page | 8 | 1183 MB |
+| three of the four hidden, 8 s later | 8 | 1173 MB |
+| all four closed | 4 | 505 MB |
+
+A page costs 110 to 230 MB, hiding a view frees nothing, closing it frees all but about 50 MB.
+
 Not measured: Windows (no machine here; BM4).
 
 ## Decision
@@ -81,6 +96,15 @@ From the spike:
 - **BM2 (P+S)**: a navigation or redirect of the main frame that a page started is refused when it goes from a public page to a private or loopback address.
 - **BM3 (P)**: the permission handler refuses `openExternal`, so no scheme reaches the operating system's handler from a browsed page.
 - **BM4 (S)**: the packaged smoke repeats the U2 probes on Windows, Linux and macOS; the tab is not released for an OS whose smoke has not shown them blocked.
+
+From the owner's memory limit (2026-12-14: the app must not become a browser that takes a gigabyte to exist):
+
+- **WM1 (P+S)**: with no web tab open there is no browser view, no browser partition and no extra process. Nothing of the web tab is created at start.
+- **WM2 (P)**: at most 3 live views (this tightens BD17's 6). A fourth turns the least recently shown into the BD14 placeholder.
+- **WM3 (P)**: a view hidden for 5 minutes is closed and its tab becomes the BD14 placeholder. Caveat: that page loses its scroll position and anything typed into it.
+- **WM4 (P)**: closing a web tab closes its view's `webContents`; closing the last one leaves no browser process.
+- **WM5 (S+M)**: the packaged smoke records the app's total resident memory with no web tab, with one simple page open and after closing it. One simple page adds less than 250 MB; after closing, the total is within 100 MB of the start.
+- **WM6 (P)**: the partition has the spell checker off, so no dictionary is fetched or held.
 
 What it does not do: bookmarks, history screen, extensions, password manager, downloads, protected video (no Widevine), a detached window, accepting a bad certificate, search suggestions while typing, the assistant reading the open page. Sign-in to Google may be refused, because Google blocks embedded browsers; "Open in system browser" is the way out.
 
