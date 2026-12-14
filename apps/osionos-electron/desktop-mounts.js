@@ -47,9 +47,12 @@ function hostOf(typed) {
 // asks for fewer. Names reach native dialogs, so control and format characters (U+202E reorders a
 // line, U+200B hides) and line or paragraph separators are refused (ruling systems-p1 S5).
 // Look-alike letters stay: no trust reads a name.
+// A control, format (U+202E reorders what follows) or line-break character in a shown name.
+const hasHiddenCharacter = (text) => /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text);
+
 function validLabel(value, noun, max = 80) {
   const label = String(value ?? "").trim();
-  if (!label || label.length > max || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label)) fail(`Give the ${noun} a name of 1 to ${max} characters.`);
+  if (!label || label.length > max || hasHiddenCharacter(label)) fail(`Give the ${noun} a name of 1 to ${max} characters.`);
   return label;
 }
 
@@ -179,4 +182,4 @@ function saveMounts(file, mounts, safeStorage) {
   return sealedFiles(safeStorage).write(file, JSON.stringify(mounts));
 }
 
-module.exports = { ENGINES, hostOf, loopbackPortOf, loopbackDatabaseOf, validLabel, mountDsn, validMount, trustsLocalSqlServerCertificate, fieldsFromDsn, loadMounts, saveMounts, routerMountsJson, fitsRouterEnv };
+module.exports = { ENGINES, hasHiddenCharacter, hostOf, loopbackPortOf, loopbackDatabaseOf, validLabel, mountDsn, validMount, trustsLocalSqlServerCertificate, fieldsFromDsn, loadMounts, saveMounts, routerMountsJson, fitsRouterEnv };

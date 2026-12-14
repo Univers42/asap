@@ -6,10 +6,12 @@
 import { randomBytes } from "node:crypto";
 import { MAX_ROOTS } from "./.generated/hostfs/fs-roots.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
+import mounts from "../desktop-mounts.js";
 
 const VERSION = 1;
 const ROOT_ID = /^[a-f0-9]{16}$/;
-const isLabel = (label) => typeof label === "string" && label !== "" && !label.startsWith("/");
+// MS48: a label comes from the server's REALPATH answer, and the owner reads it in a box.
+export const isLabel = (label) => typeof label === "string" && label !== "" && !label.startsWith("/") && !mounts.hasHiddenCharacter(label);
 const isRecord = (value) => value && ROOT_ID.test(value.id) && typeof value.machine === "string" && typeof value.path === "string" && isLabel(value.label);
 
 export function openMachineRoots({ file, files, isTaken = async () => false, newId = () => randomBytes(8).toString("hex") }) {

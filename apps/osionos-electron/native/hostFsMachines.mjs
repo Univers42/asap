@@ -4,6 +4,7 @@
 // every op on one checks the link first and refuses without dialling when it is not up (MS20).
 import * as remoteFsOps from "./remoteFsOps.mjs";
 import { createPollHub } from "./remotePollHub.mjs";
+import { isLabel } from "./machineRoots.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 
 const SERVED = new Set(["list", "stat", "read", "watch"]);
@@ -61,6 +62,7 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
     });
 
     async function show(session, { path, label }) {
+      if (!isLabel(label)) return { error: "PermissionDenied" };
       const machine = systems.find(session.scope)?.label ?? "";
       try {
         const asked = await inOneBox(async () => ((await confirmShow({ label, machine })) ? store.add({ machine: session.scope, path, label }) : null));

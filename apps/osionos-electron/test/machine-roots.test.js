@@ -42,9 +42,9 @@ test("adding the same folder again answers the same root", async (t) => {
   assert.notEqual((await store.add({ machine: B, path: "/srv/x", label: "x" })).id, first.id);
 });
 
-test("an absolute or empty label is never stored (MS23)", async (t) => {
+test("an absolute, empty, or control/format-character label is never stored (MS23, MS48)", async (t) => {
   const { store } = await open(t);
-  for (const label of ["/home/zz-probe-user/code", "", 7]) {
+  for (const label of ["/home/zz-probe-user/code", "", 7, "txt.\u202Egpj", "~/two\nlines", "a\u2028b"]) {
     await assert.rejects(store.add({ machine: A, path: "/srv/x", label }), (error) => error.wireCode === "Io");
   }
 });

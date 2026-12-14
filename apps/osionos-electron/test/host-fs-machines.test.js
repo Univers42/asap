@@ -58,6 +58,18 @@ describe("a machine session's Explorer (MS18, MS22, MS26)", { skip: process.plat
     assert.deepEqual(world.events(session), []);
     assert.deepEqual((await world.answer({ op: "chooseRoot", session })).body, { error: "Unsupported" });
   });
+
+  it("never asks for nor stores a folder whose REALPATH name carries a control or format character (MS48)", async (t) => {
+    const world = await setup(t);
+    const session = await world.hello(MACHINE);
+    const names = { rlo: "/srv/txt.\u202Egpj", newline: `/home/zz-probe-user/two\nlines` };
+    for (const [rel, target] of Object.entries(names)) {
+      Object.assign(world.tree, { [`/home/zz-probe-user/${rel}`]: { to: target }, [target]: { kind: "dir" } });
+      assert.deepEqual((await world.answer({ op: "addRoot", session, rel })).body, { error: "PermissionDenied" }, rel);
+    }
+    assert.deepEqual(world.asked, []);
+    assert.deepEqual(world.store.list(MACHINE), []);
+  });
 });
 
 describe("one kind per root (MS19)", { skip: process.platform === "win32" && "Windows is off this round (LF23)" }, () => {
