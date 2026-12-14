@@ -154,8 +154,9 @@ async function machineSide({ load, userDataDir, registry, systems, safeStorage, 
 // workspaces is the files edition's registry, so a root can open as a workspace (LF40, LF45, LF46).
 // registry and systems are its machines and stored systems, null when it has none; inOneBox is the
 // edition's box limiter, so a machine box and a folder box never stack (MS47). trash is
-// shell.trashItem; null leaves every delete answering no-trash (LF56).
-async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, inOneBox = null, trash = null, session, webFrameMain, dialog, window, log = console.error }) {
+// shell.trashItem; null leaves every delete answering no-trash (LF56). host is main's
+// { copyText, reveal, openTerminal } (ADR 0109); null answers every host action Unsupported.
+async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, inOneBox = null, trash = null, host = null, session, webFrameMain, dialog, window, log = console.error }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const { openHostRoots } = await load("hostRoots.mjs");
   const { createFsSessions } = await load("hostFsSessions.mjs");
@@ -193,7 +194,7 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
     confirmDelete: (entry) => askOver(dialog, live(), deleteBox(entry)),
     confirmTransfer: (box) => askOver(dialog, live(), transferBox(box)),
     journal,
-    trash,
+    trash, host,
     isFocused: () => Boolean(live() && live().isFocused()),
     isLive: (key) => frameOf(key) !== null,
   });

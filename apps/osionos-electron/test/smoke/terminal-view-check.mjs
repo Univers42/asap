@@ -13,7 +13,7 @@ const COMMAND = process.platform === "win32" ? "echo smoke-%CD:~0,0%42" : "echo 
 
 const targets = async () => (await (await fetch(`${CDP_HTTP}/json`)).json()).filter((x) => x.type === "page");
 
-async function terminalTarget() {
+export async function terminalTarget() {
   for (let i = 0; i < 40; i++, await sleep(500)) {
     const found = (await targets()).find((x) => x.url.startsWith("app://terminal/"));
     if (found) return found;
@@ -21,7 +21,7 @@ async function terminalTarget() {
   return null;
 }
 
-function evaluator(client) {
+export function evaluator(client) {
   return async (expression) => (await client.send("Runtime.evaluate", { awaitPromise: true, returnByValue: true, expression })).result?.result?.value;
 }
 
@@ -49,16 +49,17 @@ async function openFromMenu(app) {
 // Caveat: a second window at exactly the main window's place and size would pass; the page count beside it narrows that.
 const GEOMETRY = `({ outer: outerWidth + "x" + outerHeight, screen: screenX + "," + screenY, inner: innerWidth + "x" + innerHeight })`;
 
-async function typeCommand(term) {
+// Types `text` and one Enter into the view's shell; answers its rows once `answered(rows)` holds, or after 10 s.
+export async function typeLine(term, text, answered) {
   const inTerm = evaluator(term);
   for (let i = 0; i < 30 && !(await inTerm(`Boolean(document.querySelector(".xterm-helper-textarea"))`)); i++) await sleep(500);
   await inTerm(`document.querySelector(".xterm-helper-textarea")?.focus()`);
   // WHY this long: the view drops every key for one second after the page asks it to show (ADR 0097), and the Enter below is a key.
   await sleep(1500);
-  await term.send("Input.insertText", { text: COMMAND });
+  await term.send("Input.insertText", { text });
   for (const type of ["keyDown", "keyUp"]) await term.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : undefined });
   let out = "";
-  for (let i = 0; i < 20 && !out.includes("smoke-42"); i++, await sleep(500)) out = String(await inTerm(`[...document.querySelectorAll(".xterm-rows")].map((r) => r.innerText).join("\\n")`));
+  for (let i = 0; i < 20 && !answered(out); i++, await sleep(500)) out = String(await inTerm(`[...document.querySelectorAll(".xterm-rows")].map((r) => r.innerText).join("\\n")`));
   return out;
 }
 
@@ -103,7 +104,7 @@ export async function checkTerminalView(verdict, app) {
   const pages = (await targets()).length;
   const oneWindow = main && own && main.outer === own.outer && main.screen === own.screen && own.inner !== own.outer && pages === 2;
   verdict(Boolean(oneWindow), "terminal-in-main-window", `app ${JSON.stringify(main)} view ${JSON.stringify(own)} pages ${pages}`);
-  const out = await typeCommand(term);
+  const out = await typeLine(term, COMMAND, (rows) => rows.includes("smoke-42"));
   verdict(out.includes("smoke-42"), "terminal-shell-answers", out.includes("smoke-42") ? "smoke-42 echoed" : `rows: ${out.slice(-200)}`);
   await pageCannotFocusView(verdict, app, inTerm);
   const fetched = await inTerm(`fetch("app://osionos/api/workspaces").then(() => "fetched", (e) => "refused")`);

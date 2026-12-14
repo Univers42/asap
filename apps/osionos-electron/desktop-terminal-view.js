@@ -1,7 +1,8 @@
 // The files edition's terminal (ADR 0097): a view on app://terminal, with its own preload, laid
 // over the main window's panel. The app's page holds no shell; through two guarded channels it can
 // only say where the panel is (or that it is hidden) and ask for the view to be shown. main.js
-// registers those channels, so this file holds no IPC of its own.
+// registers those channels, so this file listens to no IPC; it sends the view one message,
+// terminal:open, carrying a cwd ticket (ADR 0109 WB13).
 const path = require("node:path");
 
 // WHY (ADR 0097 TP7, from ADR 0096 TO4): a hostile script in the app's page could put a command on
@@ -16,6 +17,10 @@ const KEY_HOLD_MS = 1000;
 // Caveat: below this the shell is unusable, so a panel squeezed smaller hides the view instead.
 const MIN_WIDTH = 120;
 const MIN_HEIGHT = 60;
+
+// Caveat: an open the view's page could not hear within 30 s (a slow first load) is dropped, so
+// that click opens nothing; the owner clicks again.
+const OPEN_WAIT_MS = 30_000;
 
 const isFiniteNumber = (n) => typeof n === "number" && Number.isFinite(n);
 
@@ -47,6 +52,8 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
   let visible = false;
   let bounds = null;
   let heldUntil = 0;
+  let loaded = false;
+  let waiting = null;
   const hold = () => { heldUntil = now() + KEY_HOLD_MS; };
   const live = (win) => win && !win.isDestroyed();
 
@@ -59,7 +66,10 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
     wc.on("will-navigate", (event) => event.preventDefault());
     wc.on("will-frame-navigate", (event) => { if (event.isMainFrame) event.preventDefault(); });
-    wc.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) endShells(id); });
+    wc.on("did-start-navigation", (details) => {
+      if (details.isMainFrame && !details.isSameDocument) { loaded = false; endShells(id); }
+    });
+    wc.on("did-finish-load", () => { loaded = true; flushOpen(); });
     wc.on("render-process-gone", () => endShells(id));
     wc.on("destroyed", () => endShells(id));
     wc.on("before-input-event", (event, input) => {
@@ -104,7 +114,27 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
     view.webContents.focus();
   };
 
+  // The ticket is minted for this view only once its page can hear it (ADR 0109 WB13).
+  function flushOpen() {
+    const request = waiting;
+    if (!request || !view || !loaded) return;
+    waiting = null;
+    if (now() - request.at > OPEN_WAIT_MS) return;
+    view.webContents.send("terminal:open", { ticket: request.mint(view.webContents.id) });
+    show();
+  }
+
+  // TO3: a window the owner is not looking at gets no terminal, and nothing is minted for it.
+  function open(mint) {
+    const win = mainWindow();
+    if (!live(win) || !win.isFocused()) return false;
+    waiting = { mint, at: now() };
+    flushOpen();
+    return true;
+  }
+
   return {
+    open,
     contents: () => (view && !view.webContents.isDestroyed() ? view.webContents : null),
     // allowed(event) is the C12 sender check: the main window's top frame on the app's own page.
     placeFromApp: (event, rect) => { if (allowed(event)) place(rect); },
@@ -120,6 +150,8 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
       win.on("closed", () => {
         if (view && !view.webContents.isDestroyed()) view.webContents.close();
         view = null;
+        loaded = false;
+        waiting = null;
         visible = false;
         bounds = null;
       });

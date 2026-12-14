@@ -6,7 +6,7 @@
 // the background, and provides a window whose chrome is the app's own top bar
 // (its window controls call the preload bridge; macOS keeps the system's buttons).
 // ===========================================================================
-const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain, safeStorage, screen, webFrameMain, powerMonitor } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain, safeStorage, screen, webFrameMain, powerMonitor } = require("electron");
 const path = require("node:path");
 const { existsSync, readFileSync } = require("node:fs");
 const crypto = require("node:crypto");
@@ -15,6 +15,8 @@ const { applyTailnetBypass } = require("./desktop-proxy");
 const { bootSuite } = require("./desktop-backend");
 const { ptyEnabledFor, terminalViewFor, createPtyBroker } = require("./desktop-pty");
 const { createTerminalView } = require("./desktop-terminal-view");
+const { createPtyTickets } = require("./desktop-pty-tickets");
+const { hostActionsFor } = require("./desktop-host-actions");
 const { createAppHandler } = require("./desktop-app-protocol");
 const { createAppShortcuts } = require("./desktop-app-shortcuts");
 const { wireWindowKeys } = require("./desktop-keys");
@@ -138,7 +140,9 @@ registerWindowIpc(ipcMain, { allowed: appTopFrame, current: () => mainWindow, wo
 const PTY_ENABLED = ptyEnabledFor(EDITION);
 const TERMINAL_VIEW = terminalViewFor(EDITION) && !PROFILE.origin;
 const terminalView = TERMINAL_VIEW ? createTerminalView({ endShells: (id) => ptyBroker.killOwnedBy(id), mainWindow: () => mainWindow, allowed: appTopFrame }) : null;
+const ptyTickets = TERMINAL_VIEW ? createPtyTickets() : null;
 const ptyBroker = PTY_ENABLED || TERMINAL_VIEW ? createPtyBroker({
+  tickets: ptyTickets,
   senderAllowed: TERMINAL_VIEW ? (event, contents) => senderAllowed(event, contents, "terminal") : senderAllowed,
   mainContents: TERMINAL_VIEW ? terminalView.contents : () => mainWindow && mainWindow.webContents,
   startHost: startPtyHost,
@@ -156,7 +160,7 @@ function startPtyHost() {
   return { post: (message, ports) => child.postMessage(message, ports) };
 }
 if (ptyBroker) {
-  ipcMain.handle("pty:create", (event, cols, rows) => ptyBroker.create(event, cols, rows));
+  ipcMain.handle("pty:create", (event, cols, rows, ticket) => ptyBroker.create(event, cols, rows, ticket));
   ipcMain.on("pty:kill", (event, id) => ptyBroker.kill(event, id));
 }
 
@@ -250,7 +254,7 @@ app.whenReady().then(async () => {
     // Keep Finder’s Desktop shortcut available when ASAP loses focus.
     if (filesEdition.databases) shortcuts.set("CommandOrControl+Shift+D", () => openMounts());
     // A host that fails to start leaves app://files a 404; the workspace itself still opens.
-    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, workspaces: filesEdition.workspaces, registry: filesEdition.machines, systems: filesEdition.systems, inOneBox: filesEdition.inOneBox, trash: (p) => shell.trashItem(p), safeStorage, session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
+    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, workspaces: filesEdition.workspaces, registry: filesEdition.machines, systems: filesEdition.systems, inOneBox: filesEdition.inOneBox, trash: (p) => shell.trashItem(p), safeStorage, host: hostActionsFor({ clipboard, shell, terminalView, tickets: ptyTickets, windowId: () => mainWindow && mainWindow.id }), session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
   }
   protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi, filesApi: filesHost && filesHost.handle, terminalTopLevel: TERMINAL_VIEW }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.

@@ -8,6 +8,8 @@ import { createPollHub } from "./remotePollHub.mjs";
 import { createMachineEdits } from "./remoteEdits.mjs";
 import { isLabel } from "./machineRoots.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
+import { ACTION_OPS, copyRelative } from "./hostFsActions.mjs";
+import { refusalOf, refusedFor } from "./hostFsWhy.mjs";
 
 const SERVED = new Set(["list", "stat", "read", "watch"]);
 const EDITS = new Set(["allowEdits", "write", "mkdir", "rename", "move", "delete"]);
@@ -56,7 +58,7 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
 
   const isMissing = (machine, id) => !isUp(machine) || Boolean(checks.get(machine)?.failed.has(id));
 
-  return function machinesFor({ inOneBox, broadcast, enqueue }) {
+  return function machinesFor({ inOneBox, broadcast, enqueue, copyText = null }) {
     // A dropped machine root's id answers NotFound and never falls through to this computer's
     // folders (F12). Caveat: kept in memory for this run only, so after a relaunch the id is just
     // unknown again; a local root later drawn with the same id (chance 2^-64) would answer NotFound.
@@ -131,6 +133,9 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
         return { ok: true };
       }
       if (request.op === "pageOf") return { error: "NotFound" };
+      // ADR 0109 WB8: no machine path reaches a local clipboard, file manager or shell.
+      if (request.op === "copyPath" && request.relative === true) return enqueue(session, async () => copyRelative(copyText, request.rel), direct);
+      if (ACTION_OPS.has(request.op)) return refusalOf(refusedFor("machine"));
       return { error: "ReadOnly" };
     }
 

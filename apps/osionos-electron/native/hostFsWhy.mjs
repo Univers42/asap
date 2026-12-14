@@ -1,6 +1,6 @@
 // The `why` a refusal carries beside its code (research/asap-machines/WRITES-CONTRACT.md "why"). The
 // set is closed and each why travels with one code, so the frame can word a refusal without main ever
-// sending free text. Only the local whys live here; a machine why joins this table when W2 serves it.
+// sending free text. Only the local whys and the host actions' whys live here.
 import { FsWireError, fsFail } from "./.generated/hostfs/fs-errors.mjs";
 
 const LOCAL_WHY = Object.freeze({
@@ -10,6 +10,12 @@ const LOCAL_WHY = Object.freeze({
   page: "ReadOnly",
   "too-large": "TooLarge",
   "name-clash": "AlreadyExists",
+  // ADR 0109: a path with a control character, a host action on a machine root, a terminal ticket that
+  // does not resolve, a window already at its terminal cap.
+  "unsafe-name": "PermissionDenied",
+  machine: "Unsupported",
+  ticket: "PermissionDenied",
+  "terminal-full": "NoSpace",
 });
 
 /** The refusal for `why`, with the code the contract pairs it with; an unknown why is a bug here. */

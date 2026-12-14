@@ -76,6 +76,7 @@ machines)
 esac
 # /support: the smokes reach test/support by "../support" from /smoke, as on a host tour.
 # In the background so a TERM reaches the trap at once instead of after the container ends.
+# /support sits beside /smoke because machines-fixture.mjs loads ../support/sshd-fixture.js.
 run --name "$name" "$@" -e SMOKE_OUT=/out -e NATIVE_SMOKE_BUDGET_MIB="${NATIVE_SMOKE_BUDGET_MIB:-800}" \
   -v "$WORK/app":/app -v "$EL/test/smoke":/smoke:ro -v "$EL/test/support":/support:ro -v "$OUT":/out asap-native-smoke bash /smoke/native-entry.sh &
 wait "$!"
