@@ -28,7 +28,8 @@ function freePort(address) {
   });
 }
 
-const keygen = (file) => execFileSync(KEYGEN, ["-q", "-t", "ed25519", "-N", "", "-f", file], { stdio: "ignore", timeout: 10_000 });
+const KEY_TYPES = { ed25519: ["-t", "ed25519"], rsa: ["-t", "rsa", "-b", "2048"] };
+const keygen = (file, type = "ed25519") => execFileSync(KEYGEN, ["-q", ...KEY_TYPES[type], "-N", "", "-f", file], { stdio: "ignore", timeout: 10_000 });
 const pubLine = (file) => fs.readFileSync(`${file}.pub`, "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
 
 // Caveat: readiness is "the banner arrived", polled every 50 ms for 5 s; a host so loaded that
@@ -65,11 +66,14 @@ function writeConfig(dir, { port, address, authorize, sftp, logFile }) {
  * `address` and `port` put a second sshd on another loopback address at the first one's port, so
  * one machine's two routes reach two different host keys. `logFile` writes sshd's DEBUG1 log
  * there instead of stderr, whole, for a caller that must read every line (`log()` keeps 8 KiB).
+ * `hostKeyType: "rsa"` serves a 2048-bit RSA host key instead of ed25519 (MS43: a key of a type
+ * the record does not pin); the other host key and the client key stay ed25519.
  */
-async function startSshd({ authorize = true, sftp = true, address = "127.0.0.1", port = null, logFile = null } = {}) {
+async function startSshd({ authorize = true, sftp = true, address = "127.0.0.1", port = null, logFile = null, hostKeyType = "ed25519" } = {}) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "asap-sshd-"));
   fs.chmodSync(dir, 0o700);
-  for (const name of ["host_key", "other_host_key", "client_key"]) keygen(path.join(dir, name));
+  keygen(path.join(dir, "host_key"), hostKeyType);
+  for (const name of ["other_host_key", "client_key"]) keygen(path.join(dir, name));
   const listen = port ?? await freePort(address);
   writeConfig(dir, { port: listen, address, authorize, sftp, logFile });
   const child = spawn(SSHD, ["-D", ...(logFile ? ["-E", logFile] : ["-e"]), "-f", path.join(dir, "sshd_config")], { stdio: ["ignore", "ignore", "pipe"] });
