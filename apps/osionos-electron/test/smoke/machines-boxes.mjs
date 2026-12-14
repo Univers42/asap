@@ -46,6 +46,8 @@ export function boxes() {
       return name || "(no name)";
     },
     async open() { return Boolean(await awaitBox()); },
+    // Whether a box is up right now, without waiting for one.
+    isUp() { return [...visible()].some((id) => !known.has(id)); },
   };
 }
 

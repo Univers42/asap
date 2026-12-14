@@ -7,9 +7,10 @@
 // files frame holds its words; xdotool reads its title, not its text, so the words are kept only as
 // a screenshot. "Only after verify" is read before and after the box; the order inside the run is
 // the unit test's (host-fs-cut.test.js), a copy this small lands faster than any poll could see.
-// A container with no working Trash proves only the kept-source half of MW30, never the trashing.
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+// A container with no working Trash proves only the refusal before the box (MW30, U8), never the
+// trashing; a Trash that takes the probe and then refuses the source is the unit test's alone.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { until } from "./machines-page.mjs";
 import { treeRow } from "./machines-frames.mjs";
 import { CANCEL, YES_SECOND } from "./machines-boxes.mjs";
@@ -80,6 +81,8 @@ async function duplicate(ctx) {
   say("duplicate-takes-the-next-copy-name", landed === bytes(join(DISK_ROOT, DISK.copy)) && bytes(join(DISK_ROOT, COPY_1)) !== null, `menu ${JSON.stringify(opened?.menu.items.map((i) => i.label))}, box ${JSON.stringify(answer.name)}, ${COPY_2} ${JSON.stringify(landed)}`);
 }
 
+// MW30, U8: with no working Trash the cut is refused before its box, nothing copied and no probe
+// left beside the source; with one, the box comes, then the verified copy, then the Trash.
 async function cutAcrossRoots(ctx) {
   const { say, info, box, fr, tree } = ctx;
   const source = join(DISK_ROOT, DISK.cut);
@@ -89,25 +92,32 @@ async function cutAcrossRoots(ctx) {
   box.settle();
   const clipped = await clipKey(ctx, DISK.cut, "x", DISK.anchor);
   const pasted = clipped && await clipKey(ctx, OTHER.inbox, "v", OTHER.inbox);
+  const notice = () => fr.evaluate(tree, NOTICE).catch(() => null);
+  const refused = pasted ? await until(notice, (text) => Boolean(text?.includes(LINES.noTrash)), 4000) : null;
+  if (refused) {
+    const probes = readdirSync(dirname(source)).filter((n) => n.startsWith(".asap-trash-check-"));
+    info("cut-source", `no-trash before the box, notice ${JSON.stringify(refused)}`);
+    say("cut-refused-before-its-box", !box.isUp() && !existsSync(target) && bytes(source) === before && probes.length === 0, `box up ${box.isUp()}, target ${existsSync(target)}, source kept ${bytes(source) === before}, probes ${JSON.stringify(probes)}`);
+    // The notice takes the Local frame's height; the host steps after this need its rows in view.
+    await fr.evaluate(tree, `[...document.querySelectorAll("[role=alert]")].find((n) => n.innerText.includes(${JSON.stringify(LINES.noTrash)}))?.querySelector('button[aria-label="Dismiss"], button')?.click()`);
+    return;
+  }
   const up = () => ({ source: existsSync(source), target: existsSync(target) });
   const answer = pasted ? await answered(ctx, YES_SECOND, "cut-box", up) : { name: null };
-  const settled = await until(async () => {
-    const notice = await fr.evaluate(tree, NOTICE).catch(() => null);
-    return bytes(target) === before && (!existsSync(source) || notice) ? { gone: !existsSync(source), notice } : null;
-  }, Boolean, 10_000);
-  const where = settled?.gone ? trashed(DISK.cut) : null;
-  // U8 as in the delete step: a Trash that refuses at run time (this container has none) keeps
-  // the source whole and says so; the copy is still verified in place.
-  const kept = !settled?.gone && bytes(source) === before && settled?.notice?.includes(LINES.noTrash);
-  const outcome = !settled ? "neither" : settled.gone ? (where ? "trash" : "gone-without-trash") : kept ? "no-trash" : "kept-unsaid";
-  info("cut-source", outcome === "trash" ? `in the Trash: ${where}` : `${outcome}, notice ${JSON.stringify(settled?.notice)}`);
+  const gone = await until(() => Promise.resolve(bytes(target) === before && !existsSync(source)), Boolean, 10_000);
+  const where = gone ? trashed(DISK.cut) : null;
+  info("cut-source", where ? `in the Trash: ${where}` : `not in a Trash, notice ${JSON.stringify(await notice())}`);
   say("cut-box-is-mains", Boolean(answer.name) && answer.inRenderer === false, `box ${JSON.stringify(answer.name)}, its words in the renderer ${answer.inRenderer}`);
   say("cut-source-stays-while-asked", answer.during?.source === true && answer.during?.target === false, `while the box was up ${JSON.stringify(answer.during)}`);
-  say("cut-moves-verified-then-trashes-the-source", (outcome === "trash" || outcome === "no-trash") && bytes(target) === before, `clip ${clipped}, paste ${pasted}, target ${JSON.stringify(bytes(target))}, outcome ${outcome}`);
+  say("cut-moves-verified-then-trashes-the-source", Boolean(where) && bytes(target) === before, `clip ${clipped}, paste ${pasted}, target ${JSON.stringify(bytes(target))}, Trash ${where}`);
 }
+
+// The second root is folded after its steps: the host steps after these expect Local's rows in view.
+const FOLD_OTHER = `[...document.querySelectorAll('button[aria-expanded="true"]')].find((b) => b.innerText.trim().startsWith("Other"))?.click()`;
 
 export async function stepsPaste(ctx) {
   await copyPaste(ctx);
   await duplicate(ctx);
   await cutAcrossRoots(ctx);
+  await ctx.fr.evaluate(ctx.tree, FOLD_OTHER);
 }
