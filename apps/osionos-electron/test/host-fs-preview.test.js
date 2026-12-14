@@ -101,15 +101,17 @@ describe("the preview op (ADR 0112)", { skip: process.platform === "win32" && "W
 });
 
 describe("the preview op on a machine root", { skip: process.platform === "win32" && "Windows is off this round (LF23)" }, () => {
-  it("refuses with machine-root from the machine's session and from a local one, minting nothing", async (t) => {
+  // A local session never reaches the op: the machine's root is outside its scope (MW71).
+  it("refuses with machine-root from the machine's session and NotFound from a local one, minting nothing", async (t) => {
     const minted = [];
     const machine = await setup(t, { host: { copyText: () => {}, preview: (...args) => { minted.push(args); return "x"; } } });
     const scoped = await machine.hello(MACHINE);
     const root = await addNotes(machine, scoped);
     const local = await machine.hello();
-    for (const session of [scoped, local]) {
+    const refusals = [[scoped, { error: "Unsupported", why: "machine-root" }], [local, { error: "NotFound" }]];
+    for (const [session, body] of refusals) {
       const answer = await machine.answer({ op: "preview", session, root, rel: "a.md" });
-      assert.deepEqual(answer, { status: 200, body: { error: "Unsupported", why: "machine-root" } });
+      assert.deepEqual(answer, { status: 200, body });
     }
     assert.deepEqual(minted, []);
   });
