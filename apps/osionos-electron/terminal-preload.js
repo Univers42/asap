@@ -34,6 +34,8 @@ if (location.origin === "app://terminal" && process.isMainFrame) {
       for (const ticket of opens.splice(0)) cb(ticket);
     },
     kill: (id) => ipcRenderer.send("pty:kill", id),
+    // The terminal menu's Paste: main answers "" inside the key hold or off this view.
+    readClipboard: () => ipcRenderer.invoke("terminal:clipboard-read"),
     onExit: (id, cb) => {
       const set = exits.get(id) || new Set();
       set.add(cb);

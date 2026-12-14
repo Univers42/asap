@@ -1,9 +1,10 @@
 // The files edition's terminal (ADR 0097): a view on app://terminal, with its own preload, laid
 // over the main window's panel. The app's page holds no shell; through two guarded channels it can
 // only say where the panel is (or that it is hidden) and ask for the view to be shown. main.js
-// registers those channels, so this file listens to no IPC; it sends the view one message,
-// terminal:open, carrying a cwd ticket (ADR 0109 WB13).
+// registers those channels and the view's clipboard read, so this file listens to no IPC; it sends
+// the view one message, terminal:open, carrying a cwd ticket (ADR 0109 WB13).
 const path = require("node:path");
+const { senderAllowed } = require("./desktop-guards");
 
 // WHY (ADR 0097 TP7, from ADR 0096 TO4): a hostile script in the app's page could put a command on
 // the clipboard, wait for the owner to hold Ctrl or Cmd, and show or move the terminal under the
@@ -133,8 +134,19 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
     return true;
   }
 
+  // VS Code's terminal menu Paste (ADR 0109 WB3) reads through main, never the page's own
+  // navigator.clipboard, so it is held with the keys (TP7): a page that moved the view under the
+  // owner's pointer gets no paste from the menu item that landed there either.
+  function readClipboard(event, read) {
+    const wc = view && !view.webContents.isDestroyed() ? view.webContents : null;
+    if (!wc || !visible || now() < heldUntil || !senderAllowed(event, wc, "terminal")) return "";
+    const text = read();
+    return typeof text === "string" ? text : "";
+  }
+
   return {
     open,
+    readClipboard,
     contents: () => (view && !view.webContents.isDestroyed() ? view.webContents : null),
     // allowed(event) is the C12 sender check: the main window's top frame on the app's own page.
     placeFromApp: (event, rect) => { if (allowed(event)) place(rect); },
