@@ -1,0 +1,101 @@
+"use strict";
+// The guards on one web tab's view (ADR 0109). main.js's app-wide handlers are written for the
+// app's own pages and skip this view, so everything a browsed page can try to leave by is
+// answered here: window.open, every navigation and redirect, certificates, webviews, focus.
+
+const { isBrowsableUrl, isOwnNetworkHost } = require("./desktop-browser-url");
+
+// about:srcdoc and data: frames have no origin of their own to reach the owner's network with,
+// and BM1 still filters each request such a frame makes.
+const INERT_FRAME = /^(?:about:blank|about:srcdoc|data:|blob:https?:)/iu;
+const CHORDS = { KeyL: "address", KeyK: "launcher", KeyW: "close-tab" };
+const ABORTED = -3;
+
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
+};
+
+// BM2. Judged by literal or reserved suffix, never by resolution: the navigation events are
+// synchronous. Caveat: a public name that resolves to a private address passes here; BM1 then
+// cancels every subresource that page asks of the owner's network.
+function moveAllowed(from, to) {
+  if (!isBrowsableUrl(to)) return false;
+  return isOwnNetworkHost(hostOf(from)) || !isOwnNetworkHost(hostOf(to));
+}
+
+const subframeAllowed = (url) => isBrowsableUrl(url) || INERT_FRAME.test(url);
+
+function chordOf(input, platform) {
+  if (input.type !== "keyDown" || input.alt || input.shift) return null;
+  const mac = platform === "darwin";
+  const held = mac ? input.meta && !input.control : input.control && !input.meta;
+  return held ? CHORDS[input.code] || null : null;
+}
+
+const refusal = (url) => ({ kind: "blocked", detail: isBrowsableUrl(url) ? "private-address" : "scheme" });
+
+function guardNavigation(wc, { chainUrl, load, report }) {
+  const judge = (event) => {
+    const allowed = event.isMainFrame === false ? subframeAllowed(event.url) : moveAllowed(chainUrl(), event.url);
+    if (allowed) return;
+    event.preventDefault();
+    if (event.isMainFrame !== false) report({ problem: refusal(event.url) });
+  };
+  wc.setWindowOpenHandler(({ url }) => {
+    if (moveAllowed(chainUrl(), url)) load(url);
+    return { action: "deny" };
+  });
+  wc.on("will-navigate", judge);
+  wc.on("will-redirect", judge);
+  wc.on("will-frame-navigate", judge);
+  wc.on("will-attach-webview", (event) => event.preventDefault());
+  wc.on("certificate-error", (event, _url, error, _certificate, callback) => {
+    event.preventDefault();
+    callback(false);
+    report({ problem: { kind: "certificate", detail: String(error) } });
+  });
+}
+
+function guardKeyboard(wc, { isShown, mainContents, onChord, platform }) {
+  const focusMain = () => {
+    const main = mainContents();
+    if (main && !main.isDestroyed()) main.focus();
+  };
+  // WHY (spike U1c): a hidden view whose page calls focus() takes the keyboard anyway.
+  wc.on("focus", () => { if (!isShown()) focusMain(); });
+  wc.on("before-input-event", (event, input) => {
+    const chord = chordOf(input, platform);
+    if (!chord) return;
+    event.preventDefault();
+    focusMain();
+    onChord(chord);
+  });
+}
+
+function trackState(wc, { report, onCrash }) {
+  wc.on("did-start-loading", () => report({ loading: true, problem: null }));
+  wc.on("did-stop-loading", () => report({ loading: false }));
+  wc.on("did-navigate", () => report({ url: wc.getURL() }));
+  wc.on("did-navigate-in-page", (_event, _url, isMainFrame) => { if (isMainFrame) report({ url: wc.getURL() }); });
+  wc.on("page-title-updated", () => report({ title: wc.getTitle() }));
+  wc.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
+    if (isMainFrame && code !== ABORTED) report({ problem: { kind: "failed", detail: String(description) } });
+  });
+  wc.on("render-process-gone", (_event, details) => {
+    report({ problem: { kind: "crashed", detail: String(details && details.reason) } });
+    onCrash();
+  });
+}
+
+/** Every guard on a fresh view's webContents; the hooks are the tab's, so this file holds no state. */
+function guardView(wc, hooks) {
+  guardNavigation(wc, hooks);
+  guardKeyboard(wc, hooks);
+  trackState(wc, hooks);
+}
+
+module.exports = { guardView, moveAllowed, chordOf };
