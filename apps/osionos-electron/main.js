@@ -71,7 +71,7 @@ if (documentsPath) app.setPath("documents", documentsPath);
 // The packaged router (build.sh --files), else one next to a dev checkout; absent → no databases.
 const routerBinary = () => [process.resourcesPath, __dirname].filter(Boolean)
   .map((dir) => path.join(dir, "router-runtime", process.platform === "win32" ? "data-plane-router.exe" : "data-plane-router")).find(existsSync) ?? null;
-const { confirmAttach, confirmProvider, confirmConnect, confirmSystem, confirmRoutes, confirmKey } = require("./desktop-confirms").createConfirms({ dialog, window: () => mainWindow });
+const { confirmAttach, confirmProvider, confirmConnect, confirmComposio, confirmComposioRun, confirmSystem, confirmRoutes, confirmKey } = require("./desktop-confirms").createConfirms({ dialog, window: () => mainWindow });
 const EDITION = editionOf({ isFiles: IS_FILES, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
 let filesEdition = null, stopFolderGuard = null, filesHost = null, mountsWindow = null;
 const appHome = () => (filesEdition ? filesEdition.homeUrl() : "app://osionos/index.html");
@@ -243,7 +243,7 @@ app.whenReady().then(async () => {
   }
   if (IS_FILES) {
     try {
-      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider, startPiecesHost: require("./desktop-pieces").piecesHostStarter(utilityProcess, app.getPath("userData")), confirmConnect, confirmSystem, confirmTrashFolder: (q) => askOver(dialog, mainWindow && !mainWindow.isDestroyed() ? mainWindow : null, trashFolderBox(q)), folderDialogs: require("./desktop-folder-dialogs").folderDialogs({ dialog, window: () => mainWindow, inOneBox: (show) => filesEdition.inOneBox(show) }), machine: { confirmRoutes, confirmKey, isFocused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) } });
+      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider, startPiecesHost: require("./desktop-pieces").piecesHostStarter(utilityProcess, app.getPath("userData")), confirmConnect, composio: { confirm: confirmComposio, confirmRun: confirmComposioRun, openExternal: (u) => shell.openExternal(u) }, confirmSystem, confirmTrashFolder: (q) => askOver(dialog, mainWindow && !mainWindow.isDestroyed() ? mainWindow : null, trashFolderBox(q)), folderDialogs: require("./desktop-folder-dialogs").folderDialogs({ dialog, window: () => mainWindow, inOneBox: (show) => filesEdition.inOneBox(show) }), machine: { confirmRoutes, confirmKey, isFocused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) } });
     } catch (e) { dialog.showErrorBox("ASAP could not open its workspace folders", e && e.message ? e.message : String(e)); app.exit(1); return; }
     if (filesEdition.machines) watchMachines({ machines: filesEdition.machines, powerMonitor, app });
     filesEdition.watchPages((change) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("asap:pages-changed", change); });

@@ -7,6 +7,8 @@ import { databaseRoutes } from "./localDatabases.mjs";
 import { systemRoutes } from "./localSystems.mjs";
 import { aiRoutes } from "./localAi.mjs";
 import { integrationRoutes } from "./integrations.mjs";
+import { composioRoutes } from "./composio.mjs";
+import { readBounded } from "./boundedRead.mjs";
 import { liveViewRoutes } from "./liveViews.mjs";
 import seal from "../desktop-seal.js";
 
@@ -19,16 +21,8 @@ const json = (status, body) => new Response(JSON.stringify(body), { status, head
 // buffered whole first.
 async function bodyOf(request, max = MAX_BODY) {
   if (Number(request.headers.get("content-length") || 0) > max) throw new ApiError(413, { error: "too_large" });
-  const chunks = [];
-  let size = 0;
-  if (request.body) {
-    for await (const chunk of request.body) {
-      size += chunk.byteLength;
-      if (size > max) { await request.body.cancel().catch(() => {}); throw new ApiError(413, { error: "too_large" }); }
-      chunks.push(chunk);
-    }
-  }
-  const text = Buffer.concat(chunks).toString("utf8");
+  const text = await readBounded(request.body, max);
+  if (text === null) throw new ApiError(413, { error: "too_large" });
   if (!text) return {};
   try { return JSON.parse(text); } catch { throw new ApiError(400, { error: "invalid_json" }); }
 }
@@ -73,10 +67,11 @@ const patternOf = (route) => new RegExp(`^${route.replace(/:[^/]+/g, "([^/]+)")}
 // dataFacade.mjs); absent where no router ships, and then /api/databases is not served.
 // ai: { provider } from aiProvider.mjs (ADR 0094); absent, /api/ai/local/* is not served.
 // integrations: integrations.mjs (connected apps); absent, /api/integrations/* is not served.
+// composio: composio.mjs (the owner's Composio key); absent, /api/integrations/composio* is not served.
 // systems: the store desktop-systems.js makes (Systems & data P1); served only beside databases.
 // machines: the machine registry (machineRegistry.mjs); h6Machines needs it and stays off on Windows
 // until a Windows-runner test passes against a loopback sshd (ruling machines-ssh MS27).
-export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, integrations = null, systems = null, machines = null, platform = process.platform, viewsFile = null, whenReady = async () => {} }) {
+export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, integrations = null, composio = null, systems = null, machines = null, platform = process.platform, viewsFile = null, whenReady = async () => {} }) {
   const withSystems = Boolean(databases && systems);
   const withMachines = Boolean(withSystems && machines && platform !== "win32");
   function storeOf(workspaceId) {
@@ -105,7 +100,7 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
     "POST /api/auth/bridge/logout": (req) => { session.logout(req.headers.get("authorization")); return new Response(null, { status: 204 }); },
     "POST /api/auth/login": () => json(403, { error: "local_owner_only" }),
     "POST /api/auth/register": () => json(403, { error: "local_owner_only" }),
-    "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: Boolean(databases), aiLocal: Boolean(ai), ...(integrations ? { integrations: true } : {}), ...(withSystems ? { h6Systems: true } : {}), ...(withMachines ? { h6Machines: true } : {}) } }),
+    "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: Boolean(databases), aiLocal: Boolean(ai), ...(integrations ? { integrations: true } : {}), ...(composio ? { composio: true } : {}), ...(withSystems ? { h6Systems: true } : {}), ...(withMachines ? { h6Machines: true } : {}) } }),
   };
 
   const lockedRoutes = {
@@ -116,6 +111,7 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
     ...lockedRoutes,
     ...(ai ? aiRoutes({ ...ai, readBody: bodyOf }) : {}),
     ...(integrations ? integrationRoutes({ integrations, readBody: bodyOf }) : {}),
+    ...(composio ? composioRoutes({ composio, readBody: bodyOf }) : {}),
   };
   const signedIn = {
     "GET /api/workspaces": () => json(200, registry.list()),

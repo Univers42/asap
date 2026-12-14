@@ -37,6 +37,18 @@ function createConfirms({ dialog, window = () => null }) {
       message: `Connect ${app}?`,
       detail: `${checks ? `ASAP will check the key with ${app} now, then keep` : "ASAP keeps"} it on this computer. It is sent only to ${app}'s own service, when you run one of its actions.`,
     }),
+    // The owner's own Composio key (integrations ruling IN29): what leaves this computer once it is kept.
+    confirmComposio: () => yes(dialog, onWindow, {
+      buttons: ["Cancel", "Use Composio"], title: "Connect Composio",
+      message: "Use your Composio key in ASAP?",
+      detail: "The apps you sign in to through Composio keep their logins on Composio's cloud, not on this computer. Composio sees what each action sends and what it answers, and Composio's own terms and data use apply. ASAP keeps the key on this computer and sends it only to Composio.",
+    }),
+    // One Composio tool run (security review C1): the page names the tool, only this box lets it go.
+    confirmComposioRun: ({ tool, app, fields }) => yes(dialog, onWindow, {
+      buttons: ["Cancel", "Run"], title: "Run an app's tool",
+      message: `Run ${tool}?`,
+      detail: `Composio will run it with your ${app} login${fields.length ? `, with: ${fields.join(", ")}` : ""}. What it changes in ${app} cannot be undone from ASAP.`,
+    }),
     // A system named by the page (ruling systems-p1 S1): the name and host the owner is about to store.
     confirmSystem: ({ label, host }) => yes(dialog, onWindow, {
       buttons: ["Cancel", "Save system"], title: "Save a system",

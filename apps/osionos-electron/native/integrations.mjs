@@ -92,7 +92,7 @@ export function createPiecesHost({ startHost, limits = LIMITS, now = Date.now })
 // escaped, URL-encoded or base64 (security review finding 3), has it replaced before the page sees it.
 // Caveat: a key split across fields, or base64 of the key inside longer text at another byte
 // alignment, is not seen; the host's action allowlist is what keeps the key from such answers.
-function scrubbed(value, secret) {
+export function scrubbed(value, secret) {
   let text = JSON.stringify(value ?? null);
   if (!secret) return text;
   const base64 = Buffer.from(secret).toString("base64");

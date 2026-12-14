@@ -101,7 +101,8 @@ function openAfterWindow({ win, openDatabases, onUnlocked = () => {}, delayMs = 
 // whether the window may open a box now, and createMachineLink's extra options (machines-ssh MS14).
 // startPiecesHost({onMessage, onExit}) => {post, kill} forks pieces-host.js; null serves no connected apps.
 // confirmConnect({app, verified}) => Promise<boolean> is the owner's yes to keep an app's key.
-async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, routerBinary = null, router = null, safeStorage = null, confirmAttach = async () => false, confirmProvider = async () => false, startPiecesHost = null, confirmConnect = async () => false, confirmSystem = async () => false, confirmTrashFolder = async () => false, folderDialogs = {}, machine = {}, platform = process.platform }) {
+// composio { confirm, openExternal }: the owner's yes to Composio's disclosure, and the browser for its sign-in pages.
+async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, routerBinary = null, router = null, safeStorage = null, confirmAttach = async () => false, confirmProvider = async () => false, startPiecesHost = null, confirmConnect = async () => false, composio = null, confirmSystem = async () => false, confirmTrashFolder = async () => false, folderDialogs = {}, machine = {}, platform = process.platform }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const codec = await load(path.join(".generated", "omdCodec.mjs"));
   const { openRegistry } = await load("localWorkspaces.mjs");
@@ -123,8 +124,9 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
   const { createPiecesHost, createIntegrations } = await load("integrations.mjs");
   const piecesHost = startPiecesHost ? createPiecesHost({ startHost: startPiecesHost }) : null;
   const integrations = piecesHost && createIntegrations({ file: path.join(userDataDir, "files-edition", "integrations.json"), files: sealedFiles(safeStorage), host: piecesHost, confirm: confirmConnect });
+  const composioApi = composio && (await load("composio.mjs")).createComposio({ file: path.join(userDataDir, "files-edition", "composio.json"), files: sealedFiles(safeStorage), ...composio });
   return {
-    localApi: createLocalApi({ session, registry, databases, serve, ai: { provider }, integrations, systems, machines, platform, viewsFile: path.join(userDataDir, "files-edition", "live-views.json"), whenReady: () => ready }),
+    localApi: createLocalApi({ session, registry, databases, serve, ai: { provider }, integrations, composio: composioApi, systems, machines, platform, viewsFile: path.join(userDataDir, "files-edition", "live-views.json"), whenReady: () => ready }),
     databases,
     machines,
     systems,
