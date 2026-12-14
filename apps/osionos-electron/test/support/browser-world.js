@@ -5,7 +5,7 @@ const { createBrowserTabs } = require("../../desktop-browser");
 const { fakeSession, fakeViewClass, fakeWindow } = require("./fake-browser");
 const { createFakeClock } = require("./fake-clock");
 
-function world({ proxy } = {}) {
+function world({ proxy, resolveHost = async () => ({ endpoints: [] }), networkInterfaces = () => ({}), app = null } = {}) {
   const ses = fakeSession(proxy);
   const asked = [];
   const win = fakeWindow();
@@ -16,7 +16,7 @@ function world({ proxy } = {}) {
     mainWindow: () => win,
     session: { fromPartition: (name) => { asked.push(name); return ses; } },
     shell: { openExternal: (url) => opened.push(url) },
-    View, now: clock.now, timers: clock, resolveHost: async () => ({ endpoints: [] }), platform: "linux",
+    View, now: clock.now, timers: clock, resolveHost, networkInterfaces, app, platform: "linux",
   });
   tabs.attach(win);
   const states = () => win.webContents.sent.filter((m) => m.channel === "browser:state").map((m) => m.payload);

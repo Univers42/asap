@@ -5,14 +5,16 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { guardView, moveAllowed, chordOf } = require("../desktop-browser-view");
+const { isOwnNetworkHost } = require("../desktop-browser-url");
 const { fakeContents, fakeEvent } = require("./support/fake-browser");
 
-function guarded({ from = "https://example.com/", shown = false, platform = "linux" } = {}) {
+function guarded({ from = "https://example.com/", shown = false, platform = "linux", isOwnNetwork = isOwnNetworkHost } = {}) {
   const wc = fakeContents();
   const main = fakeContents();
   const seen = { loads: [], patches: [], chords: [], crashes: 0 };
   guardView(wc, {
     chainUrl: () => from,
+    isOwnNetwork,
     load: (url) => { seen.loads.push(url); return true; },
     report: (patch) => seen.patches.push(patch),
     isShown: () => shown,
@@ -44,8 +46,15 @@ describe("moveAllowed (BM2)", () => {
     ["https://example.com/", "javascript:alert(1)", false],
   ];
   for (const [from, to, expected] of cases) {
-    it(`${from} -> ${to} is ${expected ? "allowed" : "refused"}`, () => assert.equal(moveAllowed(from, to), expected));
+    it(`${from} -> ${to} is ${expected ? "allowed" : "refused"}`, () => assert.equal(moveAllowed(from, to, isOwnNetworkHost), expected));
   }
+
+  it("judges both ends by the predicate it is given", () => {
+    const owned = (host) => host === "nas.example" || isOwnNetworkHost(host);
+    assert.equal(moveAllowed("http://nas.example/", "http://192.168.1.1/", owned), true);
+    assert.equal(moveAllowed("https://example.com/", "http://nas.example/", owned), false);
+    assert.equal(moveAllowed("http://nas.example/", "http://192.168.1.1/", isOwnNetworkHost), false);
+  });
 });
 
 describe("guardView", () => {
@@ -85,6 +94,13 @@ describe("guardView", () => {
     assert.deepEqual(lastProblem(seen), { kind: "blocked", detail: "private-address" });
     const fromLan = guarded({ from: "http://192.168.1.1/" });
     assert.equal(navigate(fromLan.wc, "will-navigate", "http://192.168.1.2/"), false);
+  });
+
+  it("judges navigation by the tab's own-network predicate, not the literal alone (BM2)", () => {
+    const fromOwned = guarded({ from: "http://nas.example/", isOwnNetwork: (host) => host === "nas.example" || isOwnNetworkHost(host) });
+    assert.equal(navigate(fromOwned.wc, "will-navigate", "http://192.168.1.1/"), false);
+    const toOwned = guarded({ isOwnNetwork: (host) => host === "nas.example" || isOwnNetworkHost(host) });
+    assert.equal(navigate(toOwned.wc, "will-navigate", "http://nas.example/"), true);
   });
 
   it("refuses every certificate error and says so (BD15)", () => {

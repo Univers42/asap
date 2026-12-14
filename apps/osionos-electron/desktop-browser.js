@@ -4,7 +4,9 @@
 // electron pieces are passed in, so the unit tests run where electron is not installed.
 
 const { readAddress, isBrowsableUrl, fillSearchTemplate } = require("./desktop-browser-url");
-const { openPartition } = require("./desktop-browser-partition");
+const os = require("node:os");
+const { openPartition, PARTITION } = require("./desktop-browser-partition");
+const { createOwnNetwork } = require("./desktop-browser-network");
 const { guardView } = require("./desktop-browser-view");
 const { viewBounds } = require("./desktop-view-bounds");
 const { HARDENED_EDITIONS } = require("./desktop-guards");
@@ -51,8 +53,13 @@ function stateOf(tab) {
   };
 }
 
-function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date.now, timers = globalThis, resolveHost = null, platform = process.platform }) {
+function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date.now, timers = globalThis, resolveHost = null, networkInterfaces = os.networkInterfaces, platform = process.platform }) {
   const tabs = new Map();
+  const network = createOwnNetwork({
+    resolveHost: resolveHost || ((host) => session.fromPartition(PARTITION).resolveHost(host)),
+    networkInterfaces,
+    now,
+  });
   let partition = null;
   let browserSession = null;
   const win = () => {
@@ -73,7 +80,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   const ensurePartition = () => {
     partition = partition || openPartition({
       session,
-      resolveHost,
+      network,
       onProblem: (contents, problem) => { const tab = tabOf(contents); if (tab) report(tab, { problem }); },
     }).then((ses) => { browserSession = ses; return ses; }, (error) => { partition = null; throw error; });
     return partition;
@@ -125,6 +132,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     tab.lastShown = now();
     guardView(tab.view.webContents, {
       chainUrl: () => tab.chainUrl,
+      isOwnNetwork: network.isOwnNetwork,
       load: (url) => load(tab, url),
       report: (patch) => report(tab, patch),
       isShown: () => tab.shown,
@@ -151,6 +159,9 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     const tab = tabs.get(tabId) || { id: tabId, view: null, url: "", chainUrl: "", title: "", loading: false, problem: null, shown: false, lastShown: 0, idle: null };
     tabs.set(tabId, tab);
     if (!tab.view) build(tab, w, ses);
+    // Only the owner's own open or search reaches here, so only their names gain the LAN; a page's
+    // window.open and a redirect go through load alone and never do.
+    await network.addOwnerHost(new URL(url).hostname);
     return load(tab, url) ? { ok: true, url } : OFF;
   }
 

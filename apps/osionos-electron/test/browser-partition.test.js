@@ -5,17 +5,28 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { openPartition, PARTITION } = require("../desktop-browser-partition");
+const { createOwnNetwork } = require("../desktop-browser-network");
 const { fakeSession } = require("./support/fake-browser");
 
-async function open({ proxy, resolveHost = async () => ({ endpoints: [] }), problems = [] } = {}) {
+// This machine sits on 203.0.113.0/24, a range no private-address rule knows.
+const interfaces = () => ({ eth0: [{ cidr: "203.0.113.5/24" }] });
+
+async function open({ proxy, resolveHost = async () => ({ endpoints: [] }), problems = [], ownerHosts = [] } = {}) {
   const ses = fakeSession(proxy);
   const asked = [];
   const session = { fromPartition: (name) => { asked.push(name); return ses; } };
-  const got = await openPartition({ session, resolveHost, onProblem: (contents, problem) => problems.push({ contents, problem }) });
+  const network = createOwnNetwork({ resolveHost, networkInterfaces: interfaces });
+  for (const host of ownerHosts) await network.addOwnerHost(host);
+  const got = await openPartition({ session, network, onProblem: (contents, problem) => problems.push({ contents, problem }) });
   return { ses, got, asked };
 }
 
 const decide = (ses, details) => new Promise((resolve) => ses.handlers.beforeRequest(details, resolve));
+const answer = (ses, details) => {
+  let got = "no answer";
+  ses.handlers.headersReceived(details, (response) => { got = response; });
+  return got;
+};
 const frame = (url, top = url) => ({ url, top: { url: top } });
 const sub = (url, page, top) => ({ url, resourceType: "xhr", frame: page === null ? null : frame(page, top) });
 
@@ -69,8 +80,9 @@ describe("openPartition", () => {
   });
 });
 
+const dns = { "rebind.example": ["10.0.0.5"], "both.example": ["93.184.216.34", "127.0.0.1"], "example.com": ["93.184.216.34"], "v6.example": ["::1"], "nas.example": ["10.0.0.5"], "inprefix.example": ["203.0.113.9"] };
+
 describe("the public-to-private request filter (BM1)", () => {
-  const dns = { "rebind.example": ["10.0.0.5"], "both.example": ["93.184.216.34", "127.0.0.1"], "example.com": ["93.184.216.34"], "v6.example": ["::1"] };
   const resolveHost = async (host) => {
     if (host === "broken.example") throw new Error("ENOTFOUND");
     return { endpoints: (dns[host] || []).map((address) => ({ address })) };
@@ -88,13 +100,21 @@ describe("the public-to-private request filter (BM1)", () => {
     ["a private page to the LAN", sub("http://192.168.1.1/api", "http://192.168.1.1/"), false],
     ["a .lan page to its own name", sub("http://nas.lan/api", "http://nas.lan/"), false],
     ["a public page to a public name", sub("https://example.com/a.js", "https://evil.example/"), false],
-    ["a failed resolution", sub("https://broken.example/", "https://evil.example/"), false],
-    ["the main frame (the navigation handlers judge it)", { url: "http://127.0.0.1/", resourceType: "mainFrame", frame: null }, false],
+    ["a failed resolution (fails closed)", sub("https://broken.example/", "https://evil.example/"), true],
+    ["a public page to this machine's own prefix", sub("http://203.0.113.9/", "https://evil.example/"), true],
+    ["a public page to a name resolving into this machine's prefix", sub("http://inprefix.example/", "https://evil.example/"), true],
+    ["a page in this machine's prefix to its neighbour", sub("http://203.0.113.9/api", "http://203.0.113.7/"), false],
+    ["a public page to a name the owner opened", sub("http://nas.example/", "https://evil.example/"), true],
+    ["a page the owner opened to the LAN", sub("http://10.0.0.9/api", "http://nas.example/"), false],
+    ["a main frame to a private literal (own network by name)", { url: "http://127.0.0.1/", resourceType: "mainFrame", frame: null }, false],
+    ["a main frame to a public name", { url: "https://example.com/", resourceType: "mainFrame", frame: null }, false],
+    ["a main frame to a public name resolving private", { url: "http://rebind.example/", resourceType: "mainFrame", frame: null }, true],
+    ["a main frame to a name the owner opened", { url: "http://nas.example/", resourceType: "mainFrame", frame: null }, false],
     ["a non-network scheme", sub("data:text/plain,x", "https://evil.example/"), false],
   ];
   for (const [name, details, cancel] of cases) {
     it(`${cancel ? "cancels" : "lets through"} ${name}`, async () => {
-      const { ses } = await open({ resolveHost });
+      const { ses } = await open({ resolveHost, ownerHosts: ["nas.example"] });
       assert.deepEqual(await decide(ses, details), { cancel });
     });
   }
@@ -103,5 +123,52 @@ describe("the public-to-private request filter (BM1)", () => {
     const { ses } = await open({ resolveHost });
     const details = { url: "http://10.0.0.1/", resourceType: "image", frame: { get url() { throw new Error("destroyed"); } } };
     assert.deepEqual(await decide(ses, details), { cancel: true });
+  });
+});
+
+describe("the main-frame refusal (BM1)", () => {
+  const resolveHost = async (host) => ({ endpoints: (dns[host] || []).map((address) => ({ address })) });
+
+  it("reports a cancelled main frame as a blocked private address", async () => {
+    const problems = [];
+    const { ses } = await open({ resolveHost, problems });
+    const webContents = { id: 3 };
+    assert.deepEqual(await decide(ses, { url: "http://rebind.example/", resourceType: "mainFrame", webContents }), { cancel: true });
+    assert.deepEqual(problems, [{ contents: webContents, problem: { kind: "blocked", detail: "private-address" } }]);
+  });
+
+  it("reports nothing when a subresource is cancelled", async () => {
+    const problems = [];
+    const { ses } = await open({ resolveHost, problems });
+    await decide(ses, { ...sub("http://10.0.0.1/", "https://evil.example/"), webContents: { id: 3 } });
+    assert.deepEqual(problems, []);
+  });
+});
+
+describe("the response filter on the connected address (BM1)", () => {
+  const response = (fields) => ({ resourceType: "xhr", frame: frame("https://evil.example/"), ...fields });
+  const cases = [
+    ["a public page whose public name connected to a private ip", response({ url: "https://example.com/", ip: "10.0.0.5" }), true],
+    ["a public page whose name connected inside this machine's prefix", response({ url: "https://example.com/", ip: "203.0.113.9" }), true],
+    ["a public page whose name connected to ::1", response({ url: "https://example.com/", ip: "::1" }), true],
+    ["a public page connected to a public ip", response({ url: "https://example.com/", ip: "93.184.216.34" }), false],
+    ["a response without an ip", response({ url: "https://example.com/" }), false],
+    ["a request to a name the owner opened", response({ url: "http://nas.example/", ip: "10.0.0.5" }), false],
+    ["a request from a page on the owner's network", response({ url: "https://example.com/", ip: "10.0.0.5", frame: frame("http://nas.lan/") }), false],
+  ];
+  for (const [name, details, cancel] of cases) {
+    it(`${cancel ? "withholds" : "passes"} ${name}`, async () => {
+      const resolveHost = async (host) => ({ endpoints: (dns[host] || []).map((address) => ({ address })) });
+      const { ses } = await open({ resolveHost, ownerHosts: ["nas.example"] });
+      assert.deepEqual(answer(ses, details), cancel ? { cancel: true } : {});
+    });
+  }
+
+  it("reports a withheld main frame as a blocked private address", async () => {
+    const problems = [];
+    const { ses } = await open({ problems });
+    const webContents = { id: 4 };
+    assert.deepEqual(answer(ses, { url: "https://example.com/", ip: "192.168.1.1", resourceType: "mainFrame", frame: null, webContents }), { cancel: true });
+    assert.deepEqual(problems, [{ contents: webContents, problem: { kind: "blocked", detail: "private-address" } }]);
   });
 });

@@ -114,6 +114,26 @@ function isPrivateAddress(hostOrIp) {
   return false;
 }
 
+// An address as its bits, one string of "0"/"1"; null for a name. The family is the length (32 or 128).
+function addressBits(hostOrIp) {
+  const host = canonicalHost(hostOrIp);
+  if (!host) return null;
+  if (host.startsWith("[")) return ipv6Words(host).map((w) => w.toString(2).padStart(16, "0")).join("");
+  if (!IPV4_TEXT.test(host)) return null;
+  return host.split(".").map((o) => Number(o).toString(2).padStart(8, "0")).join("");
+}
+
+// Whether an address sits inside a prefix such as os.networkInterfaces() reports ("192.168.1.5/24").
+// A /0 would hold the whole internet, so it never counts.
+function isInPrefix(hostOrIp, cidr) {
+  const match = typeof cidr === "string" ? /^(.+)\/(\d{1,3})$/u.exec(cidr) : null;
+  const bits = addressBits(hostOrIp);
+  const prefix = match ? addressBits(match[1]) : null;
+  const length = match ? Number(match[2]) : 0;
+  if (!bits || !prefix || bits.length !== prefix.length || length < 1 || length > bits.length) return false;
+  return bits.slice(0, length) === prefix.slice(0, length);
+}
+
 // The owner's own network: a private literal, or a name under a suffix no public registry hands out,
 // so a page there is judged by where it is rather than by what its name resolves to.
 function isOwnNetworkHost(hostOrIp) {
@@ -142,4 +162,4 @@ function fillSearchTemplate(template, query) {
   return isSafeSearchUrl(filled) && filled.href.length <= MAX_URL ? filled.href : null;
 }
 
-module.exports = { readAddress, normalizeBrowserUrl, isBrowsableUrl, isPrivateAddress, isOwnNetworkHost, isSearchTemplate, fillSearchTemplate, MAX_URL };
+module.exports = { readAddress, normalizeBrowserUrl, isBrowsableUrl, isPrivateAddress, isOwnNetworkHost, isInPrefix, isSearchTemplate, fillSearchTemplate, MAX_URL };

@@ -14,7 +14,10 @@ function fakeSession(proxy = "DIRECT") {
     on: (name, fn) => { ses.events[name] = fn; },
     resolveProxy: async () => proxy,
     setProxy: async (config) => { ses.proxies.push(config); },
-    webRequest: { onBeforeRequest: (fn) => { ses.handlers.beforeRequest = fn; } },
+    webRequest: {
+      onBeforeRequest: (fn) => { ses.handlers.beforeRequest = fn; },
+      onHeadersReceived: (fn) => { ses.handlers.headersReceived = fn; },
+    },
   };
   return ses;
 }

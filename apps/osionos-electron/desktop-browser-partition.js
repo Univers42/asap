@@ -2,7 +2,6 @@
 // The web tab's partition (ADR 0109): made on the first open, never at start (WM1), and hardened
 // before its first request. electron's session module is passed in; this file never loads electron.
 
-const { isPrivateAddress, isOwnNetworkHost } = require("./desktop-browser-url");
 const { applyProxyBypass } = require("./desktop-proxy");
 
 const PARTITION = "persist:osionos-browser";
@@ -37,26 +36,40 @@ function askerUrls(details) {
   }
 }
 
-const isOwnNetworkPage = (url) => isOwnNetworkHost(networkHostOf(url));
+const PRIVATE_ADDRESS = { kind: "blocked", detail: "private-address" };
 
-// BM1. Caveat: the name is resolved here and Chromium resolves it again to connect; an answer that
-// changes in between (DNS rebinding with a zero TTL) gets one request through. WebRTC and
-// WebTransport never pass webRequest, so this filter does not see them. A failed lookup lets the
-// request go: Chromium's own lookup then fails the same way.
-function privateRequestFilter(resolveHost) {
-  const resolvesPrivate = async (host) => {
-    try {
-      const resolved = await resolveHost(host);
-      return (resolved && resolved.endpoints || []).some((endpoint) => isPrivateAddress(endpoint.address));
-    } catch {
-      return false;
-    }
-  };
+// BM1, judged by the one own-network predicate (desktop-browser-network.js). Caveat: the name is
+// resolved here and Chromium resolves it again to connect; an answer that changes in between (DNS
+// rebinding with a zero TTL) gets one request out, and the response filter below withholds only its
+// answer. A failed lookup fails closed, so a mistyped public name reads as a blocked private address.
+// WebRTC's non-proxied UDP is off (desktop-browser-view.js), but TURN over TCP to a server the page
+// names, and WebTransport, never pass webRequest.
+function privateRequestFilter(network, onProblem) {
+  const fromOwnNetwork = (details) => askerUrls(details).every((url) => network.isOwnNetwork(networkHostOf(url)));
   return async (details) => {
-    if (details.resourceType === "mainFrame") return false;
     const host = networkHostOf(details.url);
-    if (host === null || askerUrls(details).every(isOwnNetworkPage)) return false;
-    return isOwnNetworkHost(host) || resolvesPrivate(host);
+    if (host === null) return false;
+    if (details.resourceType === "mainFrame") {
+      if (network.isOwnNetwork(host)) return false;
+      const cancel = await network.isPrivateTarget(host);
+      if (cancel) onProblem(details.webContents, PRIVATE_ADDRESS);
+      return cancel;
+    }
+    return !fromOwnNetwork(details) && network.isPrivateTarget(host);
+  };
+}
+
+// Caveat: by the time headers arrive the request was already sent to whatever address Chromium
+// connected to; this withholds only the response. Without details.ip (absent from Electron's
+// typings, cached or proxied responses) it does nothing.
+function privateResponseFilter(network, onProblem) {
+  return (details) => {
+    const host = networkHostOf(details.url);
+    if (!details.ip || host === null || !network.isPrivateIp(details.ip) || network.isOwnNetwork(host)) return false;
+    const isMainFrame = details.resourceType === "mainFrame";
+    if (!isMainFrame && askerUrls(details).every((url) => network.isOwnNetwork(networkHostOf(url)))) return false;
+    if (isMainFrame) onProblem(details.webContents, PRIVATE_ADDRESS);
+    return true;
   };
 }
 
@@ -72,13 +85,19 @@ function refuseEverything(ses, onProblem) {
 }
 
 /** The hardened partition, once its proxy rule is in place. Rejects when the proxy step fails. */
-async function openPartition({ session, resolveHost, onProblem }) {
+async function openPartition({ session, network, onProblem }) {
   const ses = session.fromPartition(PARTITION);
   refuseEverything(ses, onProblem);
-  const cancels = privateRequestFilter(resolveHost || ((host) => ses.resolveHost(host)));
-  // An unexpected throw cancels: the filter fails closed.
+  const cancels = privateRequestFilter(network, onProblem);
+  // An unexpected throw cancels: both filters fail closed.
   ses.webRequest.onBeforeRequest((details, callback) => {
     cancels(details).then((cancel) => callback({ cancel }), () => callback({ cancel: true }));
+  });
+  const withholds = privateResponseFilter(network, onProblem);
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    let cancel = true;
+    try { cancel = withholds(details); } catch { /* fail closed: cancel stays true */ }
+    callback(cancel ? { cancel: true } : {});
   });
   await applyProxyBypass(ses, OWN_NETWORK_BYPASS);
   return ses;

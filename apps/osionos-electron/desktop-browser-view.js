@@ -3,7 +3,7 @@
 // app's own pages and skip this view, so everything a browsed page can try to leave by is
 // answered here: window.open, every navigation and redirect, certificates, webviews, focus.
 
-const { isBrowsableUrl, isOwnNetworkHost } = require("./desktop-browser-url");
+const { isBrowsableUrl } = require("./desktop-browser-url");
 
 // about:srcdoc and data: frames have no origin of their own to reach the owner's network with,
 // and BM1 still filters each request such a frame makes.
@@ -22,12 +22,12 @@ const hostOf = (url) => {
   }
 };
 
-// BM2. Judged by literal or reserved suffix, never by resolution: the navigation events are
-// synchronous. Caveat: a public name that resolves to a private address passes here; BM1 then
-// cancels every subresource that page asks of the owner's network.
-function moveAllowed(from, to) {
+// BM2, by the partition's own-network predicate (desktop-browser-network.js), never by resolution:
+// the navigation events are synchronous. Caveat: a public name that resolves to a private address
+// passes here; BM1 then cancels that main frame and every subresource it asks of the LAN.
+function moveAllowed(from, to, isOwnNetwork) {
   if (!isBrowsableUrl(to)) return false;
-  return isOwnNetworkHost(hostOf(from)) || !isOwnNetworkHost(hostOf(to));
+  return isOwnNetwork(hostOf(from)) || !isOwnNetwork(hostOf(to));
 }
 
 const subframeAllowed = (url) => isBrowsableUrl(url) || INERT_FRAME.test(url);
@@ -41,15 +41,15 @@ function chordOf(input, platform) {
 
 const refusal = (url) => ({ kind: "blocked", detail: isBrowsableUrl(url) ? "private-address" : "scheme" });
 
-function guardNavigation(wc, { chainUrl, load, report }) {
+function guardNavigation(wc, { chainUrl, isOwnNetwork, load, report }) {
   const judge = (event) => {
-    const allowed = event.isMainFrame === false ? subframeAllowed(event.url) : moveAllowed(chainUrl(), event.url);
+    const allowed = event.isMainFrame === false ? subframeAllowed(event.url) : moveAllowed(chainUrl(), event.url, isOwnNetwork);
     if (allowed) return;
     event.preventDefault();
     if (event.isMainFrame !== false) report({ problem: refusal(event.url) });
   };
   wc.setWindowOpenHandler(({ url }) => {
-    if (moveAllowed(chainUrl(), url)) load(url);
+    if (moveAllowed(chainUrl(), url, isOwnNetwork)) load(url);
     return { action: "deny" };
   });
   wc.on("will-navigate", judge);
