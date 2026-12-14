@@ -21,14 +21,14 @@ async function open(t, extra = {}) {
   return { store, file, dir };
 }
 
-test("a machine folder is stored read-only and listed by its machine with a label only (MS18, MS23)", async (t) => {
+test("a machine folder is stored editable (no readOnly field) and listed by its machine with a label only (MS18, MS23)", async (t) => {
   const { store, file } = await open(t);
   const added = await store.add({ machine: A, path: "/home/zz-probe-user/code", label: "~/code" });
   assert.match(added.id, /^[a-f0-9]{16}$/);
   assert.deepEqual(added, { id: added.id, label: "~/code" });
   assert.deepEqual(store.list(A), [{ id: added.id, label: "~/code" }]);
   assert.deepEqual(store.list(B), []);
-  assert.deepEqual(store.find(added.id), { id: added.id, machine: A, path: "/home/zz-probe-user/code", label: "~/code", allowEdits: false });
+  assert.deepEqual(store.find(added.id), { id: added.id, machine: A, path: "/home/zz-probe-user/code", label: "~/code" });
   assert.equal(store.has(added.id), true);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ["machine-folders.json"], "temp then rename leaves no temp file");
@@ -152,15 +152,40 @@ test("a refused read is not kept: the next op reads the file again (P1)", async 
   assert.equal(spy.reads, 2);
 });
 
-test("MW18: the owner's yes is stored in the sealed file, survives a reopen and can be taken back; the list still shows a label only", async (t) => {
+test("MW18, MW35: the owner's read-only choice is stored in the sealed file, survives a reopen and can be taken back; the list still shows a label only", async (t) => {
   const { store, file } = await open(t);
   const added = await store.add({ machine: A, path: "/srv/w", label: "w" });
-  assert.equal(await store.setAllowEdits(added.id, true), true);
-  assert.equal(store.find(added.id).allowEdits, true);
+  assert.equal(await store.setAllowEdits(added.id, false), true);
+  assert.equal(store.find(added.id).readOnly, true);
   assert.deepEqual(store.list(A), [{ id: added.id, label: "w" }]);
   const { openMachineRoots } = await import("../native/machineRoots.mjs");
-  assert.equal(openMachineRoots({ file, files: sealedFiles(null) }).find(added.id).allowEdits, true);
-  assert.equal(await store.setAllowEdits(added.id, false), true);
-  assert.equal(store.find(added.id).allowEdits, false);
+  assert.equal(openMachineRoots({ file, files: sealedFiles(null) }).find(added.id).readOnly, true);
+  assert.equal(await store.setAllowEdits(added.id, true), true);
+  assert.deepEqual(store.find(added.id), { id: added.id, machine: A, path: "/srv/w", label: "w" });
   assert.equal(await store.setAllowEdits("ffffffffffffffff", true), false);
+});
+
+test("MW37: a folder the server refuses is added read-only with its reason, and allowing edits drops both", async (t) => {
+  const { store } = await open(t);
+  const added = await store.add({ machine: A, path: "/srv/r", label: "r", readOnly: true, why: "server-read-only" });
+  assert.deepEqual(store.find(added.id), { id: added.id, machine: A, path: "/srv/r", label: "r", readOnly: true, why: "server-read-only" });
+  await store.setAllowEdits(added.id, true);
+  assert.deepEqual(store.find(added.id), { id: added.id, machine: A, path: "/srv/r", label: "r" });
+});
+
+test("MW35: the legacy allowEdits field is ignored on read and never written again; only readOnly:true holds", async (t) => {
+  const { store, file } = await open(t);
+  const files = sealedFiles(null);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const legacy = [
+    { id: "a".repeat(16), machine: A, path: "/srv/1", label: "1", allowEdits: false },
+    { id: "b".repeat(16), machine: A, path: "/srv/2", label: "2", readOnly: "yes" },
+    { id: "c".repeat(16), machine: A, path: "/srv/3", label: "3", readOnly: true, allowEdits: true },
+  ];
+  files.write(file, JSON.stringify({ version: 1, roots: legacy }));
+  assert.equal(store.find("a".repeat(16)).readOnly, undefined);
+  assert.equal(store.find("b".repeat(16)).readOnly, undefined);
+  assert.equal(store.find("c".repeat(16)).readOnly, true);
+  await store.add({ machine: A, path: "/srv/4", label: "4" });
+  assert.doesNotMatch(files.read(file).text, /allowEdits/);
 });

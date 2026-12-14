@@ -7,17 +7,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { sftpServerSkipReason, reply, u32 } = require("./support/fake-sftp-server.js");
-const { CREATE, world, assertNoLeak } = require("./support/machine-edits-world.js");
+const { sftpServerSkipReason, reply } = require("./support/fake-sftp-server.js");
+const { CREATE, world, assertNoLeak, asPosixRename } = require("./support/machine-edits-world.js");
 
 const load = (name) => import(pathToFileURL(path.join(__dirname, "..", "native", name)).href);
 const skip = sftpServerSkipReason() ?? false;
-const asPosixRename = (req) => {
-  if (req.op !== "rename") return undefined;
-  const ext = Buffer.from("posix-rename@openssh.com");
-  const body = Buffer.concat([Buffer.from([200]), u32(req.id), u32(ext.length), ext, u32(req.arg.length), req.arg, req.rest]);
-  return { replace: Buffer.concat([u32(body.length), body]) };
-};
 
 test("MW18: Allow edits asks main's box with the folder and machine as the page shows them, and roots reports the grant", { skip }, async (t) => {
   const at = await world(t);
@@ -25,7 +19,7 @@ test("MW18: Allow edits asks main's box with the folder and machine as the page 
   assert.deepEqual(await at.ask({ op: "allowEdits" }), { ok: true, allowEdits: true });
   assert.deepEqual(at.boxes, [{ kind: "edits", label: "~/notes", machine: "build box" }]);
   assert.deepEqual(await at.grants(), [true]);
-  assert.equal(at.store.find(at.root).allowEdits, true, "the grant is kept in the sealed store");
+  assert.equal(at.store.find(at.root).readOnly, undefined, "the grant is kept in the sealed store");
   assert.deepEqual(await at.ask({ op: "allowEdits" }), { ok: true, allowEdits: true });
   assert.equal(at.boxes.length, 1, "a granted folder is never asked again");
 });
@@ -66,7 +60,7 @@ test("MW13: a server whose RENAME replaces is refused at Allow edits with no box
   const at = await world(t, { onRequest: asPosixRename });
   assert.deepEqual(await at.ask({ op: "allowEdits" }), { error: "ReadOnly", why: "unsafe-rename" });
   assert.deepEqual(at.boxes, []);
-  assert.equal(at.store.find(at.root).allowEdits, false);
+  assert.equal(at.store.find(at.root).readOnly, true);
   assert.deepEqual(fs.readdirSync(at.notes), []);
 });
 

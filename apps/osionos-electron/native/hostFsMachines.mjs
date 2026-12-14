@@ -1,8 +1,9 @@
 // A machine's folders behind the files frame's fs API (ruling machines-ssh MS18-MS24, MS26). A root
 // id names exactly one kind: an id in the machine-roots store is served here and never reaches the
-// local roots, and a local id never reaches a link (MS19). A machine root is read-only until its owner
-// allows edits in main's own box (machines-writes MW18, remoteEdits); every op on one checks the link
-// first and refuses without dialling when it is not up (MS20).
+// local roots, and a local id never reaches a link (MS19). A machine root takes edits once shown,
+// unless its server cannot be written safely (then it is shown read-only with that why) or its owner
+// made it read-only (machines-writes MW35-MW39, remoteEdits); every op on one checks the link first
+// and refuses without dialling when it is not up (MS20).
 import * as remoteFsOps from "./remoteFsOps.mjs";
 import { createPollHub } from "./remotePollHub.mjs";
 import { createMachineEdits } from "./remoteEdits.mjs";
@@ -12,7 +13,7 @@ import { ACTION_OPS, copyRelative } from "./hostFsActions.mjs";
 import { refusalOf, refusedFor } from "./hostFsWhy.mjs";
 
 const SERVED = new Set(["list", "stat", "read", "watch"]);
-const EDITS = new Set(["allowEdits", "write", "mkdir", "rename", "move", "delete"]);
+const EDITS = new Set(["allowEdits", "makeReadOnly", "write", "mkdir", "rename", "move", "delete"]);
 // "connecting" goes on to run(), whose client() waits up to 5 s for the sweep; any other state is
 // refused here, so a key-changed, offline or forgotten machine is never dialled by a file op.
 const USABLE = new Set(["ready", "connecting"]);
@@ -73,11 +74,15 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
       broadcast({ op: "roots" });
     });
 
-    async function show(session, { path, label }) {
+    // `held` is the server's refusal (MW37): the folder is still shown, read-only with its why.
+    async function show(session, { path, label }, held) {
       if (!isLabel(label)) return { error: "PermissionDenied" };
       const machine = systems.find(session.scope)?.label ?? "";
+      const readOnly = held ? { readOnly: true } : {};
       try {
-        const asked = await inOneBox(async () => ((await confirmShow({ label, machine })) ? store.add({ machine: session.scope, path, label }) : null));
+        const asked = await inOneBox(async () => ((await confirmShow({ label, machine, ...readOnly }))
+          ? store.add({ machine: session.scope, path, label, ...readOnly, ...(held && { why: held.why }) })
+          : null));
         if (asked.refused) return { error: "Interrupted" };
         if (asked.answer) broadcast({ op: "roots" });
         return { ok: true, root: asked.answer };
@@ -88,13 +93,22 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
 
     async function addRoot(session, { rel }) {
       const found = await enqueue(session, () => gate(session.scope, (client) => ops.addable(client, rel)), direct);
-      return found.error ? found : show(session, found);
+      if (found.error) return found;
+      const held = await edits.grantRefusal(session, { machine: session.scope, path: found.path });
+      if (held && typeof held.why !== "string") return held;
+      return show(session, found, held);
+    }
+
+    function listed(machine, root) {
+      const record = store.find(root.id);
+      const why = record?.readOnly === true && record.why;
+      return { ...root, missing: isMissing(machine, root.id), allowEdits: record !== null && record.readOnly !== true, ...(why && { why }) };
     }
 
     function scoped(session, request) {
       const machine = session.scope;
       if (request.op === "roots") {
-        return { ok: true, roots: store.list(machine).map((root) => ({ ...root, missing: isMissing(machine, root.id), allowEdits: store.find(root.id)?.allowEdits === true })) };
+        return { ok: true, roots: store.list(machine).map((root) => listed(machine, root)) };
       }
       if (request.op === "pick") return enqueue(session, () => gate(machine, (client) => ops.pick(client, request)), direct);
       if (request.op === "addRoot") return addRoot(session, request);

@@ -6,18 +6,26 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { startProxied } = require("./fake-sftp-server.js");
+const { startProxied, u32 } = require("./fake-sftp-server.js");
 const { trustedAbove } = require("./trusted-above.js");
 const { MACHINE, setup } = require("./machine-fs-world.js");
 
 const load = (name) => import(pathToFileURL(path.join(__dirname, "..", "..", "native", name)).href);
 const CREATE = { expect: null, create: true, overwrite: false };
+// A server whose RENAME replaces (MW13): every rename is sent as posix-rename@openssh.com.
+const asPosixRename = (req) => {
+  if (req.op !== "rename") return undefined;
+  const ext = Buffer.from("posix-rename@openssh.com");
+  const body = Buffer.concat([Buffer.from([200]), u32(req.id), u32(ext.length), ext, u32(req.arg.length), req.arg, req.rest]);
+  return { replace: Buffer.concat([u32(body.length), body]) };
+};
 
-// A ready link over a real sftp-server rooted at a fresh temp folder; `notes` is the shown folder.
-async function world(t, { onRequest, edits = true, sensitive = true, remove = true } = {}) {
+// A ready link over a real sftp-server rooted at a fresh temp folder; `notes` is the shown folder,
+// stored read-only unless `readOnly` is false, so a test starts from the Allow edits box (MW39).
+async function world(t, { onRequest, serverReadOnly = false, readOnly = true, edits = true, sensitive = true, remove = true } = {}) {
   const { createSftpClient } = await load("sftpClient.mjs");
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "asap-machine-edits-")));
-  const served = startProxied(createSftpClient, { cwd: base, onRequest });
+  const served = startProxied(createSftpClient, { cwd: base, onRequest, readOnly: serverReadOnly });
   t.after(() => { served.stop(); fs.rmSync(base, { recursive: true, force: true }); });
   await served.client.ready;
   const notes = path.join(base, "notes");
@@ -28,12 +36,13 @@ async function world(t, { onRequest, edits = true, sensitive = true, remove = tr
   link.state = () => ({ state: link.status, route: null });
   link.run = async (task) => { link.runs += 1; await link.before?.(); return task(client); };
   const at = await setup(t, { link, edits, sensitive, remove });
-  const { id: root } = await at.store.add({ machine: MACHINE, path: notes, label: "~/notes" });
+  const { id: root } = await at.store.add({ machine: MACHINE, path: notes, label: "~/notes", readOnly });
   const session = await at.hello(MACHINE);
   const ask = async (body) => (await at.answer({ session, root, ...body })).body;
-  const grants = async () => (await at.answer({ session, op: "roots" })).body.roots.map((shown) => shown.allowEdits);
+  const shown = async () => (await at.answer({ session, op: "roots" })).body.roots;
+  const grants = async () => (await shown()).map((root) => root.allowEdits);
   const save = (rel, text, options = CREATE) => ask({ op: "write", rel, data: Buffer.from(text).toString("base64"), offset: 0, total: Buffer.byteLength(text), ...options });
-  return { ...at, base, notes, root, session, ask, grants, save, link, requests: served.requests };
+  return { ...at, base, notes, root, session, ask, shown, grants, save, link, requests: served.requests };
 }
 
 // MS23: nothing a session saw — answers, events, boxes — carries the remote folder, the user or the host.
@@ -45,4 +54,4 @@ function assertNoLeak(at) {
   assert.equal(text.includes(os.hostname()), false);
 }
 
-module.exports = { CREATE, world, assertNoLeak };
+module.exports = { CREATE, world, assertNoLeak, asPosixRename };

@@ -109,6 +109,7 @@ describe("folder-as-workspace ops (ADR 0100)", { skip: process.platform === "win
   it("LF40 shares the one-box limiter: no workspace box while the edits box is open", async () => {
     const edits = deferred();
     sessions = open({ confirmEdits: () => edits.promise });
+    roots.edits.delete(ROOT);
     id = sessions.hello("1:1");
     const pending = call({ op: "allowEdits", root: ROOT });
     assert.deepEqual(await call({ op: "asWorkspace", root: ROOT }), { ok: true, workspaceId: null, refused: "busy" });

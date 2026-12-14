@@ -1,16 +1,20 @@
 // "This computer" writes in the files smoke, on the folder files-disk-fixture.mjs granted before the
-// app opened: Allow edits… through main's box, a rename from the row menu and one by F2, a delete
-// by the Delete key that goes to the Trash or is refused as no-trash (U8, printed either way), and
-// two deletes main refuses before any box: a symlink (LF61 v) and a folder holding .git (LF61 iii).
+// app opened: every write offered on arrival (MW35), a rename from the row menu and one by F2 and a
+// save from a tab, all with no box, Make read-only holding them and Allow edits… lifting the hold
+// through main's box, a delete by the Delete key that goes to the Trash or is refused as no-trash
+// (U8, printed either way), and two deletes main refuses before any box: a symlink (LF61 v) and a
+// folder holding .git (LF61 iii).
 // Caveat: "in the Trash" means a file named trash-me* under $HOME/.local/share/Trash/files or a
 // /tmp/.Trash-<uid>/files; a trash kept anywhere else reads as a permanent delete, so FAIL (never a
 // pass). A box that should not open is waited for 10 s; a box drawn later than that is missed.
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { until } from "./machines-page.mjs";
-import { FILES_PAGE, treeRow } from "./machines-frames.mjs";
+import { FILES_PAGE, tabTitles, treeRow } from "./machines-frames.mjs";
 import { CANCEL, YES_SECOND } from "./machines-boxes.mjs";
 import { rows } from "./machines-steps-folder.mjs";
+import { holdAndLift } from "./machines-steps-hold.mjs";
+import { menuText, typeAtEnd } from "./machines-steps-write.mjs";
 import { chooseItem, closeMenu, focusRow, itemOf, nameInput, openMenu } from "./machines-tree.mjs";
 import { DISK, DISK_ROOT, LINK_TARGET_BODY } from "./files-disk-fixture.mjs";
 import { stepsHost } from "./files-steps-host.mjs";
@@ -50,21 +54,16 @@ async function treeOfThisComputer(ctx) {
   return tree;
 }
 
-async function allowEdits(ctx) {
-  const { p, box, say, info, tree } = ctx;
+// MW35: the granted folder offers every write on arrival, and the switch reads Make read-only.
+async function editsOnArrival(ctx) {
+  const { say, tree } = ctx;
   const opened = await openMenu(ctx, tree, IFRAME, rowOf(DISK.renameMenu));
-  say("this-computer-menu-at-the-pointer", Boolean(opened?.atPointer && opened.inside && itemOf(opened.menu, "Allow edits…")), opened ? `menu at ${Math.round(opened.menu.left)},${Math.round(opened.menu.top)} ${Math.round(opened.menu.width)}x${Math.round(opened.menu.height)} in ${opened.menu.w}x${opened.menu.h} for a press at ${opened.press.x},${opened.press.y}, at pointer ${opened.atPointer}, inside ${opened.inside}, items ${JSON.stringify(opened.menu.items.map((i) => i.label))}` : "no menu after a right-click");
-  if (!opened) return false;
-  box.settle();
-  await box.pace();
-  const chosen = await chooseItem(ctx, tree, IFRAME, "Allow edits…");
-  const name = await box.answer(YES_SECOND, () => p.screen("this-computer-allow-edits-box"));
-  info("this-computer-allow-edits-box", `chosen ${Boolean(chosen)}, box ${JSON.stringify(name)}`);
-  const again = await until(() => openMenu(ctx, tree, IFRAME, rowOf(DISK.renameMenu)), (o) => o && !itemOf(o.menu, "Allow edits…"), 8000);
-  const ok = Boolean(name && again && itemOf(again.menu, "Rename") && !itemOf(again.menu, "Rename").disabled);
-  say("this-computer-allow-edits-turns-writes-on", ok, `box ${name ? "answered" : "never opened"}, menu after ${JSON.stringify(again?.menu.items.map((i) => `${i.label}${i.disabled ? " (held)" : ""}`))}`);
-  await closeMenu(ctx, tree);
-  return ok;
+  const menu = opened?.menu;
+  say("this-computer-menu-at-the-pointer", Boolean(opened?.atPointer && opened.inside), opened ? `menu at ${Math.round(menu.left)},${Math.round(menu.top)} ${Math.round(menu.width)}x${Math.round(menu.height)} in ${menu.w}x${menu.h} for a press at ${opened.press.x},${opened.press.y}, at pointer ${opened.atPointer}, inside ${opened.inside}` : "no menu after a right-click");
+  const open = ["Rename", "Delete"].every((label) => itemOf(menu, label) && !itemOf(menu, label).disabled);
+  say("this-computer-menu-offers-writes-on-arrival", open && !menu?.reason && Boolean(itemOf(menu, "Make read-only")) && !itemOf(menu, "Allow edits…"), `items ${menuText(menu)}, reason ${JSON.stringify(menu?.reason)}`);
+  if (opened) await closeMenu(ctx, tree);
+  return Boolean(opened);
 }
 
 async function landed(ctx, from, to) {
@@ -122,10 +121,30 @@ async function refusedDelete(ctx, verdict, name, line, unchanged) {
   say(verdict, focused && !boxName && Boolean(notice?.includes(line)) && kept, `focused ${focused}, box ${boxName ? `opened ${JSON.stringify(boxName)} (cancelled)` : "none"}, notice ${JSON.stringify(notice)}, disk ${kept ? "unchanged" : "changed"}`);
 }
 
+// MW35: a file of the granted folder opens as a tab and its save lands on disk with no box.
+async function saveWithNoBox(ctx) {
+  const { p, fr, box, say, tree } = ctx;
+  const file = join(DISK_ROOT, DISK.save);
+  const before = new Set((await fr.live()).map((f) => f.id));
+  await fr.press(tree, IFRAME, rowOf(DISK.save));
+  ctx.filePane = await fr.find((u, f) => u.startsWith(FILES_PAGE) && !u.includes("?machine=") && !before.has(f.id), `Boolean(document.querySelector(".monaco-editor .view-lines"))`, 15_000);
+  if (!ctx.filePane) return say("this-computer-save-lands-with-no-box", false, `no file pane; tabs ${JSON.stringify(await p.evaluate(tabTitles))}`);
+  const want = `${DISK.save}\nSaved by ASAP.`;
+  await typeAtEnd(ctx, "Saved by ASAP.");
+  await p.key("s", "KeyS", 2);
+  const got = await until(() => Promise.resolve(bytes(file)), (b) => b === want, 8000);
+  say("this-computer-save-lands-with-no-box", got === want && box.quiet(), `bytes ${JSON.stringify(got)}, box opened ${!box.quiet()}`);
+  await p.shot("this-computer-saved");
+}
+
 export async function stepsDisk(ctx) {
   ctx.tree = await treeOfThisComputer(ctx);
-  if (!ctx.tree || !(await allowEdits(ctx))) return;
+  if (!ctx.tree || !(await editsOnArrival(ctx))) return;
+  ctx.box.settle();
   await renames(ctx);
+  await saveWithNoBox(ctx);
+  ctx.say("this-computer-renames-ask-no-box", ctx.box.quiet(), ctx.box.quiet() ? "the menu rename, the F2 rename and the save opened no box" : "a window opened during the renames or the save");
+  if (!(await holdAndLift(ctx, { frame: ctx.tree, iframe: IFRAME, row: RENAMED_MENU, prefix: "this-computer-" }))) return;
   await deleteToTrash(ctx);
   const linkKept = () => { try { return lstatSync(join(DISK_ROOT, DISK.link)).isSymbolicLink() && bytes(join(DISK_ROOT, DISK.linkTarget)) === LINK_TARGET_BODY; } catch { return false; } };
   await refusedDelete(ctx, "this-computer-symlink-delete-refused", DISK.link, LINES.link, linkKept);
