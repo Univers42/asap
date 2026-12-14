@@ -67,8 +67,8 @@ describe("the files edition's terminal: wiring", () => {
     assert.deepEqual(mentions, ['...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show") } : {}),']);
   });
 
-  it("TP10: no global shortcut names the terminal", () => {
-    const registers = source("main.js").split(/\r?\n/).filter((l) => /globalShortcut\.register\(/.test(l));
+  it("TP10: no app shortcut names the terminal", () => {
+    const registers = [source("main.js"), source("desktop-server-window.js")].join("\n").split(/\r?\n/).filter((l) => /shortcuts\.set\(/.test(l));
     assert.ok(registers.length > 0);
     for (const l of registers) assert.doesNotMatch(l, /terminal|Shift\+X/i, l);
   });

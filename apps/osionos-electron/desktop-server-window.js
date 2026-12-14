@@ -2,7 +2,7 @@
 // A remote profile's window has NO preload (no window controls, no terminal, no IPC), its own
 // persist: partition (never given the app: protocol, so app://osionos and its /__baas relay
 // do not exist there), webSecurity on, and the OS frame. The chooser saves a choice and relaunches.
-const { app, BrowserWindow, globalShortcut, ipcMain, session } = require("electron");
+const { app, BrowserWindow, ipcMain, session } = require("electron");
 const path = require("node:path");
 const { PRESETS, chooseProfile, partitionFor } = require("./desktop-profiles");
 const { applyTailnetBypass } = require("./desktop-proxy");
@@ -22,12 +22,13 @@ function createRemoteWindow(origin) {
 
 // A remote profile at startup: the tailnet goes direct for its partition (beta and production
 // are tailnet hosts), then its window; Ctrl/Cmd+Shift+R reloads that server's home.
-async function startRemoteProfile(origin) {
+async function startRemoteProfile(origin, shortcuts) {
   try { await applyTailnetBypass(session.fromPartition(partitionFor(origin)), origin); } catch (e) {
     console.error("[desktop] tailnet proxy exception not applied for the server profile:", e && e.message ? e.message : e);
   }
   const win = createRemoteWindow(origin);
-  globalShortcut.register("CommandOrControl+Shift+R", () => { if (!win.isDestroyed()) win.loadURL(`${origin}/`); });
+  // OS-level recovery reaches the server even with a dead renderer while ASAP has focus.
+  shortcuts.set("CommandOrControl+Shift+R", () => { if (!win.isDestroyed()) win.loadURL(`${origin}/`); });
   return win;
 }
 

@@ -16,6 +16,7 @@ const { bootSuite } = require("./desktop-backend");
 const { ptyEnabledFor, terminalViewFor, createPtyBroker } = require("./desktop-pty");
 const { createTerminalView } = require("./desktop-terminal-view");
 const { createAppHandler } = require("./desktop-app-protocol");
+const { createAppShortcuts } = require("./desktop-app-shortcuts");
 const { wireWindowKeys } = require("./desktop-keys");
 const { activeProfile, customOrigin, partitionFor, isSameOrigin } = require("./desktop-profiles");
 const { startRemoteProfile, createServerChooser } = require("./desktop-server-window");
@@ -85,6 +86,10 @@ app.on("second-instance", () => {
 });
 
 let mainWindow = null;
+const shortcuts = createAppShortcuts({ app, globalShortcut, BrowserWindow });
+const openMounts = (fill) => (mountsWindow ??= createMountsWindow({
+  databases: filesEdition.databases, whenReady: filesEdition.whenReady,
+})).open(fill);
 
 // Every WebContents gets the same guards (per-window wiring missed child windows). The main
 // frame never leaves app://osionos: the Mail/Calendar buttons set location.href to an external
@@ -197,7 +202,7 @@ function createWindow() {
 
   // Black-screen recovery: the titlebar + UI live in the renderer, so a crashed or
   // hung renderer leaves you with no window controls. Reload back to the app home
-  // automatically; Ctrl/Cmd+Shift+R (global, below) is the manual escape hatch.
+  // automatically; Ctrl/Cmd+Shift+R (while ASAP has focus) is the manual escape hatch.
   win.webContents.on("render-process-gone", () => { try { win.loadURL(appHome()); } catch { /* */ } });
   win.webContents.on("unresponsive", () => { try { win.webContents.reload(); } catch { /* */ } });
 
@@ -223,9 +228,10 @@ app.whenReady().then(async () => {
     profilesFile: PROFILES_FILE, active: PROFILE, customOrigin: customOrigin(PROFILES_FILE),
     beforeRelaunch: async () => { if (filesEdition) await filesEdition.stop(); },
   });
-  globalShortcut.register("CommandOrControl+Shift+S", openChooser);
+  // Keep Save As available outside ASAP.
+  shortcuts.set("CommandOrControl+Shift+S", openChooser);
   if (PROFILE.origin) {
-    mainWindow = await startRemoteProfile(PROFILE.origin);
+    mainWindow = await startRemoteProfile(PROFILE.origin, shortcuts);
     mainWindow.on("closed", () => { mainWindow = null; });
     return;
   }
@@ -241,8 +247,8 @@ app.whenReady().then(async () => {
       message: `${path.basename(dir)} is also open on ${host}`,
       detail: `${dir} was in use on ${host} at ${since}. Editing it on both computers at once can leave conflict copies from your sync client. Close it on ${host} first.`,
     }));
-    // Ctrl/Cmd+Shift+D: the owner's own databases, where the package ships the router (F14 D2).
-    if (filesEdition.databases) globalShortcut.register("CommandOrControl+Shift+D", () => (mountsWindow ??= createMountsWindow({ databases: filesEdition.databases, whenReady: filesEdition.whenReady })).open());
+    // Keep Finder’s Desktop shortcut available when ASAP loses focus.
+    if (filesEdition.databases) shortcuts.set("CommandOrControl+Shift+D", () => openMounts());
     // A host that fails to start leaves app://files a 404; the workspace itself still opens.
     if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, workspaces: filesEdition.workspaces, registry: filesEdition.machines, systems: filesEdition.systems, inOneBox: filesEdition.inOneBox, trash: (p) => shell.trashItem(p), safeStorage, session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
   }
@@ -259,10 +265,14 @@ app.whenReady().then(async () => {
     console.error("[desktop] tailnet proxy exception not applied; every request uses the system proxy:", e && e.message ? e.message : e);
   }
   createWindow();
-  if (filesEdition) require("./desktop-files-edition").openAfterWindow({ win: mainWindow, openDatabases: filesEdition.openDatabases, onUnlocked: () => { if (filesEdition.databases) require("./desktop-engine-offer").launchOffers({ win: mainWindow, dialog, documentsDir: app.getPath("documents"), userDataDir: app.getPath("userData"), databases: filesEdition.databases, inOneBox: filesEdition.inOneBox, openAttach: (fill) => (mountsWindow ??= createMountsWindow({ databases: filesEdition.databases, whenReady: filesEdition.whenReady })).open(fill) }); } });
-  // OS-level recovery that works even if the renderer is completely dead (a black
-  // screen can't receive in-page keystrokes): Ctrl/Cmd+Shift+R reloads to the app home.
-  globalShortcut.register("CommandOrControl+Shift+R", () => {
+  if (filesEdition) require("./desktop-files-edition").openAfterWindow({ win: mainWindow, openDatabases: filesEdition.openDatabases, onUnlocked: () => { if (filesEdition.databases) require("./desktop-engine-offer").launchOffers({ win: mainWindow, dialog, documentsDir: app.getPath("documents"), userDataDir: app.getPath("userData"), databases: filesEdition.databases, inOneBox: filesEdition.inOneBox, openAttach: openMounts }); } });
+  // Test copies driven over CDP cannot press the databases shortcut.
+  if (process.env.ASAP_OPEN_DATABASES === "1" && filesEdition?.databases) {
+    mainWindow.once("show", () => openMounts());
+  }
+  // OS-level recovery works with a dead renderer while an ASAP window has focus.
+  // Remote profiles return above with their own reload target.
+  shortcuts.set("CommandOrControl+Shift+R", () => {
     const w = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
     if (w) w.loadURL(appHome());
   });
@@ -273,7 +283,7 @@ app.whenReady().then(async () => {
 
 // Stop the files edition (watchers, folder locks, the router child) on exit.
 app.on("will-quit", () => {
-  globalShortcut.unregisterAll();
+  shortcuts.dispose();
   if (stopFolderGuard) { stopFolderGuard(); stopFolderGuard = null; }
   if (filesHost) { filesHost.stop(); filesHost = null; }
   if (filesEdition) filesEdition.stop().catch(() => {});
