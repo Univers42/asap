@@ -5,6 +5,7 @@
 
 const { isBrowsableUrl } = require("./desktop-browser-url");
 const { sameToken } = require("./desktop-browser-preview");
+const { historyUrl } = require("./desktop-browsing-history");
 
 // about:srcdoc and data: frames have no origin of their own to reach the owner's network with,
 // and BM1 still filters each request such a frame makes.
@@ -121,12 +122,29 @@ function guardKeyboard(wc, { isShown, mainContents, onChord, platform }) {
   });
 }
 
-function trackState(wc, { report, onCrash }) {
+// ADR 0114 LS10: a visit is a committed top-frame load the site answered below 400. An error page
+// arrives as did-fail-load, never as did-navigate; historyUrl refuses a preview or an app page and
+// strips the query, so a fragment move stays one visit. current is false while the tab shows a
+// page that is not a visit, so neither its title nor its in-page moves are recorded.
+function recordVisits(wc, history) {
+  let current = null;
+  const visit = () => {
+    current = historyUrl(wc.getURL());
+    if (current) history.visit(current);
+  };
+  wc.on("did-navigate", (_event, _url, code) => { if (code >= 400) current = false; else visit(); });
+  wc.on("did-navigate-in-page", (_event, _url, isMainFrame) => { if (isMainFrame && current !== false && historyUrl(wc.getURL()) !== current) visit(); });
+  wc.on("did-fail-load", (_event, code, _description, _url, isMainFrame) => { if (isMainFrame && code !== ABORTED && code !== BLOCKED_BY_CLIENT) current = false; });
+  wc.on("page-title-updated", () => { if (current) history.retitle(current, wc.getTitle()); });
+}
+
+function trackState(wc, { report, onCrash, history = null }) {
   wc.on("did-start-loading", () => report({ loading: true, problem: null }));
   wc.on("did-stop-loading", () => report({ loading: false, url: wc.getURL() }));
   wc.on("did-navigate", () => report({ url: wc.getURL() }));
   wc.on("did-navigate-in-page", (_event, _url, isMainFrame) => { if (isMainFrame) report({ url: wc.getURL() }); });
   wc.on("page-title-updated", () => report({ title: wc.getTitle() }));
+  if (history) recordVisits(wc, history);
   wc.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
     if (!isMainFrame || code === ABORTED || code === BLOCKED_BY_CLIENT) return;
     // The page the tab showed before is gone, so its title must not label the failure.
