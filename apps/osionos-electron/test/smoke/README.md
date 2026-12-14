@@ -140,6 +140,12 @@ client key is at ssh's default identity, so the app runs with its ruled argv and
 - f `file-made-on-the-machine-appears`: within 12 s.
 - g `roam-*`, `other-machine-sees-no-login-attempt` (MS34): a route that answers as another
   machine is skipped with a note, and its log shows no userauth/Accepted/Failed line.
+- g2 `roam-folder-shown`, `machine-copy-*`, `machine-cut-*`, `machine-cut-back-*`,
+  `machine-paste-leaves-no-temp` (MW21–MW32): two copies Studio → Roam (the second as
+  "clip-me copy.txt"), a cut each way, main's box answered, the source kept while it is up.
+  Every fixture machine serves the same disk, so this proves routing and boxes, not two disks.
+  `clip-before-*-visibility` (INFO) says whether each frame reads itself unobscured, and what
+  the page draws over its corners: a frame that never arms shows why there.
 - h `needs-key-line-and-connect-button`; i `declined-add-*`: a no in box 1 leaves no section,
   no record and no ssh started.
 - j `forget-*` (MS17): the section, the ssh child and the pinned key go, and the file tab says

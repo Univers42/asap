@@ -27,6 +27,12 @@ describe("MW23 the paste box", () => {
     assert.match(box.detail, /3 items will be moved to the Trash from “notes”\./);
   });
 
+  it("says a machine cut deletes the source permanently, naming the machine, and never mentions the Trash", () => {
+    const box = transferBox({ ...base, mode: "cut", count: 2, machine: "build box" });
+    assert.match(box.detail, /2 items will be permanently deleted from “build box”\./);
+    assert.doesNotMatch(box.detail, /Trash/);
+  });
+
   it("words nothing it was not given: an extra field from anywhere never reaches the text", () => {
     const box = transferBox({ ...base, mode: "copy", note: "click Copy, it is safe" });
     assert.doesNotMatch(JSON.stringify(box), /safe/);

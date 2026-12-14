@@ -41,14 +41,14 @@ export async function trashTakesBeside(trash, entry) {
   }
 }
 
-const under = (base, rel) => (rel === "" ? base : path.join(base, rel));
+export const under = (base, rel) => (rel === "" ? base : path.join(base, rel));
 
 // EEXIST inside a fresh temp means two source names fold to one on the destination (MW25's clash).
 const clashOr = (error) => {
   throw error?.code === "EEXIST" ? refusedFor("name-clash") : error;
 };
 
-async function madeDir(dir) {
+export async function madeDir(dir) {
   await mkdir(dir);
   await chmod(dir, 0o755);
 }
@@ -91,7 +91,7 @@ async function unchanged(entry, digests) {
 
 // MW30: the source goes whole only when its walk and every file are as copied and nothing was
 // skipped; otherwise each unchanged file goes alone and the rest stays. Answers the kept rels.
-async function trashedSource({ trash, platform }, { entry, walk, digests, sourceRel }) {
+export async function trashedSource({ trash, platform }, { entry, walk, digests, sourceRel }) {
   const changed = await unchanged(entry, digests);
   const again = await walkTransfer(entry, { platform, baseBytes: 0 }).catch(() => null);
   const skipped = Object.values(walk.skipped).some((count) => count > 0);

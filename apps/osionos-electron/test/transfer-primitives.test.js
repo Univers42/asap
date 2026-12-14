@@ -226,6 +226,18 @@ describe("MW29 the journal", { skip }, () => {
     assert.deepEqual(await (await openJournal({ file })).recover(), { removed: 0, bothKept: 0 });
   });
 
+  it("leaves a machine line's temp to its link: a local file at the same path is never removed", async () => {
+    const { openJournal } = await native("transferJournal.mjs");
+    const { tempName } = await native("remoteNames.mjs");
+    const dir = tmp("transfer-journal-");
+    const file = path.join(dir, "transfers.log");
+    const temp = path.join(dir, tempName("part"));
+    fs.writeFileSync(temp, "a local file that shares the remote path");
+    await (await openJournal({ file })).record({ id: "m1", temp, phase: "writing", machine: "0b6c2f1e" });
+    assert.deepEqual(await (await openJournal({ file })).recover(), { removed: 0, bothKept: 0 });
+    assert.ok(fs.existsSync(temp));
+  });
+
   it("ignores a line whose seal does not match its key", async () => {
     const { openJournal } = await native("transferJournal.mjs");
     const { tempName } = await native("remoteNames.mjs");

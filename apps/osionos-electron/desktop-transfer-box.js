@@ -20,15 +20,16 @@ function skippedLine(skipped) {
   return parts.length ? `Not copied: ${parts.join(", ")}.` : "";
 }
 
-/** The box for one paste: Cancel is the first button and so the default and the Escape answer (MW15). */
-function transferBox({ mode, from, to, name, folder, count, bytes, skipped }) {
+/** The box for one paste (`machine` = the label of a machine cut source, which has no Trash: MW15). Cancel is the first button and so the default and the Escape answer (MW15). */
+function transferBox({ mode, from, to, name, folder, count, bytes, skipped, machine }) {
   const cut = mode === "cut";
   const verb = cut ? "Move" : "Copy";
   const lines = [
     `${plural(count, "item")}, ${sizeOf(bytes)}.`,
     skippedLine(skipped),
     "Files arrive without the run permission.",
-    cut ? `${plural(count, "item")} will be moved to the Trash from “${from}”.` : "",
+    cut && !machine ? `${plural(count, "item")} will be moved to the Trash from “${from}”.` : "",
+    cut && machine ? `${plural(count, "item")} will be permanently deleted from “${machine}”.` : "",
   ];
   return {
     buttons: ["Cancel", verb],
