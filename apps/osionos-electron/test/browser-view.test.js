@@ -4,29 +4,10 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { guardView, moveAllowed, chordOf } = require("../desktop-browser-view");
+const { moveAllowed, chordOf } = require("../desktop-browser-view");
 const { isOwnNetworkHost } = require("../desktop-browser-url");
-const { fakeContents, fakeEvent } = require("./support/fake-browser");
-
-function guarded({ from = "https://example.com/", shown = false, platform = "linux", isOwnNetwork = isOwnNetworkHost, history = null } = {}) {
-  const wc = fakeContents();
-  const main = fakeContents();
-  const seen = { loads: [], patches: [], chords: [], crashes: 0, chain: [] };
-  guardView(wc, {
-    chainUrl: () => from,
-    isOwnNetwork,
-    advanceChain: (url) => seen.chain.push(url),
-    load: (url) => { seen.loads.push(url); return true; },
-    report: (patch) => seen.patches.push(patch),
-    isShown: () => shown,
-    mainContents: () => main,
-    onChord: (chord) => seen.chords.push(chord),
-    onCrash: () => { seen.crashes += 1; },
-    platform,
-    history,
-  });
-  return { wc, main, seen };
-}
+const { fakeEvent } = require("./support/fake-browser");
+const { guarded } = require("./support/guarded-view");
 
 const navigate = (wc, name, url, isMainFrame = true) => {
   const event = fakeEvent({ url, isMainFrame });
@@ -236,58 +217,6 @@ describe("guardView", () => {
       { title: "Next" },
       { loading: false, url: "https://example.com/next" },
     ]);
-  });
-});
-
-describe("the visits a view records (ADR 0114 LS10)", () => {
-  function recording() {
-    const calls = [];
-    const history = { visit: (url) => calls.push(["visit", url]), retitle: (url, title) => calls.push(["retitle", url, title]) };
-    return { ...guarded({ history }), calls };
-  }
-  const commit = (wc, url, code = 200) => { wc.url = url; wc.emit("did-navigate", {}, url, code); };
-
-  it("records a committed top-frame load by scheme, host and path, then its title", () => {
-    const { wc, calls } = recording();
-    commit(wc, "https://user:pw@example.com:8080/a?q=secret#top");
-    wc.title = "A";
-    wc.emit("page-title-updated", {}, "A");
-    assert.deepEqual(calls, [["visit", "https://example.com:8080/a"], ["retitle", "https://example.com:8080/a", "A"]]);
-  });
-
-  it("skips an answer of 400 or more, and a title after it labels nothing", () => {
-    const { wc, calls } = recording();
-    commit(wc, "https://example.com/missing", 404);
-    wc.emit("page-title-updated", {}, "Not found");
-    wc.url = "https://example.com/missing#more";
-    wc.emit("did-navigate-in-page", {}, wc.url, true);
-    assert.deepEqual(calls, []);
-  });
-
-  it("skips a preview, an app page and a load that failed", () => {
-    const { wc, calls } = recording();
-    commit(wc, "asap-preview://token/index.html");
-    commit(wc, "app://osionos/");
-    wc.emit("did-fail-load", {}, -105, "NAME_NOT_RESOLVED", "https://nowhere.example/", true);
-    wc.emit("page-title-updated", {}, "Error");
-    assert.deepEqual(calls, []);
-  });
-
-  it("records an in-page move to a new path once, and ignores a fragment or a subframe", () => {
-    const { wc, calls } = recording();
-    commit(wc, "https://example.com/a");
-    wc.url = "https://example.com/a#part";
-    wc.emit("did-navigate-in-page", {}, wc.url, true);
-    wc.url = "https://example.com/b";
-    wc.emit("did-navigate-in-page", {}, wc.url, false);
-    wc.emit("did-navigate-in-page", {}, wc.url, true);
-    assert.deepEqual(calls, [["visit", "https://example.com/a"], ["visit", "https://example.com/b"]]);
-  });
-
-  it("records nothing without a history", () => {
-    const { wc, seen } = guarded();
-    commit(wc, "https://example.com/");
-    assert.deepEqual(seen.patches, [{ url: "https://example.com/" }]);
   });
 });
 
