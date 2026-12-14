@@ -91,6 +91,14 @@ for (const [name, options, state] of [["needs-key", { authorize: false }, "needs
   });
 }
 
+// MS50: a pre-auth banner of 20 KiB used to push the denial past the head-only 8 KiB cap.
+test("MS50: a denial printed after a 20 KiB server banner is still needs-key", SKIP, async (t) => {
+  const sshd = await fixture(t, { authorize: false, banner: `${"b".repeat(79)}\n`.repeat(256) });
+  const machine = machineFor({ port: sshd.port, hostKey: sshd.hostKeyLine, routes: [route("r1", "127.0.0.1")] });
+  const { link } = await openLink(t, { machine, sshd });
+  assert.deepEqual(await settled(link), { state: "needs-key", route: null });
+});
+
 test("MS7: a dead first route lets the second win, and the link names the second", SKIP, async (t) => {
   const sshd = await fixture(t);
   const routes = [route("r1", "127.0.0.2"), route("r2", "127.0.0.1")];

@@ -67,18 +67,33 @@ test("MS12: each probed ssh failure maps to one fixed state", async () => {
   assert.equal(classifyStderr(""), "offline");
 });
 
-test("MS12: stderr past 8 KiB is dropped, so a server cannot grow the parent's memory through it", async () => {
+test("MS12/MS50: stderr keeps its first and last 4 KiB, so a server cannot grow the parent's memory nor hide the last line", async () => {
   const { collectStderr, STDERR_CAP } = await load();
   const { PassThrough } = require("node:stream");
   const stream = new PassThrough();
   const collected = collectStderr(stream);
-  stream.write("Permission denied (publickey).\n");
+  stream.write("first line\n");
   for (let i = 0; i < 100; i += 1) stream.write("x".repeat(1024));
+  stream.write("\nlast line\n");
   stream.end();
   await flush();
   assert.equal(STDERR_CAP, 8192);
-  assert.equal(collected.text().length, 8192);
-  assert.ok(collected.text().startsWith("Permission denied"));
+  const text = collected.text();
+  assert.ok(text.startsWith("first line\nxxx"));
+  assert.ok(text.endsWith("xxx\nlast line\n"));
+  assert.equal(text.length, STDERR_CAP + 1, "4 KiB head, a line break where the middle was dropped, 4 KiB tail");
+});
+
+test("MS50: stderr under the cap is kept whole and unchanged", async () => {
+  const { collectStderr, STDERR_CAP } = await load();
+  const { PassThrough } = require("node:stream");
+  const stream = new PassThrough();
+  const collected = collectStderr(stream);
+  const whole = "y".repeat(STDERR_CAP - 1) + "\n";
+  for (let at = 0; at < whole.length; at += 1000) stream.write(whole.slice(at, at + 1000));
+  stream.end();
+  await flush();
+  assert.equal(collected.text(), whole);
 });
 
 async function attemptWith(script) {

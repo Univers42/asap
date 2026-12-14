@@ -6,9 +6,14 @@ import { posix, win32 } from "node:path";
 import { createSftpClient } from "./sftpClient.mjs";
 import { childEnv } from "./routerChild.mjs";
 
-// Caveat: only the first 8 KiB are kept. A failure line printed after 8 KiB of other text (a long
-// server banner) is not seen and the attempt reads as offline, which retries instead of refusing.
+// MS50: the first and the last 4 KiB are kept, because ssh prints the line that decides last, after
+// whatever banner the server sent. Caveat: the middle of a longer stderr is dropped; a deciding
+// line followed by more than 4 KiB of other text is not seen and the attempt reads as offline,
+// which retries instead of refusing. A server can send that much text before key exchange too, as
+// a disconnect reason (30 KB printed whole, probed on 9.6), but that line starts the stderr and
+// stays in the head.
 export const STDERR_CAP = 8192;
+const STDERR_HALF = STDERR_CAP / 2;
 // Caveat: a child that ignores stdin EOF and SIGTERM holds its stop for the full 2 s. One whose
 // stderr a grandchild keeps open (an owner `Match exec` that backgrounds) is given 2 s more for
 // 'close' and then let go (MS40): its last stderr bytes go unread, which only matters to a child
@@ -52,16 +57,22 @@ export function classifyStderr(text) {
 }
 
 export function collectStderr(stream) {
-  const chunks = [];
-  let size = 0;
-  stream.on("data", (chunk) => {
-    if (size >= STDERR_CAP) return;
-    const kept = Buffer.from(chunk).subarray(0, STDERR_CAP - size);
-    chunks.push(kept);
-    size += kept.length;
+  let head = Buffer.alloc(0);
+  let tail = Buffer.alloc(0);
+  let seen = 0;
+  stream.on("data", (data) => {
+    const chunk = Buffer.from(data);
+    seen += chunk.length;
+    const room = STDERR_HALF - head.length;
+    if (room > 0) head = Buffer.concat([head, chunk.subarray(0, room)]);
+    const rest = chunk.subarray(Math.max(room, 0));
+    // A copy, so a large chunk is not held alive through a view of its last bytes.
+    if (rest.length) tail = Buffer.from(Buffer.concat([tail, rest.subarray(-STDERR_HALF)]).subarray(-STDERR_HALF));
   });
   stream.on("error", () => {});
-  return { text: () => Buffer.concat(chunks).toString("utf8") };
+  // The middle's absence is a line break, so a cut head line and a cut tail line never join.
+  const gap = () => (seen > STDERR_CAP ? "\n" : "");
+  return { text: () => `${head.toString("utf8")}${gap()}${tail.toString("utf8")}` };
 }
 
 const exited = (child) => child.exitCode !== null || child.signalCode !== null;

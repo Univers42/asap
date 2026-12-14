@@ -46,13 +46,15 @@ function waitForBanner(port, address, deadline = Date.now() + 5000) {
   });
 }
 
-function writeConfig(dir, { port, address, authorize, sftp, logFile }) {
+function writeConfig(dir, { port, address, authorize, sftp, logFile, banner }) {
+  if (banner !== null) fs.writeFileSync(path.join(dir, "banner"), banner);
   fs.writeFileSync(path.join(dir, "authorized_keys"), authorize ? fs.readFileSync(path.join(dir, "client_key.pub")) : "", { mode: 0o600 });
   fs.writeFileSync(path.join(dir, "sshd_config"), [
     `Port ${port}`, `ListenAddress ${address}`, `HostKey ${path.join(dir, "host_key")}`,
     `AuthorizedKeysFile ${path.join(dir, "authorized_keys")}`, "PasswordAuthentication no",
     "KbdInteractiveAuthentication no", "UsePAM no", "StrictModes no", `PidFile ${path.join(dir, "sshd.pid")}`,
-    sftp ? "Subsystem sftp internal-sftp" : "", logFile ? "LogLevel DEBUG1" : "", "",
+    sftp ? "Subsystem sftp internal-sftp" : "", logFile ? "LogLevel DEBUG1" : "",
+    banner !== null ? `Banner ${path.join(dir, "banner")}` : "", "",
   ].join("\n"));
   // The client config the tests hand to ssh with -F: only this key, never the agent.
   fs.writeFileSync(path.join(dir, "client_config"), [
@@ -67,15 +69,17 @@ function writeConfig(dir, { port, address, authorize, sftp, logFile }) {
  * one machine's two routes reach two different host keys. `logFile` writes sshd's DEBUG1 log
  * there instead of stderr, whole, for a caller that must read every line (`log()` keeps 8 KiB).
  * `hostKeyType: "rsa"` serves a 2048-bit RSA host key instead of ed25519 (MS43: a key of a type
- * the record does not pin); the other host key and the client key stay ed25519.
+ * the record does not pin); the other host key and the client key stay ed25519. `banner` is text
+ * sshd sends before authentication, after key exchange (MS50/MS53: only the pinned key's holder
+ * can put lines into ssh's stderr this way).
  */
-async function startSshd({ authorize = true, sftp = true, address = "127.0.0.1", port = null, logFile = null, hostKeyType = "ed25519" } = {}) {
+async function startSshd({ authorize = true, sftp = true, address = "127.0.0.1", port = null, logFile = null, hostKeyType = "ed25519", banner = null } = {}) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "asap-sshd-"));
   fs.chmodSync(dir, 0o700);
   keygen(path.join(dir, "host_key"), hostKeyType);
   for (const name of ["other_host_key", "client_key"]) keygen(path.join(dir, name));
   const listen = port ?? await freePort(address);
-  writeConfig(dir, { port: listen, address, authorize, sftp, logFile });
+  writeConfig(dir, { port: listen, address, authorize, sftp, logFile, banner });
   const child = spawn(SSHD, ["-D", ...(logFile ? ["-E", logFile] : ["-e"]), "-f", path.join(dir, "sshd_config")], { stdio: ["ignore", "ignore", "pipe"] });
   let log = "";
   child.stderr.on("data", (d) => { log = (log + d).slice(-8192); });

@@ -32,7 +32,7 @@ test("MS4/MS5: the argv is exactly the ruled list, with HostName, -p and -l alwa
     ...o("SessionType=subsystem"), ...o("StdinNull=no"), ...o("ForkAfterAuthentication=no"),
     ...o("ProxyCommand=none"), ...o("ProxyJump=none"), ...o("ControlMaster=no"), ...o("ControlPath=none"),
     ...o("ConnectTimeout=4"), ...o("ConnectionAttempts=1"), ...o("ServerAliveInterval=15"), ...o("ServerAliveCountMax=2"),
-    ...o("LogLevel=ERROR"), ...o("HostName=10.0.0.5"), "-p", "2222", "-l", "alice", "--", "10.0.0.5", "sftp",
+    ...o("LogLevel=INFO"), ...o("HostName=10.0.0.5"), "-p", "2222", "-l", "alice", "--", "10.0.0.5", "sftp",
   ]);
   assert.ok(sshArgv(machine({ port: undefined }), route("nas.local"), KH).join(" ").includes("-p 22 -l alice -- nas.local sftp"));
 });
@@ -128,7 +128,7 @@ const OVERRIDDEN = {
   permitlocalcommand: "no", tunnel: "false", escapechar: "none", sessiontype: "subsystem", stdinnull: "no",
   forkafterauthentication: "no", batchmode: "yes", stricthostkeychecking: "true", globalknownhostsfile: "/dev/null",
   checkhostip: "no", updatehostkeys: "false", connecttimeout: "4", connectionattempts: "1", numberofpasswordprompts: "0",
-  serveraliveinterval: "15", serveralivecountmax: "2", loglevel: "ERROR", clearallforwardings: "yes", hostkeyalgorithms: "ssh-ed25519",
+  serveraliveinterval: "15", serveralivecountmax: "2", loglevel: "INFO", clearallforwardings: "yes", hostkeyalgorithms: "ssh-ed25519",
   verifyhostkeydns: "false", canonicalizehostname: "false",
 };
 const ABSENT = ["proxycommand", "proxyjump", "remotecommand", "localforward", "remoteforward", "dynamicforward", "knownhostscommand", "controlpath"];

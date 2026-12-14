@@ -73,7 +73,7 @@ export function sshArgv(machine, route, knownHostsFile) {
     "SessionType=subsystem", "StdinNull=no", "ForkAfterAuthentication=no",
     "ProxyCommand=none", "ProxyJump=none", "ControlMaster=no", "ControlPath=none",
     "ConnectTimeout=4", "ConnectionAttempts=1", "ServerAliveInterval=15", "ServerAliveCountMax=2",
-    "LogLevel=ERROR", `HostName=${host}`,
+    "LogLevel=INFO", `HostName=${host}`,
   ];
   return ["-s", "-T", ...options.flatMap((option) => ["-o", option]), "-p", String(port), "-l", user, "--", host, "sftp"];
 }
