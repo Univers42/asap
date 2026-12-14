@@ -6,27 +6,9 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createBrowserTabs, registerBrowserIpc, webTabFor, MAX_LIVE, IDLE_MS } = require("../desktop-browser");
-const { fakeSession, fakeEvent, fakeViewClass, fakeWindow } = require("./support/fake-browser");
-const { createFakeClock } = require("./support/fake-clock");
-
-function world({ proxy } = {}) {
-  const ses = fakeSession(proxy);
-  const asked = [];
-  const win = fakeWindow();
-  const { View, made } = fakeViewClass();
-  const clock = createFakeClock(1000);
-  const opened = [];
-  const tabs = createBrowserTabs({
-    mainWindow: () => win,
-    session: { fromPartition: (name) => { asked.push(name); return ses; } },
-    shell: { openExternal: (url) => opened.push(url) },
-    View, now: clock.now, timers: clock, resolveHost: async () => ({ endpoints: [] }), platform: "linux",
-  });
-  tabs.attach(win);
-  const states = () => win.webContents.sent.filter((m) => m.channel === "browser:state").map((m) => m.payload);
-  return { ses, asked, win, made, clock, opened, tabs, states };
-}
+const { registerBrowserIpc, webTabFor, MAX_LIVE, IDLE_MS } = require("../desktop-browser");
+const { fakeEvent } = require("./support/fake-browser");
+const { world } = require("./support/browser-world");
 
 const RECT = { x: 10, y: 40, width: 800, height: 600 };
 

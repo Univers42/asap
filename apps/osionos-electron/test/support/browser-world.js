@@ -1,0 +1,26 @@
+"use strict";
+// One web-tabs main over fake electron pieces and a manual clock, shared by the browser tests.
+
+const { createBrowserTabs } = require("../../desktop-browser");
+const { fakeSession, fakeViewClass, fakeWindow } = require("./fake-browser");
+const { createFakeClock } = require("./fake-clock");
+
+function world({ proxy } = {}) {
+  const ses = fakeSession(proxy);
+  const asked = [];
+  const win = fakeWindow();
+  const { View, made } = fakeViewClass();
+  const clock = createFakeClock(1000);
+  const opened = [];
+  const tabs = createBrowserTabs({
+    mainWindow: () => win,
+    session: { fromPartition: (name) => { asked.push(name); return ses; } },
+    shell: { openExternal: (url) => opened.push(url) },
+    View, now: clock.now, timers: clock, resolveHost: async () => ({ endpoints: [] }), platform: "linux",
+  });
+  tabs.attach(win);
+  const states = () => win.webContents.sent.filter((m) => m.channel === "browser:state").map((m) => m.payload);
+  return { ses, asked, win, made, clock, opened, tabs, states };
+}
+
+module.exports = { world };
