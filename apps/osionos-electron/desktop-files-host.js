@@ -5,7 +5,8 @@
 // is Electron's dialog, handed in, so tests drive it and the product has no way around it. So are
 // the two boxes that guard a save (ADR 0099, LF32, LF37): main draws them over its own window, the
 // button a stray Return or Escape presses changes nothing, and the folder's path is shown by main
-// and never sent to a page.
+// and never sent to a page. A delete is asked the same way and reaches only the Trash handed in
+// (LF56, LF57).
 const path = require("node:path");
 const { readFileSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
@@ -94,6 +95,14 @@ const trashFolderBox = ({ name, count }) => ({
   detail: `It holds ${count} ${count === 1 ? "page" : "pages"}. You can restore it from the Trash.`,
 });
 
+// LF57: a delete in a folder of this computer names the entry and, for a folder, the exact count of
+// what it holds, both from main's own walk; the page sends neither.
+const deleteBox = ({ label, name, folder = false, count = 0 }) => ({
+  buttons: ["Cancel", "Move to Trash"],
+  message: folder ? `Move the folder “${name}” in “${label}” to the Trash?` : `Move “${name}” in “${label}” to the Trash?`,
+  detail: `${folder ? `It holds ${count} ${count === 1 ? "item" : "items"}. ` : ""}You can restore it from the Trash.`,
+});
+
 // MS22: the folder is named as the page shows it, never by its remote path; the machine by its label.
 const showBox = ({ label, machine }) => ({
   buttons: ["Cancel", "Show"],
@@ -118,8 +127,9 @@ async function machineSide({ load, userDataDir, registry, systems, safeStorage, 
 // window() is the app's BrowserWindow or null; workspaceDirs() lists the workspace folders (LF14).
 // workspaces is the files edition's registry, so a root can open as a workspace (LF40, LF45, LF46).
 // registry and systems are its machines and stored systems, null when it has none; inOneBox is the
-// edition's box limiter, so a machine box and a folder box never stack (MS47).
-async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, inOneBox = null, session, webFrameMain, dialog, window, log = console.error }) {
+// edition's box limiter, so a machine box and a folder box never stack (MS47). trash is
+// shell.trashItem; null leaves every delete answering no-trash (LF56).
+async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, inOneBox = null, trash = null, session, webFrameMain, dialog, window, log = console.error }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const { openHostRoots } = await load("hostRoots.mjs");
   const { createFsSessions } = await load("hostFsSessions.mjs");
@@ -144,6 +154,8 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
     confirmWorkspace: (root) => askOver(dialog, live(), workspaceBox(root)),
     confirmEdits: (root) => askOver(dialog, live(), editsBox(root)),
     confirmSensitive: (file) => askOver(dialog, live(), sensitiveBox(file)),
+    confirmDelete: (entry) => askOver(dialog, live(), deleteBox(entry)),
+    trash,
     isFocused: () => Boolean(live() && live().isFocused()),
     isLive: (key) => frameOf(key) !== null,
   });
@@ -164,4 +176,4 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   };
 }
 
-module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox, startFilesHost };
+module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, startFilesHost };
