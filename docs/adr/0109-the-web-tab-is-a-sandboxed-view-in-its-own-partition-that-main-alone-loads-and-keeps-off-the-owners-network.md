@@ -110,8 +110,20 @@ From the owner's memory limit (2026-12-14: the app must not become a browser tha
 - **WM5 (S+M)**: the packaged smoke records the app's total resident memory with no web tab, with one simple page open and after closing it. One simple page adds less than 250 MB; after closing, the total is within 100 MB of the start.
 - **WM6 (P)**: the partition has the spell checker off, so no dictionary is fetched or held.
 
+From the security review of the built modules (2026-12-14; one high finding, no critical):
+
+- **SR1 (P+S)**: the request filter judges main-frame requests too. A page cannot send the tab, by navigation, form or `window.open`, to a public name that resolves to a private or loopback address. This was the high finding: the first build judged a page-started move by the literal host only. BM2 as worded above was not met until this.
+- **SR2 (P)**: one predicate says what the owner's own network is, for the navigation guard and the request filter alike: a private literal or reserved suffix, an address inside one of this machine's own interface prefixes, or a host the owner opened themselves that resolved private. A page's `window.open` or a redirect never adds a host. This keeps a split-horizon or tailnet name usable as a site.
+- **SR3 (P)**: a name that does not resolve is refused, never let through, and is reported as a failed lookup, not as a private address.
+- **SR4 (P+S)**: each redirect hop is judged from the hop before it; a navigation is judged from the frame that started it; `window.open` is judged from its referrer, and no referrer counts as public.
+- **SR5 (P+S)**: the state the app's page receives carries the last committed address only, so the toolbar cannot show an address the page never reached.
+- **SR6 (P)**: a response whose connected address is private is withheld when the asking page is not on the owner's network (`details.ip` in `onHeadersReceived`, measured present on Electron 44.8.0). Caveat: the request has already been sent; only the answer is withheld.
+- **SR7 (P)**: a site asking for a TLS client certificate is answered with none; a Bluetooth chooser picks nothing; a leave-page prompt cannot hold the tab; repeated script dialogs can be silenced by the owner (`safeDialogs`); WebRTC keeps off the direct UDP path.
+
+Measured after the fixes, in real Electron 44.8.0 on Linux with the review's attacks added (`/mnt/storage/dlesieur/scratch/browser-spike/real/linux2.json`): 32 of 32.
+
 What it does not do: bookmarks, history screen, extensions, password manager, downloads, protected video (no Widevine), a detached window, accepting a bad certificate, search suggestions while typing, the assistant reading the open page. Sign-in to Google may be refused, because Google blocks embedded browsers; "Open in system browser" is the way out.
 
-Residual risk. BM1 resolves the name and Chromium then connects, and the two lookups can differ: a name whose answer changes between them (DNS rebinding with a zero TTL) gets one request through. WebRTC and WebTransport do not pass `webRequest`. The search engine sees every query the owner sends it, with the owner's address.
+Residual risk. The filter resolves the name and Chromium then connects, and the two lookups can differ (DNS rebinding with a zero TTL): such a request is sent, and SR6 withholds its answer, so the page can cause a blind request but not read one. TURN over TCP and WebTransport do not pass `webRequest`, so a page can still probe whether a local port is open. A private name the owner opened keeps its standing until the app quits. The search engine sees every query the owner sends it, with the owner's address.
 
 Reverse it by removing the edition gate; the clear-data command then deletes `userData/Partitions/osionos-browser` (SB15).
