@@ -17,6 +17,8 @@ import { pickFolder, rows } from "./machines-steps-folder.mjs";
 import { toggleSections } from "./machines-steps-hold.mjs";
 import { ANCHOR } from "./machines-steps-write.mjs";
 import { focusRow } from "./machines-tree.mjs";
+import { dragSteps } from "./machines-steps-drag.mjs";
+import { computerDragSteps } from "./machines-steps-drag-disk.mjs";
 
 const CTRL = 2;
 const INBOX = "Inbox";
@@ -137,6 +139,8 @@ async function clipSteps(ctx) {
     paste: { from: studio, name: NAMES.cut, fromAnchor: ANCHOR, to: roam, onto: DROP, shot: "machines-cut-box" } });
   await cut(ctx, { check: "machine-cut-back", body: BODIES.back, source: join(dirs.inbox, NAMES.back), target: join(dirs.studio, ANCHOR, NAMES.back),
     paste: { from: roam, name: NAMES.back, fromAnchor: DROP, to: studio, onto: ANCHOR, shot: "machines-cut-back-box" } });
+  await dragSteps(ctx, studio, roam, { ...dirs, anchor: ANCHOR, dropRow: DROP });
+  await computerDragSteps(ctx, roam, { ...dirs, dropRow: DROP });
   const left = [...temps(dirs.studio), ...temps(dirs.inbox)];
   say("machine-paste-leaves-no-temp", left.length === 0, `temps ${JSON.stringify(left)}`);
   await p.shot("machines-after-clip");

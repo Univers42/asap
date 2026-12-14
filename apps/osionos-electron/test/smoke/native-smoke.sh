@@ -71,7 +71,8 @@ profile) set -- -e SMOKE_SCRIPT=native-profile-smoke.mjs -e SMOKE_SERVE_PORT=809
 machines)
   install_router
   shots="${NATIVE_SMOKE_SHOTS:-$OUT/shots}" && mkdir -p "$shots"
-  set -- -v "$shots":/shots -e SMOKE_SHOTS=/shots -e SMOKE_SCRIPT=machines-smoke.mjs -e ASAP_LOCAL_STORE=files ;;
+  # SMOKE_DISK: This computer's granted folders, one end of the computer-machine drags (MW83).
+  set -- -v "$shots":/shots -e SMOKE_SHOTS=/shots -e SMOKE_SCRIPT=machines-smoke.mjs -e SMOKE_DISK=1 -e ASAP_LOCAL_STORE=files ;;
 *) echo "usage: $0 [files|files-db|rows|profile|machines]" >&2; exit 2 ;;
 esac
 # In the background so a TERM reaches the trap at once instead of after the container ends.
