@@ -60,9 +60,16 @@ const STDERR_STATES = [
   [/^subsystem request failed on channel \d+$/, "no-sftp"],
 ];
 const lineState = (line) => STDERR_STATES.find(([pattern]) => pattern.test(line))?.[1];
+// MS52: a disconnect reason is the only text a server that holds no pinned key can put into
+// stderr, and ssh passes its CRLF through as whole lines, so any disconnect line makes the attempt
+// offline whatever follows it: a retry, never a refusal that skips the route and nudges a re-pin.
+// Caveat: a real disconnect that names a refusal (sshd's "Too many authentication failures")
+// reads offline too, and the owner sees a retry instead of needs-key.
+const DISCONNECT = "Received disconnect from ";
 export function classifyStderr(text) {
-  const states = text.split(/\r?\n/).map(lineState).filter(Boolean);
-  return states.at(-1) ?? "offline";
+  const lines = text.split(/\r?\n/);
+  if (lines.some((line) => line.startsWith(DISCONNECT))) return "offline";
+  return lines.map(lineState).filter(Boolean).at(-1) ?? "offline";
 }
 
 export function collectStderr(stream) {

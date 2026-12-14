@@ -10,6 +10,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { startSshd, sshdSkipReason } = require("./support/sshd-fixture.js");
 const { defer } = require("./support/defer.js");
+const { disconnectServer } = require("./support/ssh-wire-fakes.js");
 
 const load = () => import("../native/machineLink.mjs");
 const SKIP = { skip: sshdSkipReason() ?? false, timeout: 30_000 };
@@ -88,6 +89,28 @@ for (const [name, options, state] of [["needs-key", { authorize: false }, "needs
     const machine = machineFor({ port: sshd.port, hostKey: sshd.hostKeyLine, routes: [route("r1", "127.0.0.1")] });
     const { link } = await openLink(t, { machine, sshd });
     assert.deepEqual(await settled(link), { state, route: null });
+  });
+}
+
+// MS52 (the magistrate's inject.mjs): an unpinned server's pre-kex disconnect reason is the only
+// text it can put into ssh's stderr. Read as a refusal, it skipped the route for 10 min and nudged
+// the owner to forget and re-pin, which is a MITM's opening.
+const FORGED_REASONS = {
+  "a single-line host key refusal": "Host key verification failed.",
+  "a CRLF reason ending in a denial": `x\r\n${USER}@127.0.0.1: Permission denied (publickey).`,
+};
+for (const [name, reason] of Object.entries(FORGED_REASONS)) {
+  test(`MS52: a forged disconnect reason, ${name}, is offline with no re-pin nudge`, SKIP, async (t) => {
+    const sshd = await fixture(t);
+    const forger = await disconnectServer(reason);
+    defer(t, () => forger.close());
+    const machine = machineFor({ port: forger.port, hostKey: sshd.hostKeyLine, routes: [route("r1", "127.0.0.1")] });
+    const { link } = await openLink(t, { machine, sshd });
+    const seen = [];
+    link.onState((status) => seen.push(status));
+    assert.deepEqual(await settled(link), { state: "offline", route: null });
+    assert.deepEqual(link.state(), { state: "offline", route: null }, "no notes: the route is not skipped as another machine");
+    assert.ok(seen.every((status) => !status.notes), JSON.stringify(seen));
   });
 }
 
