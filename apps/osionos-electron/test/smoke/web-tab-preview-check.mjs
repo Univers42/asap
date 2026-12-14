@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { CDP_HTTP, cdp, sleep } from "./smoke-cdp.mjs";
+import { CLICK_CHECKS, checkExplorerClicks } from "./web-tab-open-click-check.mjs";
 
 const FILES_PAGE = "app://files/index.html";
 const VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/";
@@ -18,7 +19,7 @@ const ROOT_ID = "1b2c3d4e5f60718a";
 const HTML_TAB = "smoke-preview-html";
 const PDF_TAB = "smoke-preview-pdf";
 export const PREVIEW_CHECKS = ["web-tab-preview-mints", "web-tab-preview-opens", "web-tab-preview-opaque-origin",
-  "web-tab-preview-cannot-reach-loopback", "web-tab-preview-pdf-viewer", "web-tab-preview-open-refuses-token"];
+  "web-tab-preview-cannot-reach-loopback", "web-tab-preview-pdf-viewer", "web-tab-preview-open-refuses-token", ...CLICK_CHECKS];
 const PAGE = `<!doctype html><title>preview page</title><link rel=stylesheet href="style.css">
 <p id=p>a local page</p><script src="page.js"></script>`;
 
@@ -66,6 +67,8 @@ function grantFolder() {
   writeFileSync(join(dir, "page.js"), "window.scriptRan = true;\n");
   writeFileSync(join(dir, "sibling.txt"), "a sibling the page may not read\n");
   writeFileSync(join(dir, "doc.pdf"), pdf("preview"));
+  writeFileSync(join(dir, "UPPER.PDF"), pdf("upper"));
+  writeFileSync(join(dir, "enter.pdf"), pdf("enter"));
   const store = join(userData(), "files-edition");
   const file = join(store, "folders.json");
   const before = existsSync(file) ? readFileSync(file, "utf8") : null;
@@ -154,6 +157,9 @@ async function run(ctx, dir) {
     try { await probeHtml(ctx, target, server.address().port, seen); } finally { server.closeAllConnections(); await new Promise((r) => server.close(r)); }
   }
   await probePdf(ctx, pdfUrl);
+  // The clicks open tabs of their own: the direct ones close first, so the views stay under ADR 0111's 6.
+  for (const tab of [HTML_TAB, PDF_TAB]) await ctx.inApp(bridge("close", tab)).catch(() => {});
+  await checkExplorerClicks(ctx);
 }
 
 /** Runs the preview checks; verdicts go through `verdict`, SKIP lines come back for the caller to push. */
