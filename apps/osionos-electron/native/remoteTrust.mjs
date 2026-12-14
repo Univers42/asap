@@ -6,10 +6,20 @@
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { tempName } from "./remoteNames.mjs";
 
-const SHARED_PATH = Object.freeze({ error: "PermissionDenied", why: "shared-path" });
+// The machine half of WRITES-CONTRACT's closed why set, each with the one code it travels with, so
+// the frame words a refusal from a name and main never sends free text (mirrors W1's hostFsWhy).
+export const MACHINE_WHY = Object.freeze({
+  git: "PermissionDenied", "too-large": "TooLarge", "shared-path": "PermissionDenied", "not-yours": "ReadOnly",
+  "unsafe-rename": "ReadOnly", "no-atomic-replace": "Unsupported", name: "Unsupported", "server-read-only": "ReadOnly",
+});
 
-/** A wire error that carries the contract's `why` (WRITES-CONTRACT), so the answer can name the reason. */
-export const refused = (error, why) => Object.assign(fsFail(error), { why });
+/** A wire error that carries the contract's `why`; a why outside the set, or with another code, is a bug here. */
+export function refused(error, why) {
+  if (MACHINE_WHY[why] !== error || !Object.hasOwn(MACHINE_WHY, why)) throw new Error(`no such why for ${error}: ${why}`);
+  return Object.assign(fsFail(error), { why });
+}
+
+const SHARED_PATH = Object.freeze({ error: "PermissionDenied", why: "shared-path" });
 const WRITABLE_BY_OTHERS = 0o022;
 const STICKY = 0o1000;
 

@@ -15,6 +15,21 @@ const load = (name) => import(pathToFileURL(path.join(__dirname, "..", "native",
 const skip = sftpServerSkipReason() ?? false;
 const UID = process.getuid();
 
+test("WRITES-CONTRACT: a machine why is one of a closed set and always travels with its own code", async () => {
+  const { refused, MACHINE_WHY } = await load("remoteTrust.mjs");
+  assert.deepEqual({ ...MACHINE_WHY }, {
+    git: "PermissionDenied", "too-large": "TooLarge", "shared-path": "PermissionDenied", "not-yours": "ReadOnly",
+    "unsafe-rename": "ReadOnly", "no-atomic-replace": "Unsupported", name: "Unsupported", "server-read-only": "ReadOnly",
+  });
+  assert.ok(Object.isFrozen(MACHINE_WHY));
+  for (const [why, code] of Object.entries(MACHINE_WHY)) {
+    const error = refused(code, why);
+    assert.deepEqual([error.wireCode, error.why], [code, why]);
+  }
+  assert.throws(() => refused("ReadOnly", "git"), /git/);
+  assert.throws(() => refused("ReadOnly", "page"), /page/);
+});
+
 test("MW20: only the MW7 temp grammar is ours to hide", async () => {
   const { isOurTemp, tempName } = await load("remoteNames.mjs");
   assert.match(tempName(), /^\.osionos-[0-9a-f]{32}\.tmp$/);
