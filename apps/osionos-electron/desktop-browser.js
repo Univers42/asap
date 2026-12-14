@@ -60,7 +60,7 @@ function stateOf(tab) {
   };
 }
 
-function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date.now, timers = globalThis, resolveHost = null, networkInterfaces = os.networkInterfaces, app = null, platform = process.platform }) {
+function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date.now, timers = globalThis, resolveHost = null, networkInterfaces = os.networkInterfaces, app = null, platform = process.platform, history = null }) {
   const tabs = new Map();
   const network = createOwnNetwork({
     resolveHost: resolveHost || ((host) => session.fromPartition(PARTITION).resolveHost(host)),
@@ -172,7 +172,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
       isShown: () => tab.shown,
       mainContents: () => w.webContents,
       onChord: (chord) => toPage("browser:chord", { tabId: tab.id, chord }),
-      onCrash: () => hide(tab),
+      onCrash: () => hide(tab), history,
       platform,
     });
     tab.view.setBackgroundColor(PAGE_BACKGROUND);
@@ -292,9 +292,9 @@ function registerBrowserIpc(ipcMain, tabs, allowed) {
 
 // The web tab (ADR 0111): views in their own partition with their own guards, so the app's
 // guards return early for them (BD6, SB1). Main's one call; null when the gate is shut.
-function startWebTab({ edition, remote, noSandbox, ipcMain, allowed, ...electron }) {
+function startWebTab({ edition, remote, noSandbox, ipcMain, allowed, historyDir, profile, ...electron }) {
   if (!webTabFor(edition, { remote, noSandbox })) return null;
-  const tabs = createBrowserTabs(electron);
+  const tabs = createBrowserTabs({ ...electron, history: require("./desktop-browsing-history-ipc").startBrowsingHistory({ ipcMain, allowed, historyDir, profile, ...electron }) });
   registerBrowserIpc(ipcMain, tabs, allowed);
   return tabs;
 }

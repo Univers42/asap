@@ -111,3 +111,33 @@ describe("web tab wiring", () => {
     assert.equal(listeners.get("browser:chord").length, 0);
   });
 });
+
+describe("browsing history wiring (ADR 0114 LS14)", () => {
+  it("main passes one folder in userData and the profile's name", () => {
+    assert.match(source("main.js"), /startWebTab\(\{[^\n]*historyDir: path\.join\(app\.getPath\("userData"\), "browsing-history"\), profile: PROFILE\.name \}\);/);
+  });
+
+  it("the preload has no history without the web tab, or on another origin", () => {
+    assert.equal(runPreload({ argv: [], origin: "app://osionos" }).api.browsingHistory, undefined);
+    assert.equal(runPreload({ argv: ["--osionos-web-tab"], origin: "http://127.0.0.1:4000" }).api.browsingHistory, undefined);
+  });
+
+  it("snapshot, clear, user and forget invoke; onVisit relays and unsubscribes", async () => {
+    const { api, calls, emit, listeners } = runPreload({ argv: ["--osionos-web-tab"], origin: "app://osionos" });
+    assert.deepEqual(Object.keys(api.browsingHistory).sort(), ["clear", "forget", "onVisit", "snapshot", "user"]);
+    await api.browsingHistory.snapshot();
+    await api.browsingHistory.user("u1");
+    await api.browsingHistory.forget("u2");
+    await api.browsingHistory.clear();
+    assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+      ["invoke", "history:snapshot"], ["invoke", "history:user", "u1"], ["invoke", "history:forget", "u2"], ["invoke", "history:clear"],
+    ]);
+    const visits = [];
+    const stop = api.browsingHistory.onVisit((v) => visits.push(v));
+    emit("history:visit", { url: "https://example.com/", title: "", frecency: 1 });
+    stop();
+    emit("history:visit", { url: "https://other.example/", title: "", frecency: 2 });
+    assert.deepEqual(visits.map((v) => v.url), ["https://example.com/"]);
+    assert.equal(listeners.get("history:visit").length, 0);
+  });
+});
