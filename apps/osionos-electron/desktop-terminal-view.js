@@ -136,11 +136,12 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
 
   // VS Code's terminal menu Paste (ADR 0109 WB3) reads through main, never the page's own
   // navigator.clipboard, so it is held with the keys (TP7): a page that moved the view under the
-  // owner's pointer gets no paste from the menu item that landed there either.
-  function readClipboard(event, read) {
+  // owner's pointer gets no paste from the menu item that landed there either. The guard is
+  // decided when the page asks; Electron 44's clipboard.readText() answers a Promise.
+  async function readClipboard(event, read) {
     const wc = view && !view.webContents.isDestroyed() ? view.webContents : null;
     if (!wc || !visible || now() < heldUntil || !senderAllowed(event, wc, "terminal")) return "";
-    const text = read();
+    const text = await read();
     return typeof text === "string" ? text : "";
   }
 
