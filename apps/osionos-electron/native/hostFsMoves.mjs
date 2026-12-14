@@ -6,28 +6,14 @@
 // Caveat: the occupant check compares realpaths by prefix, so a link inside the folder that points at
 // another root is moved as a link, not refused; and a same-user program can change the tree between
 // the checks and the rename (the same gap LF53 names), which the rename itself does not re-check.
-import { lstat, readdir } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { isFsRel } from "./.generated/hostfs/fs-wire.mjs";
 import { isInside, resolveEntry, resolveTarget } from "./.generated/hostfs/fs-confine.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { GateRefusal } from "./hostFsLimits.mjs";
 import { touchesGit } from "./hostFsWrites.mjs";
-import { walkFolder } from "./folderWalk.mjs";
-
-const isPage = (name) => /\.omd$/i.test(name);
-const relOf = (real, abs) => path.relative(real, abs).split(path.sep).join("/");
-const WALK_REFUSALS = { git: "PermissionDenied", page: "ReadOnly", budget: "TooLarge", unreadable: "PermissionDenied" };
-
-async function isThere(abs) {
-  try {
-    await lstat(abs);
-    return true;
-  } catch (error) {
-    if (error?.code === "ENOENT") return false;
-    throw fsFail(error);
-  }
-}
+import { isThere, pageRefusal, relOf, walkedOrRefused } from "./hostFsEntryChecks.mjs";
 
 // The folder the entry goes into, as a realpath inside the root; "" is the root itself (LF65).
 async function intoFolder(real, toDir) {
@@ -36,16 +22,6 @@ async function intoFolder(real, toDir) {
   if (touchesGit(relOf(real, dir))) throw fsFail("PermissionDenied");
   if (!(await lstat(dir)).isDirectory()) throw fsFail("NotADirectory");
   return dir;
-}
-
-// LF54: in a workspace root a page never moves, nor a folder holding one or standing beside its
-// own `<name>.omd`, at either end.
-async function pageRefusal(entry, target, dir, folder) {
-  if (isPage(entry) || isPage(target)) return true;
-  if (!folder) return false;
-  const wanted = `${path.basename(entry)}.omd`.toLowerCase();
-  const pageBeside = async (folderOf) => (await readdir(folderOf)).some((name) => name.toLowerCase() === wanted);
-  return (await pageBeside(path.dirname(entry))) || (await pageBeside(dir));
 }
 
 /** Both ends of a move checked on realpaths: what moves, where it lands, and whether it is a folder. */
@@ -65,11 +41,8 @@ async function checkMove({ real, rel, toDir, landing, claimed, pages, walk }) {
   if ((await claimed()).some((dirOf) => isInside(entry, dirOf) || isInside(target, dirOf))) {
     throw fsFail("PermissionDenied");
   }
-  if (pages && (await pageRefusal(entry, target, dir, folder))) throw fsFail("ReadOnly");
-  if (walk && folder) {
-    const walked = await walkFolder(entry, { pages });
-    if (walked.refused) throw fsFail(WALK_REFUSALS[walked.refused]);
-  }
+  if (pages && (await pageRefusal(entry, target, folder))) throw fsFail("ReadOnly");
+  if (walk && folder) await walkedOrRefused(entry, pages);
   return { targetRel: relOf(real, target), folder, into: relOf(real, dir) };
 }
 
