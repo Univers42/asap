@@ -167,14 +167,14 @@ async function offerEngines(options) {
 }
 
 // The folder offers first, then the engines, under one cap of boxes per launch (LE10).
-function launchOffers({ win, dialog, documentsDir, userDataDir, databases, openAttach }) {
-  const { offerEngine, offerLogin, showLoginResult } = folderDialogs({ dialog, window: () => win });
+function launchOffers({ win, dialog, documentsDir, userDataDir, databases, openAttach, inOneBox = null }) {
+  const { offerEngine, offerLogin, showLoginResult } = folderDialogs({ dialog, window: () => win, inOneBox });
   const declinedFile = path.join(userDataDir, "files-edition", "declined-folders.json");
   const logins = loginsFile({ file: path.join(documentsDir, FOLDER_NAME, LOGINS_FILE) });
   // Lazy: the keychain is asked only when a login box is about to say where the password goes.
   const inKeychain = () => sealedFiles(require("electron").safeStorage).sealed;
   offerWhenFocused({
-    win, dialog, documentsDir, userDataDir, databases,
+    win, dialog, documentsDir, userDataDir, databases, inOneBox,
     afterFolders: (folders) => offerEngines({
       room: OFFERS_MAX - folders.length, declinedFile, databases, logins, inKeychain, openAttach,
       ask: offerEngine, askLogin: offerLogin, showResult: showLoginResult,

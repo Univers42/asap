@@ -228,7 +228,7 @@ app.whenReady().then(async () => {
   }
   if (IS_FILES) {
     try {
-      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider, confirmSystem, confirmTrashFolder: (q) => askOver(dialog, mainWindow && !mainWindow.isDestroyed() ? mainWindow : null, trashFolderBox(q)), folderDialogs: require("./desktop-folder-dialogs").folderDialogs({ dialog, window: () => mainWindow }), machine: { confirmRoutes, confirmKey, isFocused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) } });
+      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider, confirmSystem, confirmTrashFolder: (q) => askOver(dialog, mainWindow && !mainWindow.isDestroyed() ? mainWindow : null, trashFolderBox(q)), folderDialogs: require("./desktop-folder-dialogs").folderDialogs({ dialog, window: () => mainWindow, inOneBox: (show) => filesEdition.inOneBox(show) }), machine: { confirmRoutes, confirmKey, isFocused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) } });
     } catch (e) { dialog.showErrorBox("ASAP could not open its workspace folders", e && e.message ? e.message : String(e)); app.exit(1); return; }
     if (filesEdition.machines) watchMachines({ machines: filesEdition.machines, powerMonitor, app });
     filesEdition.watchPages((change) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("asap:pages-changed", change); });
@@ -256,7 +256,7 @@ app.whenReady().then(async () => {
     console.error("[desktop] tailnet proxy exception not applied; every request uses the system proxy:", e && e.message ? e.message : e);
   }
   createWindow();
-  if (filesEdition) require("./desktop-files-edition").openAfterWindow({ win: mainWindow, openDatabases: filesEdition.openDatabases, onUnlocked: () => { if (filesEdition.databases) require("./desktop-engine-offer").launchOffers({ win: mainWindow, dialog, documentsDir: app.getPath("documents"), userDataDir: app.getPath("userData"), databases: filesEdition.databases, openAttach: (fill) => (mountsWindow ??= createMountsWindow({ databases: filesEdition.databases, whenReady: filesEdition.whenReady })).open(fill) }); } });
+  if (filesEdition) require("./desktop-files-edition").openAfterWindow({ win: mainWindow, openDatabases: filesEdition.openDatabases, onUnlocked: () => { if (filesEdition.databases) require("./desktop-engine-offer").launchOffers({ win: mainWindow, dialog, documentsDir: app.getPath("documents"), userDataDir: app.getPath("userData"), databases: filesEdition.databases, inOneBox: filesEdition.inOneBox, openAttach: (fill) => (mountsWindow ??= createMountsWindow({ databases: filesEdition.databases, whenReady: filesEdition.whenReady })).open(fill) }); } });
   // OS-level recovery that works even if the renderer is completely dead (a black
   // screen can't receive in-page keystrokes): Ctrl/Cmd+Shift+R reloads to the app home.
   globalShortcut.register("CommandOrControl+Shift+R", () => {

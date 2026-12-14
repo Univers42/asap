@@ -3,9 +3,20 @@
 // can open them but cannot answer them.
 const NAMES_SHOWN = 12;
 
-// dialog: Electron's. window(): the app's BrowserWindow or null.
-function folderDialogs({ dialog, window }) {
+// dialog: Electron's. window(): the app's BrowserWindow or null. inOneBox: the app's box limiter
+// (hostFsBoxes.mjs), or none where no machine or files box exists to stack on.
+function folderDialogs({ dialog, window, inOneBox = null }) {
   const live = () => { const win = window(); return win && !win.isDestroyed() ? win : null; };
+  // MS55: a launch offer or a folder confirm never stacks on a machine or files box. A refused box
+  // is dropped as "Not now" / Cancel, and a launch offer comes back at the next launch.
+  // Caveat: the limiter's rate cap counts these boxes too, so a fourth box within 10 s of the first
+  // (an owner answering a long launch fast) is dropped the same way, and each of them leaves one
+  // fewer machine box for those 10 s.
+  const oneBox = async (show) => {
+    if (!inOneBox) return show();
+    const { refused, answer } = await inOneBox(show);
+    return refused ? null : answer;
+  };
   // WHY wait and not give up: closing the previous box does not always hand focus straight
   // back (seen with no window manager, 2026-12-12), and the next offer would go unshown.
   const focused = async () => {
@@ -16,8 +27,8 @@ function folderDialogs({ dialog, window }) {
   const offer = async (box) => {
     const win = await focused();
     if (!win) return "later";
-    const { response } = await dialog.showMessageBox(win, { type: "question", buttons: ["Attach", "Not now", "Don't ask again"], defaultId: 1, cancelId: 1, ...box });
-    return ["attach", "later", "never"][response] ?? "later";
+    const shown = await oneBox(() => dialog.showMessageBox(win, { type: "question", buttons: ["Attach", "Not now", "Don't ask again"], defaultId: 1, cancelId: 1, ...box }));
+    return ["attach", "later", "never"][shown?.response] ?? "later";
   };
   const listed = (names) => `${names.slice(0, NAMES_SHOWN).join("\n")}${names.length > NAMES_SHOWN ? `\n… and ${names.length - NAMES_SHOWN} more` : ""}`;
   return {
@@ -32,12 +43,12 @@ function folderDialogs({ dialog, window }) {
     async confirmFolder({ folder, names }) {
       const win = live();
       if (!win) return false;
-      const { response } = await dialog.showMessageBox(win, {
+      const shown = await oneBox(() => dialog.showMessageBox(win, {
         type: "question", buttons: ["Attach", "Cancel"], defaultId: 1, cancelId: 1, title: "Attach a folder",
         message: `Attach ${names.length} SQLite ${names.length === 1 ? "database" : "databases"} from this folder?`,
         detail: `${folder}\n\n${listed(names)}\n\nASAP will open these files and can change them when you edit their tables.`,
-      });
-      return response === 0;
+      }));
+      return shown?.response === 0;
     },
     // The launch offer (ruling own-folder-offer OF5): Escape and Enter both mean "Not now", so a
     // reflex key press never attaches and never silences the offer for good.

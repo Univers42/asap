@@ -56,8 +56,9 @@ async function offerOwnFolders({ documentsDir, declinedFile, databases, ask, log
 
 // Runs the offer at the window's first focus (OF1): a window in the background raises no box.
 // afterFolders(shown): what follows the folder boxes in the same launch (the engine offer).
-function offerWhenFocused({ win, dialog, documentsDir, userDataDir, databases, afterFolders = async () => {} }) {
-  const { offerFolder } = folderDialogs({ dialog, window: () => win });
+// inOneBox: the app's box limiter (MS55), or none.
+function offerWhenFocused({ win, dialog, documentsDir, userDataDir, databases, inOneBox = null, afterFolders = async () => {} }) {
+  const { offerFolder } = folderDialogs({ dialog, window: () => win, inOneBox });
   const run = () => offerOwnFolders({ documentsDir, declinedFile: path.join(userDataDir, "files-edition", "declined-folders.json"), databases, ask: offerFolder })
     .then(afterFolders)
     .catch((e) => console.error("[files] databases folder offer:", e.message));
