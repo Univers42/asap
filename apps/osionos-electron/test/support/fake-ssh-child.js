@@ -42,9 +42,10 @@ function createFakeSpawn(script) {
   return { spawn, calls, children: () => calls.map((call) => call.child) };
 }
 
-// Ready SFTP: answers like sftp-server and exits 0 when its stdin ends, as ssh does.
-const serveSftp = (handlers) => (child) => {
-  serveFake({ toClient: child.stdout, fromClient: child.stdin, handlers });
+// Ready SFTP: answers like sftp-server and exits 0 when its stdin ends, as ssh does. `tree` replaces
+// the fake server's default one.
+const serveSftp = (handlers, tree) => (child) => {
+  serveFake({ toClient: child.stdout, fromClient: child.stdin, handlers, tree });
   child.stdin.on("end", () => child.exit(0));
 };
 // Prints `text` on stderr and exits 255, the way ssh reports a refused dial.

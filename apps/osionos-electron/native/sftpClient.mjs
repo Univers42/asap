@@ -196,10 +196,11 @@ async function readPages(session, handle, limits) {
   return { entries, skipped, truncated: true };
 }
 
-async function readRange(session, handle, { offset, length, limits }) {
+async function readRange(session, handle, { offset, length, limits, pace }) {
   const parts = [];
   for (let got = 0; got < length;) {
-    const data = await session.call("read", { handle, offset: offset + got, length: Math.min(limits.readChunk, length - got) });
+    pace.before();
+    const data = await pace.step(session.call("read", { handle, offset: offset + got, length: Math.min(limits.readChunk, length - got) }));
     if (data === EOF || data.length === 0) break;
     parts.push(data);
     got += data.length;
@@ -230,15 +231,19 @@ export function createSftpClient({ input, output, onFatal, limits: overrides = {
         await closeQuietly(session, handle);
       }
     },
-    async read(path, offset, length) {
+    /**
+     * `pace` (ADR 0113 BF13-cap5, cap7) wraps every request in `step` (the link's per-op deadline)
+     * and calls `before()` ahead of each READ, which throws to stop; the handle is closed either way.
+     */
+    async read(path, offset, length, { step = (work) => work, before = () => {} } = {}) {
       if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0) throw fsFail("Io");
       if (length > limits.maxRead) throw fsFail("TooLarge");
-      if ((await statOf("stat", path)).kind === "dir") throw fsFail("IsADirectory");
-      const handle = await session.call("open", { path });
+      if ((await step(statOf("stat", path))).kind === "dir") throw fsFail("IsADirectory");
+      const handle = await step(session.call("open", { path }));
       try {
-        return await readRange(session, handle, { offset, length, limits });
+        return await readRange(session, handle, { offset, length, limits, pace: { step, before } });
       } finally {
-        await closeQuietly(session, handle);
+        await step(closeQuietly(session, handle)).catch(() => null);
       }
     },
     ...writeMethods(session, { checkPath, kindOf: describe }),

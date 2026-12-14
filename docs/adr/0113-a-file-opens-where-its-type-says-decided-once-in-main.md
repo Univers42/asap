@@ -234,3 +234,81 @@ Two paths fail. Both are this ADR's resolver split, and neither is a type proble
 PROCEED-WITH-CONDITIONS on slice 1. BLOCK on media until BF15–BF19 are measured, on
 machine roots until the BF13 spike and a re-rule, and on attachments until a
 separate ruling.
+
+## BF13 cap ruling (2026-12-14)
+
+**Verdict: PROCEED-WITH-CONDITIONS on 16 MiB** (`MACHINE_PREVIEW_MAX_BYTES = 16 << 20`,
+16,777,216 bytes), with a 48 MiB budget across all tabs and a read deadline that does not
+use the link's 10 s op deadline. 8 MiB is refused: it fails the owner's 13,309,497-byte PDF.
+32 and 64 MiB are refused: the code cannot read them within the deadline (facts below), and no
+measured file of the owner's needs them.
+
+Facts (worktree a9cac6db):
+
+- `sftpClient.mjs:17` caps one `client.read` at `maxRead: 16 << 20` with `readChunk: 32 << 10`.
+  `readRange` (`sftpClient.mjs:199-207`) issues one 32 KiB READ at a time and waits for each,
+  so throughput is about 32 KiB per round trip. That is derived from the code. It is an
+  estimate and was not measured: 13.3 MB = 407 round trips, about 0.4 s at 1 ms RTT, 8 s at
+  20 ms, 20 s at 50 ms. 32 MiB = 1,024 round trips, about 51 s at 50 ms.
+- `link.run` (`machineLink.mjs:236-240`) wraps every op in `withDeadline(opDeadline = 10 000 ms)`
+  (`machineLink.mjs:24`), and a miss calls `drop(attempt)` (`machineLink.mjs:49-53`). That kills
+  the ssh session, and MS41 backs off. A big preview over a 50 ms link would therefore cut the
+  whole machine off, every other open tab included, at the 10 s mark.
+- The limiter runs `ops: 2` per machine (`machineLink.mjs:25`). A 20 s read holds half of it, and
+  list, poll and save queue behind the other half.
+- `remoteFsOps.read` (`remoteFsOps.mjs:100-109`) returns base64, which holds about 2.3× the
+  bytes in main as a JS string next to the Buffer.
+- Worst case at 16 MiB without a budget: 6 views × 16 MiB = 96 MiB, plus a transient
+  `Buffer.concat` copy per read in flight. With the 48 MiB budget the most held in main is
+  48 MiB, plus 16 MiB for the one read in flight. Owner rule: far below 1 GB, and the base is
+  already about 1 GB RSS on Mac and Windows.
+
+Conditions (acceptance criteria for the builder):
+
+- **BF13-cap1** `MACHINE_PREVIEW_MAX_BYTES = 16 << 20`. It is one constant and is used for PDF and
+  raster preview from a machine root only. `FS_LIMITS.maxFileBytes` (8 MiB) stays the cap for
+  text, edit and save (`remoteSave.mjs:77`) and does not change. `sftpClient` `maxRead` does not
+  change either, so the read is one `client.read` call on one SFTP handle (BF13(b): read once, no
+  re-open per piece).
+- **BF13-cap2** The size check uses the stat size before any byte is read. Above the cap the open
+  answers `viewer:"file", why:"too-large"`, with "Open as text/hex". The read length is the stat
+  size, never more, so a file that grows after the stat cannot push the buffer past the cap.
+  The TOCTOU caveat (BF13(d)) at the read site names the new cap and not "8 MiB".
+- **BF13-cap3** Budget: at most 48 MiB of machine-preview bytes are reserved in main at once,
+  across every window and tab. The reservation is taken at stat time, before the read, and
+  released when the read fails, the read is cancelled, or the token dies (BF13(e)). An open that
+  would go past the budget is **refused** with `why:"busy"` and a line asking to close a preview
+  tab. Nothing is evicted: Chromium's PDF viewer can issue range requests after the first load,
+  so freeing a buffer under a live tab would break that tab.
+- **BF13-cap4** The bytes stay a Buffer from SFTP to the protocol response. No base64 string and no
+  copy through `remoteFsOps.read`'s wire shape. One copy is held per token.
+- **BF13-cap5** Deadline: a preview read must never call `drop(attempt)` because of its total
+  length. Each 32 KiB READ keeps the existing 10 s deadline, and a READ that misses it means the
+  link is dead, so dropping it is correct. The whole read has a ceiling of 60 s. When the ceiling
+  is passed, the reader stops issuing READs, closes the handle, releases the reservation, answers
+  `viewer:"file", why:"too-slow"` with "Open as text/hex", and **the link stays `ready`**.
+- **BF13-cap6** At most one preview read runs per machine at a time, so it never holds both
+  limiter slots. A second preview open on the same machine waits behind it (the wait counts
+  toward its own 60 s) or is refused `busy`, and never takes the second slot.
+- **BF13-cap7** Closing the tab, or the token dying, cancels a read in flight. The check runs
+  before each 32 KiB READ, so a closed tab stops costing link time within one round trip.
+- **BF13-cap8** The tab shows a loading state for the length of the read. A refusal shows its
+  reason (too-large, too-slow, busy) and does not fall through to hex silently.
+- **BF13-cap9** Tests, each with fake timers or a fake SFTP: (i) the 13,309,497-byte size opens;
+  16 MiB + 1 is refused before any READ is issued; (ii) a read whose chunks each take 200 ms
+  (≈ 102 s total) ends `too-slow` at 60 s with `link.state()` still `ready` and no `drop`;
+  (iii) a single READ that hangs past 10 s drops the link as today; (iv) three 16 MiB previews
+  fill the budget, the fourth is refused `busy`, and closing one lets a new open through;
+  (v) closing the tab mid-read releases the reservation and issues no more READs;
+  (vi) two previews on one machine never run at once.
+- **BF13-cap10** Before slice 3 ships, the spike measures the owner's 13.3 MB PDF over the real
+  Mac machine link: wall time, RTT, and main RSS before, during and after the read. The numbers
+  go into this ADR. Over 60 s means BF13-cap5 refuses the owner's own file, and the fix is
+  pipelined READs (several in flight), not a longer ceiling. That fix gets its own re-rule.
+- **BF13-cap11** Raising the cap above 16 MiB needs a re-rule with (a) pipelined READs, measured
+  above 1 MiB/s on a 50 ms link, and (b) a file the owner actually opens that is over 16 MiB.
+  A guess about scanned books is not that evidence.
+
+Caveat: the round-trip arithmetic above assumes one 32 KiB READ per RTT with no server-side
+delay. A server that answers short reads, or a link with jitter, is slower. That is why cap10
+measures the real link before ship and the estimate is not trusted.
