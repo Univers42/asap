@@ -39,6 +39,15 @@ async function world(t, { onRequest, edits = true, sensitive = true } = {}) {
   return { ...at, base, notes, root, session, ask, grants, save, link, requests: served.requests };
 }
 
+// MS23: nothing a session saw — answers, events, boxes — carries the remote folder, the user or the host.
+function assertNoLeak(at) {
+  at.events(at.session);
+  const text = JSON.stringify([at.seen, at.boxes]);
+  assert.equal(text.includes(at.base), false);
+  assert.equal(text.includes(os.userInfo().username), false);
+  assert.equal(text.includes(os.hostname()), false);
+}
+
 const asPosixRename = (req) => {
   if (req.op !== "rename") return undefined;
   const ext = Buffer.from("posix-rename@openssh.com");
@@ -158,9 +167,22 @@ test("MS23: no answer or event names the remote path, its user or its host", { s
   await at.store.setAllowEdits(at.root, true);
   await at.save("a.md", "hi");
   await at.ask({ op: "mkdir", rel: "x" });
-  at.events(at.session);
-  const text = JSON.stringify([at.seen, at.boxes]);
-  assert.equal(text.includes(at.base), false);
-  assert.equal(text.includes(os.userInfo().username), false);
-  assert.equal(text.includes(os.hostname()), false);
+  assertNoLeak(at);
+});
+
+test("MS23: every write answer and every why names no remote path, user or host, and each why is the contract's", { skip }, async (t) => {
+  const { MACHINE_WHY } = await load("remoteTrust.mjs");
+  const at = await world(t);
+  assert.deepEqual(await at.ask({ op: "allowEdits" }), { ok: true, allowEdits: true });
+  assert.deepEqual(await at.save("a.md", "hi"), { ok: true, saved: 2 });
+  assert.deepEqual(await at.ask({ op: "mkdir", rel: "x" }), { ok: true });
+  assert.deepEqual(await at.save(".git/config", "x"), { error: "PermissionDenied", why: "git" });
+  assert.deepEqual(await at.save("a\ud800.md", "x"), { error: "Unsupported", why: "name" });
+  fs.chmodSync(at.notes, 0o775);
+  assert.deepEqual(await at.save("b.md", "x"), { error: "PermissionDenied", why: "shared-path" });
+  fs.chmodSync(at.notes, 0o755);
+  const whys = at.seen.flat().map((answer) => answer?.body?.why ?? answer?.why).filter(Boolean);
+  assert.deepEqual(whys, ["git", "name", "shared-path"]);
+  for (const why of whys) assert.ok(Object.hasOwn(MACHINE_WHY, why));
+  assertNoLeak(at);
 });
