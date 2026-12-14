@@ -110,7 +110,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
       network,
       onReport: (contents, patch) => { const tab = tabOf(contents); if (tab) report(tab, { ...patch, url: contents.getURL() }); },
       preview: {
-        serve: createPreviewHandler({ folderOf: previews.folderOf }),
+        serve: createPreviewHandler({ entryOf: previews.entryOf }),
         boundHere: (contents, url) => { const tab = tabOf(contents); return Boolean(tab) && previews.isBoundTo(url, tab.id); },
       },
     }).then((ses) => { browserSession = ses; refuseClientCertificates(); return ses; }, (error) => { partition = null; throw error; });
