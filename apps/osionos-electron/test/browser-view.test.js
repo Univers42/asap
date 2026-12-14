@@ -229,3 +229,32 @@ describe("guardView", () => {
     ]);
   });
 });
+
+describe("the device and leave prompts a page can raise (BM7, BM8)", () => {
+  it("picks no bluetooth device for a page", () => {
+    const { wc } = guarded();
+    const event = fakeEvent();
+    const picked = [];
+    wc.emit("select-bluetooth-device", event, [{ deviceId: "a1" }], (id) => picked.push(id));
+    assert.equal(event.prevented, true);
+    assert.deepEqual(picked, [""]);
+  });
+
+  it("never lets a page hold the tab open with a leave prompt", () => {
+    const { wc } = guarded();
+    const event = fakeEvent();
+    wc.emit("will-prevent-unload", event);
+    assert.equal(event.prevented, true);
+  });
+
+  it("keeps WebRTC off the direct UDP path, so a page cannot learn the LAN address", () => {
+    const { wc } = guarded();
+    assert.equal(wc.webrtcPolicy, "disable_non_proxied_udp");
+  });
+
+  it("does not overwrite the private-address refusal with the cancel's own failure", () => {
+    const { wc, seen } = guarded();
+    wc.emit("did-fail-load", {}, -20, "ERR_BLOCKED_BY_CLIENT", "http://10.0.0.5/", true);
+    assert.deepEqual(seen.patches, []);
+  });
+});

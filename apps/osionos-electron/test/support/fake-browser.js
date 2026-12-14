@@ -46,6 +46,8 @@ function fakeContents(session = null) {
     stop() { wc.stops += 1; },
     send(channel, payload) { wc.sent.push({ channel, payload }); },
     getZoomFactor: () => 1,
+    webrtcPolicy: null,
+    setWebRTCIPHandlingPolicy(policy) { wc.webrtcPolicy = policy; },
   });
   return wc;
 }

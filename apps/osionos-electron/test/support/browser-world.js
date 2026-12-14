@@ -1,11 +1,12 @@
 "use strict";
 // One web-tabs main over fake electron pieces and a manual clock, shared by the browser tests.
 
+const { EventEmitter } = require("node:events");
 const { createBrowserTabs } = require("../../desktop-browser");
 const { fakeSession, fakeViewClass, fakeWindow } = require("./fake-browser");
 const { createFakeClock } = require("./fake-clock");
 
-function world({ proxy, resolveHost = async () => ({ endpoints: [] }), networkInterfaces = () => ({}), app = null } = {}) {
+function world({ proxy, resolveHost = async () => ({ endpoints: [] }), networkInterfaces = () => ({}), app = new EventEmitter() } = {}) {
   const ses = fakeSession(proxy);
   const asked = [];
   const win = fakeWindow();

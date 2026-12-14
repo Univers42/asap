@@ -157,7 +157,7 @@ if (terminalView) {
 }
 // The web tab (ADR 0109): views in their own partition with their own guards, so the early return above (BD6, SB1).
 const WEB_TAB = webTabFor(EDITION, { remote: Boolean(PROFILE.origin), noSandbox: app.commandLine.hasSwitch("no-sandbox") });
-const webTab = WEB_TAB ? createBrowserTabs({ mainWindow: () => mainWindow, session, shell }) : null;
+const webTab = WEB_TAB ? createBrowserTabs({ mainWindow: () => mainWindow, session, shell, app }) : null;
 if (webTab) registerBrowserIpc(ipcMain, webTab, appTopFrame);
 function startPtyHost() {
   const child = utilityProcess.fork(path.join(__dirname, "pty-host.js"), [], { serviceName: "osionos-terminal" });

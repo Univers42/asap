@@ -42,7 +42,7 @@ describe("createBrowserTabs", () => {
     const view = w.made[0];
     const prefs = view.options.webPreferences;
     assert.equal(prefs.session, w.ses);
-    assert.deepEqual({ ...prefs, session: null }, { session: null, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, webviewTag: false });
+    assert.deepEqual({ ...prefs, session: null }, { session: null, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, webviewTag: false, safeDialogs: true });
     assert.equal(view.visible, false);
     assert.deepEqual(w.win.children, [view]);
     assert.deepEqual(view.webContents.loads, ["https://example.com/"]);

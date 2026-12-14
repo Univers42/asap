@@ -54,7 +54,7 @@ function stateOf(tab) {
   };
 }
 
-function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date.now, timers = globalThis, resolveHost = null, networkInterfaces = os.networkInterfaces, platform = process.platform }) {
+function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date.now, timers = globalThis, resolveHost = null, networkInterfaces = os.networkInterfaces, app = null, platform = process.platform }) {
   const tabs = new Map();
   const network = createOwnNetwork({
     resolveHost: resolveHost || ((host) => session.fromPartition(PARTITION).resolveHost(host)),
@@ -78,12 +78,26 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   };
   const tabOf = (contents) => [...tabs.values()].find((tab) => liveContents(tab) === contents);
 
+  // BM4: with no handler Electron hands a site the first client certificate the owner holds. The
+  // web tab answers with none; every other window's prompt stays the app's. Once per main: a
+  // failed partition retries, and a second listener would answer twice.
+  let certificatesRefused = false;
+  const refuseClientCertificates = () => {
+    if (certificatesRefused) return;
+    certificatesRefused = true;
+    (app || require("electron").app).on("select-client-certificate", (event, contents, _url, _list, callback) => {
+      if (!ownsContents(contents)) return;
+      event.preventDefault();
+      callback();
+    });
+  };
+
   const ensurePartition = () => {
     partition = partition || openPartition({
       session,
       network,
       onProblem: (contents, problem) => { const tab = tabOf(contents); if (tab) report(tab, { problem, url: contents.getURL() }); },
-    }).then((ses) => { browserSession = ses; return ses; }, (error) => { partition = null; throw error; });
+    }).then((ses) => { browserSession = ses; refuseClientCertificates(); return ses; }, (error) => { partition = null; throw error; });
     return partition;
   };
 
@@ -129,7 +143,9 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   function build(tab, w, ses) {
     makeRoom(tab);
     const Ctor = View || require("electron").WebContentsView;
-    tab.view = new Ctor({ webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, webviewTag: false } });
+    // BM7: safeDialogs lets the owner stop a page's dialog loop. Not disableDialogs: a router's
+    // admin page asks confirm() before a reboot or a reset, and a silent "no" breaks it.
+    tab.view = new Ctor({ webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, webviewTag: false, safeDialogs: true } });
     tab.lastShown = now();
     guardView(tab.view.webContents, {
       chainUrl: () => tab.chainUrl,

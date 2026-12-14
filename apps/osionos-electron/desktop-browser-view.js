@@ -10,6 +10,8 @@ const { isBrowsableUrl } = require("./desktop-browser-url");
 const INERT_FRAME = /^(?:about:blank|about:srcdoc|data:|blob:https?:)/iu;
 const CHORDS = { KeyL: "address", KeyK: "launcher", KeyW: "close-tab" };
 const ABORTED = -3;
+// ERR_BLOCKED_BY_CLIENT: our own request filter cancelled the load and already said why.
+const BLOCKED_BY_CLIENT = -20;
 // Chromium's net error list keeps -200 to -299 for certificate errors. A refused certificate ends
 // as a failed load, which would otherwise replace the reason the owner needs to read.
 const isCertificateError = (code) => code <= -200 && code > -300;
@@ -105,7 +107,7 @@ function trackState(wc, { report, onCrash }) {
   wc.on("did-navigate-in-page", (_event, _url, isMainFrame) => { if (isMainFrame) report({ url: wc.getURL() }); });
   wc.on("page-title-updated", () => report({ title: wc.getTitle() }));
   wc.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
-    if (!isMainFrame || code === ABORTED) return;
+    if (!isMainFrame || code === ABORTED || code === BLOCKED_BY_CLIENT) return;
     // The page the tab showed before is gone, so its title must not label the failure.
     report({ title: "", problem: { kind: isCertificateError(code) ? "certificate" : "failed", detail: String(description) } });
   });
@@ -115,11 +117,24 @@ function trackState(wc, { report, onCrash }) {
   });
 }
 
+// BM7: a site never picks the owner's bluetooth device, and never holds the tab open with a
+// "leave this page?" prompt the owner cannot see behind the app.
+function refusePrompts(wc) {
+  wc.on("select-bluetooth-device", (event, _devices, callback) => {
+    event.preventDefault();
+    callback("");
+  });
+  wc.on("will-prevent-unload", (event) => event.preventDefault());
+}
+
 /** Every guard on a fresh view's webContents; the hooks are the tab's, so this file holds no state. */
 function guardView(wc, hooks) {
+  // BM8: a page learns no LAN address from a WebRTC candidate; only proxied UDP leaves.
+  wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
   guardNavigation(wc, hooks);
   guardKeyboard(wc, hooks);
   trackState(wc, hooks);
+  refusePrompts(wc);
 }
 
 module.exports = { guardView, moveAllowed, chordOf };
