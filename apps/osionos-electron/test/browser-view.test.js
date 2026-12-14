@@ -11,10 +11,11 @@ const { fakeContents, fakeEvent } = require("./support/fake-browser");
 function guarded({ from = "https://example.com/", shown = false, platform = "linux", isOwnNetwork = isOwnNetworkHost } = {}) {
   const wc = fakeContents();
   const main = fakeContents();
-  const seen = { loads: [], patches: [], chords: [], crashes: 0 };
+  const seen = { loads: [], patches: [], chords: [], crashes: 0, chain: [] };
   guardView(wc, {
     chainUrl: () => from,
     isOwnNetwork,
+    advanceChain: (url) => seen.chain.push(url),
     load: (url) => { seen.loads.push(url); return true; },
     report: (patch) => seen.patches.push(patch),
     isShown: () => shown,
@@ -101,6 +102,39 @@ describe("guardView", () => {
     assert.equal(navigate(fromOwned.wc, "will-navigate", "http://192.168.1.1/"), false);
     const toOwned = guarded({ isOwnNetwork: (host) => host === "nas.example" || isOwnNetworkHost(host) });
     assert.equal(navigate(toOwned.wc, "will-navigate", "http://nas.example/"), true);
+  });
+
+  it("judges a navigation from the frame that started it, not the tab's last address (BM2)", () => {
+    const lan = guarded({ from: "http://192.168.1.1/" });
+    const fromPublic = fakeEvent({ url: "http://192.168.1.1/admin", isMainFrame: true, initiator: { url: "https://evil.example/" } });
+    lan.wc.emit("will-navigate", fromPublic, fromPublic.url);
+    assert.equal(fromPublic.prevented, true);
+    const fromLan = fakeEvent({ url: "http://192.168.1.2/", isMainFrame: true, initiator: { url: "http://192.168.1.1/" } });
+    lan.wc.emit("will-frame-navigate", fromLan);
+    assert.equal(fromLan.prevented, false);
+    const gone = fakeEvent({ url: "http://192.168.1.2/", isMainFrame: true, initiator: { get url() { throw new Error("destroyed"); } } });
+    lan.wc.emit("will-navigate", gone, gone.url);
+    assert.equal(gone.prevented, true);
+    const typed = fakeEvent({ url: "http://192.168.1.2/", isMainFrame: true, initiator: null });
+    lan.wc.emit("will-navigate", typed, typed.url);
+    assert.equal(typed.prevented, false);
+  });
+
+  it("moves the chain along an allowed main-frame redirect, never a refused or subframe one (BM2)", () => {
+    const { wc, seen } = guarded();
+    navigate(wc, "will-redirect", "https://hop.example/");
+    navigate(wc, "will-redirect", "http://192.168.1.1/");
+    navigate(wc, "will-redirect", "https://ads.example/", false);
+    assert.deepEqual(seen.chain, ["https://hop.example/"]);
+  });
+
+  it("judges window.open from the opener's address, and no referrer as public (BM2)", () => {
+    const { wc, seen } = guarded({ from: "http://192.168.1.1/" });
+    wc.openHandler({ url: "http://192.168.1.2/", referrer: { url: "https://evil.example/" } });
+    wc.openHandler({ url: "http://192.168.1.3/", referrer: { url: "", policy: "no-referrer" } });
+    wc.openHandler({ url: "http://192.168.1.4/" });
+    wc.openHandler({ url: "http://192.168.1.5/", referrer: { url: "http://192.168.1.1/" } });
+    assert.deepEqual(seen.loads, ["http://192.168.1.5/"]);
   });
 
   it("refuses every certificate error and says so (BD15)", () => {

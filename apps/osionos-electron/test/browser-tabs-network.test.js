@@ -47,4 +47,15 @@ describe("the owner-opened private name", () => {
     assert.deepEqual(await decide(w.ses, fromPage("http://203.0.113.9/", "https://example.com/")), { cancel: true });
     assert.deepEqual(await decide(w.ses, fromPage("http://203.0.113.9/", "http://203.0.113.7/")), { cancel: false });
   });
+
+  it("judges each redirect hop from the last one, so a public hop cannot bounce back to the LAN", async () => {
+    const w = world({ resolveHost });
+    await w.tabs.open("t1", "http://192.168.1.1/");
+    const wc = w.made[0].webContents;
+    const hop = fakeEvent({ url: "https://hop.example/", isMainFrame: true });
+    wc.emit("will-redirect", hop, hop.url);
+    const back = fakeEvent({ url: "http://192.168.1.2/", isMainFrame: true });
+    wc.emit("will-redirect", back, back.url);
+    assert.deepEqual([hop.prevented, back.prevented], [false, true]);
+  });
 });

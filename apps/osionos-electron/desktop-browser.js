@@ -132,6 +132,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     tab.lastShown = now();
     guardView(tab.view.webContents, {
       chainUrl: () => tab.chainUrl,
+      advanceChain: (url) => { tab.chainUrl = url; },
       isOwnNetwork: network.isOwnNetwork,
       load: (url) => load(tab, url),
       report: (patch) => report(tab, patch),

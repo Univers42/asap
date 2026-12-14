@@ -41,20 +41,39 @@ function chordOf(input, platform) {
 
 const refusal = (url) => ({ kind: "blocked", detail: isBrowsableUrl(url) ? "private-address" : "scheme" });
 
-function guardNavigation(wc, { chainUrl, isOwnNetwork, load, report }) {
-  const judge = (event) => {
-    const allowed = event.isMainFrame === false ? subframeAllowed(event.url) : moveAllowed(chainUrl(), event.url, isOwnNetwork);
-    if (allowed) return;
+// The frame that asked for the move speaks for it, so a public frame inside a LAN page cannot move
+// the tab there; a destroyed initiator is unknown, and unknown counts as public.
+function startedFrom(event, chainUrl) {
+  if (!event.initiator) return chainUrl();
+  try {
+    return event.initiator.url;
+  } catch {
+    return null;
+  }
+}
+
+function guardNavigation(wc, { chainUrl, advanceChain, isOwnNetwork, load, report }) {
+  const judge = (event, from) => {
+    const allowed = event.isMainFrame === false ? subframeAllowed(event.url) : moveAllowed(from, event.url, isOwnNetwork);
+    if (allowed) return true;
     event.preventDefault();
     if (event.isMainFrame !== false) report({ problem: refusal(event.url) });
+    return false;
   };
-  wc.setWindowOpenHandler(({ url }) => {
-    if (moveAllowed(chainUrl(), url, isOwnNetwork)) load(url);
+  const judgeStarted = (event) => { judge(event, startedFrom(event, chainUrl)); };
+  // A redirect has no initiator of its own: each hop is judged from the last, so the chain moves.
+  const judgeRedirect = (event) => {
+    if (judge(event, chainUrl()) && event.isMainFrame !== false) advanceChain(event.url);
+  };
+  // Caveat: a page that strips its referrer (rel=noreferrer) reads as public, so a LAN page's own
+  // noreferrer link to its LAN is refused; the owner can still type the address.
+  wc.setWindowOpenHandler(({ url, referrer }) => {
+    if (moveAllowed((referrer && referrer.url) || "", url, isOwnNetwork)) load(url);
     return { action: "deny" };
   });
-  wc.on("will-navigate", judge);
-  wc.on("will-redirect", judge);
-  wc.on("will-frame-navigate", judge);
+  wc.on("will-navigate", judgeStarted);
+  wc.on("will-redirect", judgeRedirect);
+  wc.on("will-frame-navigate", judgeStarted);
   wc.on("will-attach-webview", (event) => event.preventDefault());
   wc.on("certificate-error", (event, _url, error, _certificate, callback) => {
     event.preventDefault();
