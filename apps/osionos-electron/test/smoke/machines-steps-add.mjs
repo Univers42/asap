@@ -5,7 +5,7 @@
 // reads FAIL, never a pass. The form's route kinds are the ones the page gives a new row (route 1
 // "Wi-Fi", a fallback "LAN"); a change to those defaults reads FAIL at the first fill (noisy, safe).
 import { sectionOf, until } from "./machines-page.mjs";
-import { YES_FIRST } from "./machines-boxes.mjs";
+import { YES_SECOND } from "./machines-boxes.mjs";
 
 const KINDS = ["Wi-Fi", "LAN"];
 const dialog = `document.querySelector('[role="dialog"]')`;
@@ -54,7 +54,7 @@ export async function submit({ p, c, box }, answers) {
 export async function addMachine(ctx, machine) {
   const problem = await fillForm(ctx, machine);
   if (problem) return { problem };
-  const outcome = await submit(ctx, [YES_FIRST, YES_FIRST]);
+  const outcome = await submit(ctx, [YES_SECOND, YES_SECOND]);
   return { ...outcome, id: outcome.post?.body ? await idOf(ctx.p, machine.label) : null };
 }
 
@@ -84,7 +84,7 @@ export async function stepsAdd(ctx) {
   await p.shot("modal");
 
   // c. Submit; box 1 lists the routes, box 2 the fingerprint; both accepted.
-  const outcome = await submit(ctx, [YES_FIRST, YES_FIRST]);
+  const outcome = await submit(ctx, [YES_SECOND, YES_SECOND]);
   const sent = outcome.post?.body;
   const order = sent?.routes?.map((route) => `${route.name} ${route.host}`);
   say("post-carries-the-reordered-routes", JSON.stringify(order) === JSON.stringify([`LAN ${fx.addresses.dead}`, `Wi-Fi ${fx.addresses.r}`]) && sent?.port === fx.port && sent?.user === "node", `boxes ${JSON.stringify(outcome.boxes)}, POST ${outcome.post?.status} ${JSON.stringify(sent)}`);

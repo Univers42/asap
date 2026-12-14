@@ -1,11 +1,12 @@
 "use strict";
-// The native boxes say yes only on the owner's click of the first button; the default and the
-// Escape answer is Cancel, and a box sits on the main window only while it is alive.
+// The native boxes say yes only on the owner's click of the second button; Cancel comes first and
+// is the default and the Escape answer (MS47), and a box sits on the main window only while it is alive.
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { createConfirms } = require("../desktop-confirms");
+const files = require("../desktop-files-host");
 
-function rig({ response = 0, win = null } = {}) {
+function rig({ response = 1, win = null } = {}) {
   const shown = [];
   const dialog = { showMessageBox: async (...args) => { shown.push(args); return { response }; } };
   return { shown, confirms: createConfirms({ dialog, window: () => win }) };
@@ -21,16 +22,24 @@ const ASKS = {
 
 describe("desktop confirms", () => {
   for (const [name, ask] of Object.entries(ASKS)) {
-    it(`${name} answers yes only for the first button, and Cancel is the default and Escape`, async () => {
-      const accepted = rig({ response: 0 });
+    it(`${name} answers yes only for the second button, and Cancel is first, the default and Escape (MS47)`, async () => {
+      const accepted = rig({ response: 1 });
       assert.equal(await accepted.confirms[name](ask), true);
       const box = accepted.shown[0].at(-1);
-      assert.equal(box.defaultId, 1);
-      assert.equal(box.cancelId, 1);
-      assert.equal(box.buttons[1], "Cancel");
-      assert.equal(await rig({ response: 1 }).confirms[name](ask), false);
+      assert.deepEqual([box.buttons.length, box.buttons[0], box.defaultId, box.cancelId, box.noLink], [2, "Cancel", 0, 0, true]);
+      assert.equal(await rig({ response: 0 }).confirms[name](ask), false);
     });
   }
+
+  it("a machine box and a files-frame box are drawn with the same button order and answers (MS47)", async () => {
+    const shape = ({ buttons, defaultId, cancelId, noLink, type }) => ({ refusal: buttons[0], count: buttons.length, defaultId, cancelId, noLink, type });
+    const machine = rig();
+    await machine.confirms.confirmRoutes(ASKS.confirmRoutes);
+    const shown = [];
+    const dialog = { showMessageBox: async (_win, box) => { shown.push(box); return { response: 1 }; } };
+    assert.equal(await files.askOver(dialog, {}, files.showBox({ label: "~/notes", machine: "Studio" })), true);
+    assert.deepEqual(shape(shown[0]), shape(machine.shown[0].at(-1)));
+  });
 
   it("box 1 of a machine lists every route as name — user@host:port, and its title names no host (MS14)", async () => {
     const { shown, confirms } = rig();

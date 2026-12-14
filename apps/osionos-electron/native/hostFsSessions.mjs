@@ -39,10 +39,12 @@ export function createFsSessions({
   // The machines' roots (MS19): `({ inOneBox, broadcast, enqueue }) => dispatcher`, null when this
   // build has no machines. The dispatcher answers every op on a machine root and a scoped session.
   machines = null,
+  // The app's one box limiter (MS47), shared with the machine boxes; null: this host's own.
+  inOneBox: sharedBoxes = null,
 }) {
   const sessions = new Map();
   const limiter = createLimiter(nodeWide);
-  const inOneBox = createBoxLimiter({ isFocused, now, limits });
+  const inOneBox = sharedBoxes ?? createBoxLimiter({ isFocused, now, limits });
 
   function close(session) {
     sessions.delete(session.id);

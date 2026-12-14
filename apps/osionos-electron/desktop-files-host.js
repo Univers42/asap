@@ -11,6 +11,7 @@ const { readFileSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
 const { isFilesPage } = require("./desktop-guards");
 const { sealedFiles } = require("./desktop-seal");
+const { askOwner } = require("./desktop-confirms");
 
 const FRAME_HEADER = "x-asap-frame";
 const FILES_API = "app://files/api/fs";
@@ -47,13 +48,8 @@ function filesFrameKey(key, { fromId, mainFrame }) {
   return key;
 }
 
-// The owner's answer to a box over `win`, true only for its second button. Button 0 is the default
-// and the cancel, so Return, Escape and a closed box all keep things as they are.
-async function askOver(dialog, win, { buttons, message, detail }) {
-  if (!win) return false;
-  const { response } = await dialog.showMessageBox(win, { type: "question", buttons, defaultId: 0, cancelId: 0, noLink: true, message, detail });
-  return response === 1;
-}
+// The owner's answer to a box over `win`, drawn as every other box is (askOwner); no window, no box.
+const askOver = async (dialog, win, box) => (win ? askOwner(dialog, [win], box) : false);
 
 const editsBox = ({ label, path: folder }) => ({
   buttons: ["Keep read-only", "Allow edits"],
@@ -115,8 +111,9 @@ async function machineSide({ load, userDataDir, registry, systems, safeStorage, 
 
 // window() is the app's BrowserWindow or null; workspaceDirs() lists the workspace folders (LF14).
 // workspaces is the files edition's registry, so a root can open as a workspace (LF40, LF45, LF46).
-// registry and systems are its machines and stored systems, null when it has none.
-async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, session, webFrameMain, dialog, window, log = console.error }) {
+// registry and systems are its machines and stored systems, null when it has none; inOneBox is the
+// edition's box limiter, so a machine box and a folder box never stack (MS47).
+async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, inOneBox = null, session, webFrameMain, dialog, window, log = console.error }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const { openHostRoots } = await load("hostRoots.mjs");
   const { createFsSessions } = await load("hostFsSessions.mjs");
@@ -137,7 +134,7 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   });
   roots = openHostRoots({ userData: userDataDir, home, appPaths, asapDir, workspaceDirs, isTaken: side.isTaken });
   const sessions = createFsSessions({
-    roots, chooseFolder, workspaces, machines: side.machines,
+    roots, chooseFolder, workspaces, machines: side.machines, inOneBox,
     confirmWorkspace: (root) => askOver(dialog, live(), workspaceBox(root)),
     confirmEdits: (root) => askOver(dialog, live(), editsBox(root)),
     confirmSensitive: (file) => askOver(dialog, live(), sensitiveBox(file)),

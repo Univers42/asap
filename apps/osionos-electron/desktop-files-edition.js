@@ -23,8 +23,8 @@ function wantsFilesEdition(env, configFile) {
 // ssh to close past it is quit anyway and left to the next launch's reaper (MS10).
 const MACHINES_QUIT_MS = 5000;
 
-// The machine boxes take their turn in a box limiter of their own; the files host keeps its own
-// instance, so one of each kind can be open at once. The reaper runs before any link (MS10).
+// The machine boxes take their turn in the app's one box limiter, which the files host is handed
+// too, so a machine box and a folder box never stack (MS47). The reaper runs before any link (MS10).
 async function startMachines({ load, file, safeStorage, confirmSystem, dataDir, machine }) {
   const { createBoxLimiter } = await load("hostFsBoxes.mjs");
   const { SESSION_LIMITS } = await load("hostFsLimits.mjs");
@@ -32,21 +32,21 @@ async function startMachines({ load, file, safeStorage, confirmSystem, dataDir, 
   const { isFocused = () => false, linkOptions = {}, ...boxes } = machine;
   const inOneBox = createBoxLimiter({ isFocused, now: Date.now, limits: SESSION_LIMITS });
   const systems = createSystems({ file, safeStorage, confirm: confirmSystem, machine: { ...boxes, inOneBox } });
-  return { systems, machines: await createMachineRegistry({ systems, dataDir, linkOptions }) };
+  return { systems, inOneBox, machines: await createMachineRegistry({ systems, dataDir, linkOptions }) };
 }
 
 // The router's attach and probe work for the databases store, or null when no binary ships.
 // The systems store (Systems & data P1) and the machines live beside mounts.json and are served only with it.
 async function startRouter({ load, routerBinary, router = null, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs, machine }) {
   if (!router && (!routerBinary || !existsSync(routerBinary))) {
-    return { databases: null, serve: null, systems: null, machines: null, stop: async () => {}, open: async () => ({ locked: false, count: 0 }) };
+    return { databases: null, serve: null, systems: null, machines: null, inOneBox: null, stop: async () => {}, open: async () => ({ locked: false, count: 0 }) };
   }
   const { createRouterChild } = await load("routerChild.mjs");
   const { createFacadeCore } = await load("dataFacade.mjs");
   const dataDir = path.join(userDataDir, "files-edition");
   const child = router ?? createRouterChild({ binary: routerBinary, dataDir, acceptsUnverifiedSqlServer: trustsLocalSqlServerCertificate });
   const databases = createDatabases({ file: path.join(dataDir, "mounts.json"), safeStorage, router: () => child, reservedPorts: () => [child.port()].filter(Boolean), confirm: confirmAttach, ...folderDialogs });
-  const { systems, machines } = await startMachines({ load, file: path.join(dataDir, "systems.json"), safeStorage, confirmSystem, dataDir, machine });
+  const { systems, machines, inOneBox } = await startMachines({ load, file: path.join(dataDir, "systems.json"), safeStorage, confirmSystem, dataDir, machine });
   const open = async () => {
     let attached;
     try { attached = databases.records(); } catch (e) {
@@ -59,7 +59,7 @@ async function startRouter({ load, routerBinary, router = null, userDataDir, saf
     return { locked: false, count: attached.length };
   };
   const stop = async () => { await Promise.all([machines.stopAll(), child.stop()]); };
-  return { databases, serve: createFacadeCore({ routerUrl: child.url, key: child.key, mounts: databases.records }), systems, machines, stop, open };
+  return { databases, serve: createFacadeCore({ routerUrl: child.url, key: child.key, mounts: databases.records }), systems, machines, inOneBox, stop, open };
 }
 
 // Sequence the one keychain read after the window is visible (KA1-KA3), then run launch offers.
@@ -104,7 +104,7 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
   const { createAiProvider } = await load("aiProvider.mjs");
   const registry = openRegistry({ configPath: path.join(userDataDir, "files-edition", "workspaces.json"), base: path.join(documentsDir, "ASAP"), codec, trash, confirmTrashFolder });
   const session = createLocalSession({ ownerId: registry.ownerId, ownerName: registry.ownerName, workspaces: registry.list });
-  const { databases, serve, systems, machines, stop, open } = await startRouter({ load, routerBinary, router, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs, machine });
+  const { databases, serve, systems, machines, inOneBox, stop, open } = await startRouter({ load, routerBinary, router, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs, machine });
   let opening = null;
   let resolveReady;
   const ready = new Promise((resolve) => { resolveReady = resolve; });
@@ -118,6 +118,8 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
     databases,
     machines,
     systems,
+    // The box limiter startFilesHost takes, null with no router (then no machine box exists).
+    inOneBox,
     openDatabases,
     whenReady: () => ready,
     stop,

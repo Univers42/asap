@@ -42,7 +42,6 @@ export function boxes() {
   };
 }
 
-// Box 1 and box 2 list the yes button first, default on the second; box 3 lists Cancel first.
-export const YES_FIRST = ["shift+Tab", "Return"];
+// Every box lists Cancel first, as its default, and the yes second (MS47).
 export const YES_SECOND = ["Tab", "Return"];
 export const CANCEL = ["Escape"];
