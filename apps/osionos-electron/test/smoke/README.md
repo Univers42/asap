@@ -73,6 +73,43 @@ network namespace. Ctrl+Shift+D opens the databases window, an attach there star
 detach stops the router. Does NOT check: engines other than PostgreSQL, or the attach typed into
 the window's form (it goes through the window's preload bridge).
 
+## Machines over SSH (`native-smoke.sh machines`, machines-ssh rulings MS17/MS22/MS34)
+
+    NATIVE_SMOKE_FRONTEND=osionos-electron-frontend:files-machines \
+    NATIVE_SMOKE_EDITOR=<renderer checkout>/build/editor \
+    SMOKE_ROUTER=<a data-plane-router binary> NATIVE_SMOKE_SHOTS=<dir> \
+      bash apps/osionos-electron/test/smoke/native-smoke.sh machines
+
+The image adds openssh. Private sshds (`test/support/sshd-fixture.js`) run in the app's network
+namespace on loopback. R serves a home with nested folders, a text file, a unicode name and a
+symlink out of the folder. R2 has its own host key. W writes its DEBUG1 log to a file. The
+client key is at ssh's default identity, so the app runs with its ruled argv and no test flag.
+`machines-smoke.mjs` drives the real app over CDP and answers main's native boxes with xdotool:
+- a–c `explorer-*`, `form-*`, `post-carries-the-reordered-routes`, `machine-ready-on-route-2`:
+  the Add a machine form, the ▲▼ order sent as-is, boxes 1 and 2, and the section ready on
+  route 2 after a dead route 1.
+- d `machine-frame-served-with-its-id`, `folder-browser-*`, `no-hidden-folders-*`, `tree-*`,
+  `outside-symlink-not-followed`: the frame's folder browser (no hidden folders, MS22), box 3,
+  the tree with the unicode name, and the link out not followed.
+- e `file-opens-as-a-tab-with-its-text`, `file-tab-is-read-only`,
+  `allow-edits-is-refused-without-a-box`: R's disk never changes, and Allow edits draws no box.
+- f `file-made-on-the-machine-appears`: within 12 s.
+- g `roam-*`, `other-machine-sees-no-login-attempt` (MS34): a route that answers as another
+  machine is skipped with a note, and its log shows no userauth/Accepted/Failed line.
+- h `needs-key-line-and-connect-button`; i `declined-add-*`: a no in box 1 leaves no section,
+  no record and no ssh started.
+- j `forget-*` (MS17): the section, the ssh child and the pinned key go, and the file tab says
+  the file is gone.
+- k `errors`, `csp-violations`, `http-answers-400-and-up` (lists each; only the declined add's
+  403 is expected), `no-tcp-listener`, `pss-total` (INFO).
+
+Shots: each step in the light theme, plus one dark Explorer and one dark modal.
+
+Does NOT check: the text inside a box (Xvfb gives it no name; the outcome is judged instead),
+a real network change (roaming ends the ssh child, so the timeout path is not run), an ssh that
+lives under 50 ms (the /proc sampler misses it), what a frame logged before it was attached, the
+text of the escape link's tab, a passphrase key or an agent, or macOS/Windows ssh.
+
 ## Server profiles (`native-smoke.sh profile`, groot ADR 0091 L14/L15)
 
     bash apps/osionos-electron/test/smoke/native-smoke.sh profile

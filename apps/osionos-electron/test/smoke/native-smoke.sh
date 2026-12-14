@@ -5,12 +5,15 @@
 # Prerequisites: native/.generated/omdCodec.mjs (native/build-codec.mjs) and the image
 # osionos-electron-frontend:files (VITE_API_URL=app://osionos), and the folder view app://files
 # serves, as build.sh step 2c builds it (scripts/docker-run.sh build-editor in the app).
-# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh [files|files-db|rows|profile]   (exit 1 if any check FAILs)
+# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh [files|files-db|rows|profile|machines]   (exit 1 if any check FAILs)
 #   files (default): no backend, pages as .omd in ~/Documents/ASAP, the RAM budget.
 #   files-db: a Postgres sidecar attached through Ctrl+Shift+D (F14 D2/D3). Also needs the router:
 #     router-runtime/data-plane-router (build-router.sh) or SMOKE_ROUTER.
 #   rows: SMOKE_ROWS (default 100000) row pages in one workspace; the RAM budget with them listed (RW8).
 #   profile: a custom server profile cannot reach local powers or start the router (L14/L15).
+#   machines: machines over SSH against private sshds beside the app (ruling machines-ssh, row S).
+#     Needs the router too (machines are served only with it); screenshots go to NATIVE_SMOKE_SHOTS
+#     (default $OUT/shots).
 set -euo pipefail
 EL="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="${NATIVE_SMOKE_WORK:-${TMPDIR:-/tmp}/asap-native-smoke}"
@@ -34,6 +37,16 @@ docker cp "$cid:/usr/share/nginx/html/." "$WORK/app/renderer/" >/dev/null
 docker rm -f "$cid" >/dev/null
 cp -R "$EDITOR" "$WORK/app/renderer/editor"
 run() { docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/tmp/.npm --shm-size=1g "$@"; }
+install_router() {
+  local router="${SMOKE_ROUTER:-$EL/router-runtime/data-plane-router}"
+  [ -x "$router" ] || { echo "FAIL prerequisites — no router at $router: run build-router.sh"; exit 1; }
+  install -D -m 755 "$router" "$WORK/app/router-runtime/data-plane-router"
+}
+# The smoke container is named so a timeout or Ctrl+C that kills this script still removes it.
+name="asap-native-smoke-$MODE-$$" pg=""
+cleanup() { docker rm -f "$name" ${pg:+"$pg"} >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+trap 'exit 143' TERM INT
 if [ ! -x "$WORK/app/node_modules/electron/dist/electron" ]; then
   run -v "$WORK/app":/app -w /app asap-native-smoke npm ci --no-audit --no-fund >/dev/null
   # npm holds back install scripts it was not told to allow, electron's binary download included.
@@ -42,12 +55,9 @@ fi
 case "$MODE" in
 files) set -- -e SMOKE_SCRIPT=files-smoke.mjs -e ASAP_LOCAL_STORE=files ;;
 files-db)
-  router="${SMOKE_ROUTER:-$EL/router-runtime/data-plane-router}"
-  [ -x "$router" ] || { echo "FAIL prerequisites — no router at $router: run build-router.sh"; exit 1; }
-  install -D -m 755 "$router" "$WORK/app/router-runtime/data-plane-router"
+  install_router
   pg=asap-files-db-pg; pass="$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
   docker rm -f "$pg" >/dev/null 2>&1 || true
-  trap 'docker rm -f "$pg" >/dev/null 2>&1 || true' EXIT
   docker run -d --name "$pg" -e POSTGRES_USER=smoke -e POSTGRES_PASSWORD="$pass" -e POSTGRES_DB=shop \
     public.ecr.aws/docker/library/postgres:16-alpine >/dev/null
   for _ in $(seq 60); do docker exec "$pg" pg_isready -q -U smoke -d shop -h 127.0.0.1 && break; sleep 1; done
@@ -56,7 +66,13 @@ files-db)
 rows) set -- -e SMOKE_SCRIPT=rows-smoke.mjs -e SMOKE_ROWS="${SMOKE_ROWS:-100000}" -e ASAP_LOCAL_STORE=files ;;
 profile) set -- -e SMOKE_SCRIPT=native-profile-smoke.mjs -e SMOKE_SERVE_PORT=8099 \
   -e SMOKE_PROFILE='{"active":"custom","custom":"http://127.0.0.1:8099"}' -e ASAP_LOCAL_STORE=files ;;
-*) echo "usage: $0 [files|files-db|rows|profile]" >&2; exit 2 ;;
+machines)
+  install_router
+  shots="${NATIVE_SMOKE_SHOTS:-$OUT/shots}" && mkdir -p "$shots"
+  set -- -v "$shots":/shots -e SMOKE_SHOTS=/shots -e SMOKE_SCRIPT=machines-smoke.mjs -e ASAP_LOCAL_STORE=files ;;
+*) echo "usage: $0 [files|files-db|rows|profile|machines]" >&2; exit 2 ;;
 esac
-run "$@" -e SMOKE_OUT=/out -e NATIVE_SMOKE_BUDGET_MIB="${NATIVE_SMOKE_BUDGET_MIB:-800}" \
-  -v "$WORK/app":/app -v "$EL/test/smoke":/smoke:ro -v "$OUT":/out asap-native-smoke bash /smoke/native-entry.sh
+# In the background so a TERM reaches the trap at once instead of after the container ends.
+run --name "$name" "$@" -e SMOKE_OUT=/out -e NATIVE_SMOKE_BUDGET_MIB="${NATIVE_SMOKE_BUDGET_MIB:-800}" \
+  -v "$WORK/app":/app -v "$EL/test/smoke":/smoke:ro -v "$OUT":/out asap-native-smoke bash /smoke/native-entry.sh &
+wait "$!"
