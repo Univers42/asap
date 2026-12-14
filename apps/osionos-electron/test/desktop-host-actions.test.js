@@ -39,3 +39,13 @@ test("openTerminal answers false without a terminal view, or when the view refus
   assert.equal(await refused.host.openTerminal("/srv"), false);
   assert.deepEqual(refused.minted, []);
 });
+
+// ADR 0112 LP8: the files op's preview dep is the web tab's mint, forwarded as-is; absent → null.
+test("preview forwards the folder and name to main's mint, and is null without one", () => {
+  const seen = [];
+  const host = hostActionsFor({ preview: (folder, name) => { seen.push([folder, name]); return "asap-preview://p/x.html"; } });
+  assert.equal(host.preview("/srv/site", "x.html"), "asap-preview://p/x.html");
+  assert.deepEqual(seen, [["/srv/site", "x.html"]]);
+  assert.equal(hostActionsFor({}).preview, null);
+  assert.equal(hostActionsFor({ preview: "nope" }).preview, null);
+});
