@@ -58,17 +58,23 @@ const editsBox = ({ label, path: folder }) => ({
 });
 
 // LF52: a new folder is asked about as a folder, never as a save of a file it does not hold yet.
-// LF55: a move names both ends; `into` "" is the top of the folder.
-const moveBox = ({ label, name, into }) => ({
+// LF55: a move names both ends; `into` "" is the top of the folder. A rename names the new name.
+const moveBox = ({ name, into, where, tools }) => ({
   buttons: ["Cancel", "Move"],
-  message: into === "" ? `Move “${name}” to the top of “${label}”?` : `Move “${name}” into “${into}” in “${label}”?`,
-  detail: "Tools on this computer read the files in these folders and can run what they say.",
+  message: into === "" ? `Move “${name}” to the top of ${where}?` : `Move “${name}” into “${into}” in ${where}?`,
+  detail: `${tools} read the files in these folders and can run what they say.`,
+});
+const renameBox = ({ name, newName, where, tools }) => ({
+  buttons: ["Cancel", "Rename"],
+  message: `Rename “${name}” to “${newName}” in ${where}?`,
+  detail: `${tools} read the files in these folders and can run what they say.`,
 });
 // MW17: a machine folder's box names the machine, as the page shows it, and whose tools run the file.
-const sensitiveBox = ({ label, name, folder = false, into, machine }) => {
-  if (into !== undefined) return moveBox({ label, name, into });
+const sensitiveBox = ({ label, name, folder = false, into, newName, machine }) => {
   const where = machine === undefined ? `“${label}”` : `“${label}” on “${machine}”`;
   const tools = machine === undefined ? "Tools on this computer" : "Tools on that machine";
+  if (newName !== undefined) return renameBox({ name, newName, where, tools });
+  if (into !== undefined) return moveBox({ name, into, where, tools });
   return folder ? {
     buttons: ["Cancel", "Create folder"],
     message: `Create the folder “${name}” in ${where}?`,

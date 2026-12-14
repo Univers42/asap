@@ -192,6 +192,19 @@ describe("the boxes of a machine folder name it as the page shows it, never by a
     assert.doesNotMatch(sensitiveBox({ label: "~/site", name: ".envrc" }).message, /on “/);
   });
 
+  it("MW17 names both ends and the machine in a sensitive rename or move", () => {
+    const rename = sensitiveBox({ label: "~/notes", machine: "build box", name: "notes.md", newName: ".envrc" });
+    assert.deepEqual(rename.buttons, ["Cancel", "Rename"]);
+    assert.equal(rename.message, "Rename “notes.md” to “.envrc” in “~/notes” on “build box”?");
+    assert.match(rename.detail, /Tools on that machine/);
+    const move = sensitiveBox({ label: "~/notes", machine: "build box", name: "notes.md", into: "bin" });
+    assert.equal(move.message, "Move “notes.md” into “bin” in “~/notes” on “build box”?");
+    assert.match(move.detail, /Tools on that machine/);
+    assert.equal(sensitiveBox({ label: "~/site", name: "a", into: "" }).message, "Move “a” to the top of “~/site”?");
+    assert.equal(sensitiveBox({ label: "~/site", name: "a", newName: ".envrc" }).message, "Rename “a” to “.envrc” in “~/site”?");
+    assert.match(sensitiveBox({ label: "~/site", name: "a", newName: ".envrc" }).detail, /Tools on this computer/);
+  });
+
   it("MS22 no longer promises a shown folder can never change", () => {
     assert.doesNotMatch(showBox({ label: "~/notes", machine: "build box" }).detail, /Nothing there can be changed/);
   });
