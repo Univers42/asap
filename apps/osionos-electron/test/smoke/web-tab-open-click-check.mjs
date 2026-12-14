@@ -53,11 +53,14 @@ async function explorerWith(rel) {
   return { missing: why.join(" | ") || "no app://files frame" };
 }
 
-const act = (rel, how) => `(() => {
+// Enter acts on the row React marked focused, which it sets on focus: the key waits two frames, as a
+// person's key press comes well after the focus.
+const act = (rel, how) => `(async () => {
   const row = document.querySelector(${JSON.stringify(`[role=treeitem][data-rel="${rel}"]`)});
   if (!row) return "no row";
   if (${JSON.stringify(how)} === "enter") {
     row.focus();
+    for (let i = 0; i < 2; i += 1) await new Promise((r) => requestAnimationFrame(r));
     row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
   } else {
     row.firstElementChild.dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true, cancelable: true }));
