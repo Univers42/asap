@@ -55,10 +55,10 @@ export function boxes() {
       return name || "(no name)";
     },
     async open() { return Boolean(await awaitBox()); },
-    // Whether a box is up right now, without waiting for one.
-    isUp() { return [...visible()].some((id) => !known.has(id)); },
     // True when no window opened since settle(): a step that must ask nothing reads it at once.
     quiet() { return newWindows(known).length === 0; },
+    // Whether a box is up right now, without waiting for one.
+    isUp() { return [...visible()].some((id) => !known.has(id)); },
   };
 }
 

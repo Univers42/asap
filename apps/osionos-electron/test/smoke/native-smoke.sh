@@ -74,7 +74,6 @@ machines)
   set -- -v "$shots":/shots -e SMOKE_SHOTS=/shots -e SMOKE_SCRIPT=machines-smoke.mjs -e ASAP_LOCAL_STORE=files ;;
 *) echo "usage: $0 [files|files-db|rows|profile|machines]" >&2; exit 2 ;;
 esac
-# /support: the smokes reach test/support by "../support" from /smoke, as on a host tour.
 # In the background so a TERM reaches the trap at once instead of after the container ends.
 # /support sits beside /smoke because machines-fixture.mjs loads ../support/sshd-fixture.js.
 run --name "$name" "$@" -e SMOKE_OUT=/out -e NATIVE_SMOKE_BUDGET_MIB="${NATIVE_SMOKE_BUDGET_MIB:-800}" \
