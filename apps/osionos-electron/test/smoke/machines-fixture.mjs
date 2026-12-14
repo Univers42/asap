@@ -3,6 +3,7 @@
 //   R  127.0.0.1 — authorized; serves the fixture folder.     dead 127.0.0.2 — nothing listens.
 //   W  127.0.0.3 — another machine, DEBUG1 log to a file.      R2 127.0.0.4 — authorized, another key.
 //   N  127.0.0.5 — the client key is not authorized (needs-key).
+//   V  127.0.0.6 — authorized with a browse-only key (internal-sftp -R): a folder of it is read-only (MW37).
 // One client key reaches R, R2 and W: it sits at the container user's default identity
 // (~/.ssh/id_ed25519 of the passwd home), because the app passes no IdentityFile (argv as ruled).
 // W lists that key too, so a login the app should never attempt would show in its log as Accepted.
@@ -69,16 +70,18 @@ export async function startMachines(logFile) {
   const r2 = await startSshd({ address: "127.0.0.4", port });
   authorize(r2, pub);
   const n = await startSshd({ address: "127.0.0.5", port, authorize: false });
+  const v = await startSshd({ address: "127.0.0.6", port });
+  authorize(v, `restrict,command="internal-sftp -R" ${pub}`);
   const root = writeFolder();
   let w = null;
   return {
     port, root,
-    addresses: { r: "127.0.0.1", dead: "127.0.0.2", w: "127.0.0.3", r2: "127.0.0.4", n: "127.0.0.5" },
+    addresses: { r: "127.0.0.1", dead: "127.0.0.2", w: "127.0.0.3", r2: "127.0.0.4", n: "127.0.0.5", viewer: "127.0.0.6" },
     // W starts late: the roaming machine is added while W is silent, so the scan pins R2's key.
     async startW() {
       w = await startSshd({ address: "127.0.0.3", port, logFile });
       authorize(w, pub);
     },
-    async stop() { for (const sshd of [r, r2, n, w]) await sshd?.stop(); },
+    async stop() { for (const sshd of [r, r2, n, v, w]) await sshd?.stop(); },
   };
 }
