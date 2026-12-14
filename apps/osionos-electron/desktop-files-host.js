@@ -93,6 +93,18 @@ const machineEditsBox = ({ label, machine }) => ({
   detail: "ASAP will be able to change files in that folder on that machine; nothing changes until you do. Removing the folder from the Explorer turns this off.",
 });
 
+// MW15, MW12: the counts are main's own walk; an entry whose name cannot be shown is never removed.
+const counted = (count, one) => `${count} ${one}${count === 1 ? "" : "s"}`;
+const machineDeleteBox = ({ label, machine, name, folder, files, folders, skipped }) => {
+  const holds = `It holds ${counted(files, "file")} and ${counted(folders, "folder")}.`;
+  const hidden = skipped > 0 ? `\n${skipped === 1 ? "1 entry" : `${skipped} entries`} cannot be shown; it stays, with the folders that hold it.` : "";
+  return {
+    buttons: ["Cancel", "Delete"],
+    message: `Delete “${name}” from “${label}” on “${machine}”?`,
+    detail: folder ? `${holds}${hidden}\n\nThis cannot be undone.` : "This cannot be undone.",
+  };
+};
+
 // LF40: the four effects are stated before the yes, because the third and fourth change files on disk.
 const workspaceBox = ({ label, path: folder }) => ({
   buttons: ["Cancel", "Open as workspace"],
@@ -153,6 +165,7 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
       confirmShow: (box) => askOver(dialog, live(), showBox(box)),
       confirmEdits: (box) => askOver(dialog, live(), machineEditsBox(box)),
       confirmSensitive: (box) => askOver(dialog, live(), sensitiveBox(box)),
+      confirmDelete: (box) => askOver(dialog, live(), machineDeleteBox(box)),
     },
   });
   roots = openHostRoots({ userData: userDataDir, home, appPaths, asapDir, workspaceDirs, isTaken: side.isTaken });
@@ -181,4 +194,4 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   };
 }
 
-module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, machineEditsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox, startFilesHost };
+module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, machineEditsBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, showBox, startFilesHost };

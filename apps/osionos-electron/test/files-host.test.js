@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { resolveAppRequest, filesCsp, createAppHandler } = require("../desktop-app-protocol");
 const { isAllowedSubframeUrl, rendererCsp } = require("../desktop-guards");
-const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders, askOver, editsBox, machineEditsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox } = require("../desktop-files-host");
+const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders, askOver, editsBox, machineEditsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox, machineDeleteBox } = require("../desktop-files-host");
 
 const rendererDir = "/opt/osionos/renderer";
 const present = new Set(["index.html", "editor/index.html", "editor/assets/main.js", "terminal/index.html"].map((f) => path.join(rendererDir, f)));
@@ -203,6 +203,25 @@ describe("the boxes of a machine folder name it as the page shows it, never by a
     assert.equal(sensitiveBox({ label: "~/site", name: "a", into: "" }).message, "Move “a” to the top of “~/site”?");
     assert.equal(sensitiveBox({ label: "~/site", name: "a", newName: ".envrc" }).message, "Rename “a” to “.envrc” in “~/site”?");
     assert.match(sensitiveBox({ label: "~/site", name: "a", newName: ".envrc" }).detail, /Tools on this computer/);
+  });
+
+  it("MW15 a delete names the entry, the folder, the machine and the exact counts; Cancel first and the default", async () => {
+    const seen = [];
+    const box = machineDeleteBox({ label: "~/notes", machine: "build box", name: "box", folder: true, files: 3, folders: 1, skipped: 0 });
+    assert.equal(await askOver(dialogAnswering(0, seen), {}, box), false);
+    assert.equal(await askOver(dialogAnswering(1, seen), {}, box), true);
+    const { options } = seen[0];
+    assert.deepEqual(options.buttons, ["Cancel", "Delete"]);
+    assert.equal(options.defaultId, 0);
+    assert.equal(options.cancelId, 0);
+    assert.equal(options.message, "Delete “box” from “~/notes” on “build box”?");
+    assert.equal(options.detail, "It holds 3 files and 1 folder.\n\nThis cannot be undone.");
+    const odd = machineDeleteBox({ label: "~/notes", machine: "build box", name: "box", folder: true, files: 1, folders: 2, skipped: 1 });
+    assert.equal(odd.detail, "It holds 1 file and 2 folders.\n1 entry cannot be shown; it stays, with the folders that hold it.\n\nThis cannot be undone.");
+    assert.match(machineDeleteBox({ label: "l", machine: "m", name: "x", folder: true, files: 0, folders: 0, skipped: 2 }).detail, /^It holds 0 files and 0 folders\.\n2 entries cannot be shown;/);
+    const file = machineDeleteBox({ label: "~/notes", machine: "build box", name: "a.md", folder: false, files: 0, folders: 0, skipped: 0 });
+    assert.equal(file.message, "Delete “a.md” from “~/notes” on “build box”?");
+    assert.equal(file.detail, "This cannot be undone.");
   });
 
   it("MS22 no longer promises a shown folder can never change", () => {
