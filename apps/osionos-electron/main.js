@@ -61,6 +61,9 @@ app.commandLine.appendSwitch("disable-smooth-scrolling");
 const IS_FILES = wantsFilesEdition(process.env, path.join(__dirname, "desktop-config.json"));
 // "This computer" in the Explorer (groot ADR 0098): app://files, framed by the tree and by each file pane, FILES only (LF22).
 const LOCAL_FOLDERS = IS_FILES && wantsLocalFolders(process.env, path.join(__dirname, "desktop-config.json"));
+// Test copies must never touch the owner's Documents folder.
+const documentsPath = process.env.ASAP_DOCUMENTS_DIR && require("./desktop-documents-dir").documentsOverride(process.env, require("node:fs"), console.warn);
+if (documentsPath) app.setPath("documents", documentsPath);
 // The packaged router (build.sh --files), else one next to a dev checkout; absent → no databases.
 const routerBinary = () => [process.resourcesPath, __dirname].filter(Boolean)
   .map((dir) => path.join(dir, "router-runtime", process.platform === "win32" ? "data-plane-router.exe" : "data-plane-router")).find(existsSync) ?? null;
