@@ -69,32 +69,60 @@ async function openChecked(fsp, { real, found }) {
   }
 }
 
-function createPreviewHandler({ folderOf, fsp = fs.promises }) {
+const answer = (request, type, size, body) =>
+  new Response(request.method === "HEAD" ? null : body, { status: 200, headers: headersFor(type, size) });
+
+// Hands out 1 MiB copies, so the token's one Buffer is never transferred or detached by a consumer
+// and a second request (Chromium's PDF viewer re-asks) finds it whole.
+const SLICE = 1 << 20;
+function bodyOf(buffer) {
+  let at = 0;
+  return new ReadableStream({
+    pull(controller) {
+      if (at >= buffer.length) return controller.close();
+      controller.enqueue(new Uint8Array(buffer.subarray(at, at + SLICE)));
+      at += SLICE;
+    },
+  });
+}
+
+// BF24: a single-file token answers its one name and 404s every other path under it.
+const allowed = (entry, segments) => entry.only == null || (segments.length === 1 && segments[0] === entry.only);
+
+async function serveFile(request, fsp, folder, segments) {
+  let opened;
+  try {
+    const file = await resolveFile(fsp, folder, segments);
+    if (!file) return refuse(404);
+    opened = await openChecked(fsp, file);
+    opened.real = file.real;
+  } catch {
+    return refuse(404);
+  }
+  const { handle, size, real } = opened;
+  if (size > BigInt(MAX_BYTES) || request.method === "HEAD") {
+    await handle.close();
+    if (size > BigInt(MAX_BYTES)) return refuse(413);
+    return answer(request, typeOf(real), size, null);
+  }
+  return answer(request, typeOf(real), size, Readable.toWeb(handle.createReadStream()));
+}
+
+/** entryOf(token) → {folder, only, buffer, pending} | null; folderOf alone serves folder tokens. */
+function createPreviewHandler({ folderOf, entryOf, fsp = fs.promises }) {
+  const lookup = entryOf || ((token) => { const folder = folderOf(token); return folder ? { folder } : null; });
   return async function servePreview(request) {
     if (request.method !== "GET" && request.method !== "HEAD") return refuse(405);
     const match = ASSET_URL.exec(String(request.url));
-    const folder = match && folderOf(match[1]);
-    if (!folder) return refuse(404);
+    const entry = match && lookup(match[1]);
+    if (!entry || entry.pending) return refuse(404);
     const segments = segmentsOf(match[2] || "");
-    if (!segments) return refuse(404);
-    let opened;
-    try {
-      const file = await resolveFile(fsp, folder, segments);
-      if (!file) return refuse(404);
-      opened = await openChecked(fsp, file);
-      opened.real = file.real;
-    } catch {
-      return refuse(404);
-    }
-    const { handle, size, real } = opened;
-    if (size > BigInt(MAX_BYTES) || request.method === "HEAD") {
-      await handle.close();
-      if (size > BigInt(MAX_BYTES)) return refuse(413);
-      return new Response(null, { status: 200, headers: headersFor(typeOf(real), size) });
-    }
-    const body = Readable.toWeb(handle.createReadStream());
-    return new Response(body, { status: 200, headers: headersFor(typeOf(real), size) });
+    if (!segments || !allowed(entry, segments)) return refuse(404);
+    // BF13-cap4: a machine file is served from the one Buffer its token holds, never re-read.
+    if (entry.buffer) return answer(request, typeOf(entry.only), entry.buffer.length, bodyOf(entry.buffer));
+    if (!entry.folder) return refuse(404);
+    return serveFile(request, fsp, entry.folder, segments);
   };
 }
 
-module.exports = { createPreviewHandler, MAX_BYTES };
+module.exports = { createPreviewHandler, resolveFile, openChecked, MAX_BYTES };

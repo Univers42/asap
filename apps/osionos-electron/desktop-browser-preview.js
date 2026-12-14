@@ -1,6 +1,7 @@
 "use strict";
 // The local-file preview's tokens (ADR 0112 LP8, LP9, LP13). A token names one folder's subtree for
-// asap-preview://<token>/<path>; it is bound to the first web tab that opens it and dies with that tab,
+// asap-preview://<token>/<path> (HTML), one file of it, or one machine file held in memory (ADR 0113
+// BF24, BF13-cap3); it is bound to the first web tab that opens it and dies with that tab,
 // at quit, or 60 s after minting when no tab took it. Nothing here touches the disk or electron.
 
 const crypto = require("node:crypto");
@@ -14,6 +15,8 @@ const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 const PREVIEW_URL = /^asap-preview:\/\/(p[a-z2-7]{26})(?:\/[^?#]*)?$/u;
 const UNBOUND_MS = 60 * 1000;
 const MAX_TOKENS = 64;
+// BF13-cap3: the most machine-preview bytes main holds at once, across every window and tab.
+const BUFFER_BUDGET = 48 << 20;
 
 const tokenOf = (url) => {
   const match = typeof url === "string" ? PREVIEW_URL.exec(url) : null;
@@ -49,6 +52,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
     if (!entry) return;
     if (entry.timer) timers.clearTimeout(entry.timer);
     tokens.delete(token);
+    entry.buffer = null;
     clearOrigin(`${PREVIEW_SCHEME}://${token}`);
   }
 
@@ -60,14 +64,43 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
     kill(unbound ? unbound[0] : tokens.keys().next().value);
   }
 
-  function mint(folder, name) {
-    makeRoom();
-    const token = `p${base32(randomBytes(16))}`;
+  function startUnbound(token) {
     const timer = timers.setTimeout(() => kill(token), UNBOUND_MS);
     // An unbound token never holds the process open at quit.
     if (timer && typeof timer.unref === "function") timer.unref();
-    tokens.set(token, { folder, tabId: null, timer });
-    return `${PREVIEW_SCHEME}://${token}/${encodeURIComponent(name)}`;
+    return timer;
+  }
+
+  const urlOf = (token, name) => `${PREVIEW_SCHEME}://${token}/${encodeURIComponent(name)}`;
+
+  /** single: the token serves `name` only, never its folder (BF24). */
+  function mint(folder, name, { single = false } = {}) {
+    makeRoom();
+    const token = `p${base32(randomBytes(16))}`;
+    tokens.set(token, { folder, only: single ? name : null, buffer: null, bytes: 0, tabId: null, timer: startUnbound(token) });
+    return urlOf(token, name);
+  }
+
+  const reserved = () => { let sum = 0; for (const entry of tokens.values()) sum += entry.bytes; return sum; };
+
+  // BF13-cap3: the bytes are reserved before the read, under a token that serves nothing until it is
+  // filled; past the budget the answer is null (busy), never an eviction. The token dying (its tab
+  // closed, LP9 room, quit) is how a read in flight learns it was cancelled (cap7).
+  function reserve(bytes) {
+    if (reserved() + bytes > BUFFER_BUDGET) return null;
+    makeRoom();
+    const token = `p${base32(randomBytes(16))}`;
+    const entry = { folder: null, only: null, buffer: null, bytes, pending: true, tabId: null, timer: null };
+    tokens.set(token, entry);
+    return {
+      dead: () => tokens.get(token) !== entry,
+      release: () => { if (tokens.get(token) === entry) kill(token); },
+      fill(buffer, name) {
+        if (tokens.get(token) !== entry) return null;
+        Object.assign(entry, { buffer, only: name, pending: false, timer: startUnbound(token) });
+        return urlOf(token, name);
+      },
+    };
   }
 
   const entryOf = (url) => tokens.get(tokenOf(url)) || null;
@@ -94,10 +127,13 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
   return {
     mint, claim, isBoundTo, refusalFor,
     folderOf: (token) => (tokens.get(token) || { folder: null }).folder,
+    entryOf: (token) => tokens.get(token) || null,
+    reserve,
+    reservedBytes: reserved,
     releaseTab: (tabId) => { for (const [token, entry] of tokens) if (entry.tabId === tabId) kill(token); },
     killAll: () => { for (const token of [...tokens.keys()]) kill(token); },
     size: () => tokens.size,
   };
 }
 
-module.exports = { createPreviewRegistry, tokenOf, sameToken, PREVIEW_SCHEME };
+module.exports = { createPreviewRegistry, tokenOf, sameToken, PREVIEW_SCHEME, BUFFER_BUDGET };
