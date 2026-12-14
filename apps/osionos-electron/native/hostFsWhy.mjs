@@ -9,6 +9,7 @@ const LOCAL_WHY = Object.freeze({
   git: "PermissionDenied",
   page: "ReadOnly",
   "too-large": "TooLarge",
+  "name-clash": "AlreadyExists",
 });
 
 /** The refusal for `why`, with the code the contract pairs it with; an unknown why is a bug here. */

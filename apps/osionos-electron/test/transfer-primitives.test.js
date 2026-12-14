@@ -238,3 +238,21 @@ describe("MW29 the journal", { skip }, () => {
     assert.ok(fs.existsSync(temp));
   });
 });
+
+describe("MW25 two source names that land as one", { skip }, () => {
+  it("refuse the folder copy as name-clash and leave no temp", async () => {
+    const { runTransfer } = await native("transferRun.mjs");
+    const source = tmp("clash-src-");
+    const dest = tmp("clash-dest-");
+    fs.writeFileSync(path.join(source, "a"), "a");
+    // Stands in for "A" and "a" on a case-folding destination: the walk names one landing twice.
+    const walk = { folder: true, bytes: 2, skipped: {}, items: [{ rel: "a", kind: "file", size: 1 }, { rel: "a", kind: "file", size: 1 }] };
+    const deps = {
+      journal: { record: async () => {} }, inTurnFile: (_key, task) => task(), report: () => {},
+      freeBytes: async () => 1024 ** 3, trash: null, platform: process.platform,
+    };
+    const ends = { entry: source, sourceRel: "dir", destDir: dest, name: "dir", walk };
+    await assert.rejects(runTransfer(deps, ends, false), (error) => error.wireCode === "AlreadyExists" && error.why === "name-clash");
+    assert.deepEqual(fs.readdirSync(dest), []);
+  });
+});

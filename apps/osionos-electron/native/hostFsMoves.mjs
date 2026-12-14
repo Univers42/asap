@@ -21,7 +21,7 @@ import { refusalOf, refusedFor } from "./hostFsWhy.mjs";
 import { entryOf, isThere, pageRefusal, relOf, walkedOrRefused } from "./hostFsEntryChecks.mjs";
 
 // The folder the entry goes into, as a realpath inside the root; "" is the root itself (LF65).
-async function intoFolder(real, toDir) {
+export async function intoFolder(real, toDir) {
   if (!isFsRel(toDir) || touchesGit(toDir)) throw fsFail("PermissionDenied");
   const dir = toDir === "" ? real : await resolveTarget(real, toDir);
   if (touchesGit(relOf(real, dir))) throw fsFail("PermissionDenied");

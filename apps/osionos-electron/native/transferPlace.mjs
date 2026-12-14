@@ -22,7 +22,7 @@ export function copyName(name, nth) {
   return `${stem} ${nth === 1 ? "copy" : `copy ${nth}`}${ext}`;
 }
 
-async function hashOf(file) {
+export async function hashOf(file) {
   const hash = createHash("sha256");
   const handle = await open(file, "r");
   try {
