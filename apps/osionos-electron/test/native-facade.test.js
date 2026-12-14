@@ -81,6 +81,19 @@ describe("createFacadeCore", () => {
     assert.equal((await call("POST", `/${ID}/tables/notes`, Object.assign(new Error("bad"), { status: 400 }))).status, 400);
   });
 
+  // MA10 (devil 2026-12-14): a raw SELECT of a CLR/UDT/sql_variant column aborts a nano router,
+  // so the facade must never grow a route that reaches /nano/v1/raw.
+  it("never forwards the router's raw SQL path", async () => {
+    for (const base of ["/nano/v1/raw", "/v1/raw", "/data/v1/raw", "/query-router/v1/raw"]) {
+      for (const url of [base, `${base}?x=1`]) {
+        const count = seen.length;
+        assert.equal((await call("POST", url, { sql: "SELECT 1" })).status, 404);
+        assert.equal(seen.length, count);
+        assert.ok(!seen.some((s) => s.url.includes("raw")));
+      }
+    }
+  });
+
   it("answers 503 while no router runs", async () => {
     const idle = (await import(pathToFileURL(path.join(__dirname, "..", "native", "dataFacade.mjs")).href)).createFacadeCore({ routerUrl: () => null, key: KEY, mounts: () => MOUNTS });
     const r = await idle("GET", `/${ID}/schema`, async () => ({}));
