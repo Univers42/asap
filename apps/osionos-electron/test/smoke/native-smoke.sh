@@ -75,6 +75,7 @@ machines)
 *) echo "usage: $0 [files|files-db|rows|profile|machines]" >&2; exit 2 ;;
 esac
 # In the background so a TERM reaches the trap at once instead of after the container ends.
+# /support sits beside /smoke because machines-fixture.mjs loads ../support/sshd-fixture.js.
 run --name "$name" "$@" -e SMOKE_OUT=/out -e NATIVE_SMOKE_BUDGET_MIB="${NATIVE_SMOKE_BUDGET_MIB:-800}" \
-  -v "$WORK/app":/app -v "$EL/test/smoke":/smoke:ro -v "$OUT":/out asap-native-smoke bash /smoke/native-entry.sh &
+  -v "$WORK/app":/app -v "$EL/test/smoke":/smoke:ro -v "$EL/test/support":/support:ro -v "$OUT":/out asap-native-smoke bash /smoke/native-entry.sh &
 wait "$!"
