@@ -10,7 +10,7 @@ import { isLabel } from "./machineRoots.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 
 const SERVED = new Set(["list", "stat", "read", "watch"]);
-const EDITS = new Set(["allowEdits", "write", "mkdir"]);
+const EDITS = new Set(["allowEdits", "write", "mkdir", "rename", "move"]);
 // "connecting" goes on to run(), whose client() waits up to 5 s for the sweep; any other state is
 // refused here, so a key-changed, offline or forgotten machine is never dialled by a file op.
 const USABLE = new Set(["ready", "connecting"]);

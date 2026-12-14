@@ -5,6 +5,7 @@
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { GateRefusal } from "./hostFsLimits.mjs";
 import { createKeyedQueue, saveMode, sensitivePattern } from "./hostFsWrites.mjs";
+import { createEntryEdits } from "./remoteEntryEdits.mjs";
 import { makeFolder, saveFile } from "./remoteSave.mjs";
 import { chainRefusal, learnUid, refused, renameRefusesTaken } from "./remoteTrust.mjs";
 
@@ -95,12 +96,13 @@ export function createMachineEdits(deps) {
   }
 
   // Once per session for each (folder, pattern), as on this computer (LF37, MW17); a new folder is
-  // checked as the file it will hold.
-  async function sensitiveRefusal(session, record, rel, { folder = false } = {}) {
-    const pattern = sensitivePattern(folder ? `${rel}/x` : rel);
+  // checked as the file it will hold. `checks` are every rel the op touches (both ends of a move);
+  // the first sensitive one asks, in one box worded from `box`.
+  async function sensitiveRefusal(session, record, { name, checks = [name], folder = false, ...words }) {
+    const pattern = checks.map((rel) => sensitivePattern(folder ? `${rel}/x` : rel)).find((found) => found !== null) ?? null;
     const key = `${record.id}:${pattern}`;
     if (pattern === null || session.confirmed.has(key)) return null;
-    const box = { label: record.label, machine: machineOf(record), name: rel, ...(folder && { folder }) };
+    const box = { label: record.label, machine: machineOf(record), name, ...(folder && { folder }), ...words };
     const asked = await inOneBox(() => deps.confirmSensitive(box));
     if (asked.refused) return "Interrupted";
     if (asked.answer !== true) return "PermissionDenied";
@@ -114,7 +116,7 @@ export function createMachineEdits(deps) {
     try {
       if (!granted(record)) return { error: "ReadOnly" };
       if (!saveMode(request)) return { error: "Unsupported" };
-      const refusal = await sensitiveRefusal(session, record, request.rel);
+      const refusal = await sensitiveRefusal(session, record, { name: request.rel });
       if (refusal) return { error: refusal };
       const step = session.saves.take(request);
       if (!step.commit) return { ok: true, received: step.received };
@@ -132,7 +134,7 @@ export function createMachineEdits(deps) {
   async function mkdir(session, record, { rel }) {
     try {
       if (!granted(record)) return { error: "ReadOnly" };
-      const refusal = await sensitiveRefusal(session, record, rel, { folder: true });
+      const refusal = await sensitiveRefusal(session, record, { name: rel, folder: true });
       if (refusal) return { error: refusal };
       return await committed(session, record, async (client, uid) => {
         await makeFolder({ client, root: record.path, uid }, { rel });
@@ -144,5 +146,6 @@ export function createMachineEdits(deps) {
     }
   }
 
-  return { allowEdits, write, mkdir, forget: trust.forget };
+  const entries = createEntryEdits({ granted, committed, sensitiveRefusal });
+  return { allowEdits, write, mkdir, ...entries, forget: trust.forget };
 }
