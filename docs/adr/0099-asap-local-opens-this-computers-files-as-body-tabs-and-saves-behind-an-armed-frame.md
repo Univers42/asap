@@ -108,3 +108,25 @@ Ruling: `research/rulings/machines-writes.md`, Amendment 1 (MW35–MW44); it ame
   removal, and the commit re-read.
 - What this does not do: no toast and no undo for a stray save; editor undo then another save
   restores the bytes (MW42).
+
+## Amendment: a same-frame drag survives its own blur (2026-12-14)
+
+Ruling: `research/rulings/machines-writes.md`, Amendment 5 (MW86–MW92); it amends LF64 of
+Amendment E. On Linux under X the window loses focus when X takes the pointer grab for a drag, so
+the frame disarmed between `dragstart` and `drop`, and every real pointer drag inside one tree
+refused its own drop. The smoke never saw it: its in-frame drags went through CDP drag
+interception, which takes no grab and blurs nothing.
+
+- **LF64 now reads (MW86).** A drop is claimed when the drag was trusted, the frame was armed at
+  `dragstart`, there was no arming since, and the frame is still drawn unobscured (IOv2) at the
+  drop. A disarm by blur alone no longer refuses; a loss of visibility still does.
+- **Stale drags (MW87).** A new arming, or the page going hidden, forgets the held drag. Arming
+  takes a trusted press, which no drag in flight makes.
+- **Trusted drops (MW88).** A row drop and a drop on the tree's empty space claim only a trusted
+  event; a scripted drop carrying the right token moves nothing.
+- **Measured (MW89).** `test/smoke/files-steps-same-frame.mjs` drags with the real X pointer onto
+  a folder row and onto empty root space, and prints each drag's blur, arm, visibility and claim
+  answer. Logs next to the ruling. Under Linux xvfb no blur fires during the drag, so the code
+  from before this fix passes there too: the failure shows only where the window manager blurs
+  the frame (the Mac).
+- Code: osionos `595ff9ec7` (MW90: on develop, before the cross-frame branch takes it).
