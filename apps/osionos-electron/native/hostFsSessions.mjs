@@ -71,7 +71,7 @@ export function createFsSessions({
 
   const broadcast = (message) => { for (const session of sessions.values()) push(session, message); };
   const spaces = createWorkspaceOps({ roots, workspaces, confirmWorkspace, inOneBox, broadcast });
-  const { allowEdits, sensitiveRefusal, editable, write } = createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue });
+  const { allowEdits, makeReadOnly, sensitiveRefusal, editable, write } = createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue });
   const remote = machines?.({ inOneBox, broadcast, enqueue }) ?? null;
   const folders = createFolderOps({
     platform, ops, editable, sensitiveRefusal, enqueue,
@@ -211,6 +211,7 @@ export function createFsSessions({
     if (routed) return routed;
     if (request.op === "chooseRoot") return choose();
     if (request.op === "allowEdits") return allowEdits(request.root);
+    if (request.op === "makeReadOnly") return makeReadOnly(session, request.root);
     if (request.op === "asWorkspace") return spaces.asWorkspace(request.root);
     if (request.op === "write") return write(session, request);
     if (request.op === "mkdir") return folders.mkdir(session, request);
