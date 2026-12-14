@@ -149,6 +149,13 @@ describe("guardView", () => {
     assert.deepEqual(lastProblem(seen), { kind: "failed", detail: "ERR_NAME_NOT_RESOLVED" });
   });
 
+  it("keeps a refused certificate named as one when the load then fails, and drops the last page's title", () => {
+    const { wc, seen } = guarded();
+    wc.emit("did-fail-load", {}, -202, "ERR_CERT_AUTHORITY_INVALID", "https://self-signed.example/", true);
+    assert.deepEqual(lastProblem(seen), { kind: "certificate", detail: "ERR_CERT_AUTHORITY_INVALID" });
+    assert.equal(seen.patches.at(-1).title, "");
+  });
+
   it("reports a crash and asks the owner to hide the view", () => {
     const { wc, seen } = guarded();
     wc.emit("render-process-gone", {}, { reason: "crashed" });

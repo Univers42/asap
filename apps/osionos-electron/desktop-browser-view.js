@@ -10,6 +10,9 @@ const { isBrowsableUrl, isOwnNetworkHost } = require("./desktop-browser-url");
 const INERT_FRAME = /^(?:about:blank|about:srcdoc|data:|blob:https?:)/iu;
 const CHORDS = { KeyL: "address", KeyK: "launcher", KeyW: "close-tab" };
 const ABORTED = -3;
+// Chromium's net error list keeps -200 to -299 for certificate errors. A refused certificate ends
+// as a failed load, which would otherwise replace the reason the owner needs to read.
+const isCertificateError = (code) => code <= -200 && code > -300;
 
 const hostOf = (url) => {
   try {
@@ -83,7 +86,9 @@ function trackState(wc, { report, onCrash }) {
   wc.on("did-navigate-in-page", (_event, _url, isMainFrame) => { if (isMainFrame) report({ url: wc.getURL() }); });
   wc.on("page-title-updated", () => report({ title: wc.getTitle() }));
   wc.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
-    if (isMainFrame && code !== ABORTED) report({ problem: { kind: "failed", detail: String(description) } });
+    if (!isMainFrame || code === ABORTED) return;
+    // The page the tab showed before is gone, so its title must not label the failure.
+    report({ title: "", problem: { kind: isCertificateError(code) ? "certificate" : "failed", detail: String(description) } });
   });
   wc.on("render-process-gone", (_event, details) => {
     report({ problem: { kind: "crashed", detail: String(details && details.reason) } });
