@@ -26,6 +26,7 @@ test("MS4/MS5: the argv is exactly the ruled list, with HostName, -p and -l alwa
     ...o(`UserKnownHostsFile="${KH}"`), ...o("GlobalKnownHostsFile=/dev/null"),
     ...o(`HostKeyAlias=asap-${m.id}`), ...o("HostKeyAlgorithms=ssh-ed25519"),
     ...o("CheckHostIP=no"), ...o("UpdateHostKeys=no"), ...o("KnownHostsCommand=none"),
+    ...o("VerifyHostKeyDNS=no"), ...o("CanonicalizeHostname=no"),
     ...o("ForwardAgent=no"), ...o("ForwardX11=no"), ...o("ForwardX11Trusted=no"), ...o("ClearAllForwardings=yes"), ...o("Tunnel=no"),
     ...o("PermitLocalCommand=no"), ...o("RemoteCommand=none"), ...o("RequestTTY=no"), ...o("EscapeChar=none"),
     ...o("SessionType=subsystem"), ...o("StdinNull=no"), ...o("ForkAfterAuthentication=no"),
@@ -118,7 +119,8 @@ const HOSTILE = [
   "  GlobalKnownHostsFile /tmp/evil_global", "  StrictHostKeyChecking no", "  BatchMode no", "  CheckHostIP yes",
   "  UpdateHostKeys yes", "  ConnectTimeout 600", "  ConnectionAttempts 9", "  NumberOfPasswordPrompts 9", "  HostKeyAlias evil",
   "  HostKeyAlgorithms ssh-rsa", "  LogLevel DEBUG3", "  SessionType default", "  StdinNull yes",
-  "  ForkAfterAuthentication yes", "  ServerAliveInterval 0", "  ServerAliveCountMax 99", "",
+  "  ForkAfterAuthentication yes", "  ServerAliveInterval 0", "  ServerAliveCountMax 99",
+  "  VerifyHostKeyDNS yes", "  CanonicalizeHostname always", "  CanonicalDomains evil.example", "",
 ].join("\n");
 
 const OVERRIDDEN = {
@@ -127,10 +129,11 @@ const OVERRIDDEN = {
   forkafterauthentication: "no", batchmode: "yes", stricthostkeychecking: "true", globalknownhostsfile: "/dev/null",
   checkhostip: "no", updatehostkeys: "false", connecttimeout: "4", connectionattempts: "1", numberofpasswordprompts: "0",
   serveraliveinterval: "15", serveralivecountmax: "2", loglevel: "ERROR", clearallforwardings: "yes", hostkeyalgorithms: "ssh-ed25519",
+  verifyhostkeydns: "false", canonicalizehostname: "false",
 };
 const ABSENT = ["proxycommand", "proxyjump", "remotecommand", "localforward", "remoteforward", "dynamicforward", "knownhostscommand", "controlpath"];
 
-test("MS4/MS5: ssh -G under a hostile config dials the stored host, port and user with every channel off", { skip: !fs.existsSync("/usr/bin/ssh") && "no /usr/bin/ssh" }, async (t) => {
+test("MS4/MS5/MS46: ssh -G under a hostile config dials the stored host, port and user with every channel off", { skip: !fs.existsSync("/usr/bin/ssh") && "no /usr/bin/ssh" }, async (t) => {
   const { sshArgv } = await load("sshArgv.mjs");
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "asap-sshg-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

@@ -66,6 +66,8 @@ export function sshArgv(machine, route, knownHostsFile) {
     `UserKnownHostsFile="${knownHostsFile}"`, `GlobalKnownHostsFile=${NULL_DEVICE}`,
     `HostKeyAlias=asap-${machine.id}`, `HostKeyAlgorithms=${algorithms}`,
     "CheckHostIP=no", "UpdateHostKeys=no", "KnownHostsCommand=none",
+    // MS46: an SSHFP answer is not the pinned key, and a canonicalised name re-matches the owner's Host blocks.
+    "VerifyHostKeyDNS=no", "CanonicalizeHostname=no",
     "ForwardAgent=no", "ForwardX11=no", "ForwardX11Trusted=no", "ClearAllForwardings=yes", "Tunnel=no",
     "PermitLocalCommand=no", "RemoteCommand=none", "RequestTTY=no", "EscapeChar=none",
     "SessionType=subsystem", "StdinNull=no", "ForkAfterAuthentication=no",
