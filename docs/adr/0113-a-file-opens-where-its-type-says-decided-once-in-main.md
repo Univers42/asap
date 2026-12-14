@@ -312,3 +312,19 @@ Conditions (acceptance criteria for the builder):
 Caveat: the round-trip arithmetic above assumes one 32 KiB READ per RTT with no server-side
 delay. A server that answers short reads, or a link with jitter, is slower. That is why cap10
 measures the real link before ship and the estimate is not trusted.
+
+### BF13-cap10 measurement (2026-12-14)
+
+The owner's largest PDF (13,309,497 bytes, `~/Documents/polish/wiki/assets/pdfs`) read over the
+link between this Linux host and the owner's Mac. `sftp -B 32768 -R 1` mirrors the client's
+one-32-KiB-READ-in-flight pattern (`sftpClient.mjs:199-207`):
+
+| Read | Runs | Wall time |
+| --- | --- | --- |
+| one 32 KiB READ in flight | 3 | 5.31 s, 4.93 s, 5.40 s |
+| OpenSSH default (pipelined) | 1 | 2.32 s |
+
+`ping -c 5`: RTT min/avg/max 4.5 / 22.8 / 61.3 ms. The read is 9× under the 60 s ceiling, so
+BF13-cap5 does not refuse the owner's file and pipelining is not needed for slice 1.
+Caveat: the Mac's attached machine is stored encrypted (`machine-folders.json`), so this times
+the Mac to this host link, not proven to be that machine's link; a slower link scales with RTT.
