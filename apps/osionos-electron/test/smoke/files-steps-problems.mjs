@@ -1,28 +1,32 @@
 // Problems from Monaco's own language workers, in the packaged files edition (workbench ruling WB20-22,
-// amendment 1), on the files files-problems-fixture.mjs wrote into the granted folder: a JSON file with
-// one error makes the status bar say 1, a click on that problem brings its tab back at its line, the
-// fixed text written to disk clears it, the workers come from app://files only and start with the
-// first file, a hidden TS tab parks its worker (files-steps-park.mjs), and the package's PSS meets
-// amendment 1's budgets: WB51 for the tree, one TS tab and ten, WB54 for ten JSON tabs, WB52 once
-// every tab is closed again.
+// amendments 1 and 2), on the files files-problems-fixture.mjs wrote into the granted folder: a JSON
+// file with one error makes the status bar say 1, a click on that problem brings its tab back at its
+// line, the fixed text written to disk clears it, the workers come from app://files only and start
+// with the first file, a hidden TS tab parks its worker (files-steps-park.mjs), and the package's PSS
+// meets amendment 2's deltas: WB61 one TS tab over the tree, WB62 ten TS tabs over the tree and the
+// B10 ceiling, WB63 per parked frame; WB54 ten JSON tabs, WB52 once every tab is closed again.
 // Caveat: "first open" is timed from the press on the tree row to the editor drawn in the new frame,
 // and to the status bar's count, by polling every 250 ms (until()), on Linux under xvfb: it is not
 // the Mac's number and it is up to 250 ms late.
+// Caveat: one run's FAIL lines judge one run; the ruling judges the median of three quiet runs
+// (WB59), read from the wb60-memory-measures line of each run's summary.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { until } from "./machines-page.mjs";
 import { DISK_ROOT } from "./files-disk-fixture.mjs";
 import { BROKEN_JSON, BROKEN_LINE, BROKEN_TS, FIXED_TEXT, JSON_FILES, TS_FILES } from "./files-problems-fixture.mjs";
-import { activeTab, aliveInPanes, chip, collected, languageWorkers, openFile, paneFrames, problemRow, pss, settle, sleep, watchWorkers, workers } from "./files-problems-probe.mjs";
+import { activeTab, aliveIn, aliveInPanes, chip, collected, languageWorkers, openFile, paneFrames, problemRow, pss, settle, sleep, startedIn, watchWorkers, workers } from "./files-problems-probe.mjs";
 import { stepsPark } from "./files-steps-park.mjs";
 
-// Amendment 1 (workbench ruling), PSS in MiB: WB51 B0 tree only, B1 one TS tab shown, B10 ten TS
-// tabs 30 s after the last switch, X per extra live pane frame; WB54 ten JSON tabs; WB52 the
-// return to B0 once every tab is closed.
-const B0_MIB = 720;
-const B1_MIB = 850;
+// Amendment 2 (workbench ruling), PSS in MiB: WB61 ΔTS1 = B1 − B0, WB62 Δ10 = B10 − B0 and B10,
+// WB63 X = (B10 − B1) / parked frames over at least MIN_PARKED; WB54 ten JSON tabs; WB52 the
+// return to B0 once every tab is closed. B0 alone is INFO (WB60).
+const B0_INFO_MIB = 720;
+const TS1_DELTA_MIB = 130;
+const TEN_DELTA_MIB = 200;
 const B10_MIB = 920;
-const PER_FRAME_MIB = 30;
+const PER_PARKED_MIB = 30;
+const MIN_PARKED = 3;
 const JSON_BUDGET_MIB = 850;
 const RETURN_MIB = 60;
 const PARK_AFTER_MS = 30_000;
@@ -30,28 +34,40 @@ const PARK_AFTER_MS = 30_000;
 const JSON_IDLE_MS = 150_000;
 const TS_WORKER = /ts\.worker/;
 const JSON_WORKER = /json\.worker/;
+const OTHER_LANGUAGE_WORKER = /(json|css|html)\.worker/;
 const workUrl = /^(app:\/\/files\/|blob:app:\/\/files\/)/;
 const fileUrl = /^(app:\/\/files\/|blob:|data:)/;
 
-async function countAndReveal(ctx) {
-  const { p, fr, say, info } = ctx;
+// Caveat: B0 and B1 drift with the host (another smoke, page cache, xvfb) by tens of MiB between
+// runs (734-772 tree only on one host, 2026-12-14); only the deltas inside one run are gated, and
+// develop's B0 is compared to this unit's by alternating runs (WB60), not by this absolute line.
+async function treeAndOneTs(ctx) {
+  const { fr, say, info } = ctx;
   await watchWorkers(await fr.live());
   const before = languageWorkers(fr);
-  const b0 = await collected(ctx, "files edition, tree only, no file open (WB51 B0)");
+  const b0 = await collected(ctx, "files edition, tree only, no file open (WB60 B0)");
   ctx.memory = [["B0 tree only", b0]];
-  say("wb51-b0-tree-only-within-720-mib", b0 <= B0_MIB, `${b0} MiB PSS, budget ${B0_MIB} (GC, 5 s settle)`);
+  info("wb60-b0-tree-only", `${b0} MiB PSS, ${b0 <= B0_INFO_MIB ? "within" : "over"} the former ${B0_INFO_MIB} (INFO since amendment 2; GC, 5 s settle)`);
   say("wb20-no-language-worker-before-the-first-file", before.length === 0, `${before.length} language workers before the first JSON or TS file: ${JSON.stringify(before)}`);
+  const ts = await openFile(ctx, TS_FILES[0]);
+  info("wb20-first-open-linux-ts", `${TS_FILES[0]}: editor drawn ${ts.ms} ms after the press (first TS model)`);
+  await until(() => aliveInPanes(ctx, TS_WORKER), (n) => n > 0, 15_000);
+  const b1 = await collected(ctx, "files edition, ts-01.ts the only file open (WB61 B1)");
+  const others = await aliveInPanes(ctx, OTHER_LANGUAGE_WORKER);
+  ctx.b1 = b1;
+  ctx.memory.push(["B1 one TS tab only", b1]);
+  const delta = Math.round((b1 - b0) * 10) / 10;
+  say("wb61-one-ts-tab-within-130-mib-of-the-tree", Boolean(ts.pane) && others === 0 && delta <= TS1_DELTA_MIB, `B1 ${b1} − B0 ${b0} = ${delta} MiB, budget ${TS1_DELTA_MIB}; ${await aliveInPanes(ctx, TS_WORKER)} TS and ${others} JSON/CSS/HTML workers alive (GC, 5 s settle)`);
+}
+
+async function countAndReveal(ctx) {
+  const { p, fr, say, info } = ctx;
   const json = await openFile(ctx, BROKEN_JSON);
   const one = json.pane && await until(() => p.evaluate(`Boolean(${chip(1)})`), Boolean, 20_000);
   const firstMarkerMs = one ? Date.now() - json.started : null;
   say("wb-problems-json-error-counts-one", one === true, `status bar ${await p.evaluate(`[...document.querySelectorAll('button[aria-label$=" problems"]')].map((b) => b.getAttribute("aria-label"))`)}`);
   info("wb20-first-open-linux", `${BROKEN_JSON}: editor drawn ${json.ms} ms, first problem counted ${firstMarkerMs} ms after the press (Linux, xvfb, packaged)`);
-  const ts = await openFile(ctx, TS_FILES[0]);
-  info("wb20-first-open-linux-ts", `${TS_FILES[0]}: editor drawn ${ts.ms} ms after the press (first TS model)`);
-  await until(() => aliveInPanes(ctx, TS_WORKER), (n) => n > 0, 15_000);
-  ctx.b1 = { mib: await collected(ctx, "files edition, broken.json behind, ts-01.ts shown (WB51 B1)"), frames: (await paneFrames(ctx)).length };
-  ctx.memory.push(["B1 one TS tab shown, broken.json behind", ctx.b1.mib]);
-  say("wb51-b1-one-ts-tab-within-850-mib", ctx.b1.mib <= B1_MIB, `${ctx.b1.mib} MiB PSS, budget ${B1_MIB}, ${ctx.b1.frames} pane frames, ${await aliveInPanes(ctx, TS_WORKER)} TS workers alive (GC, 5 s settle)`);
+  await openFile(ctx, TS_FILES[0]);
   const jsonBehind = await until(() => p.evaluate(activeTab), (t) => t?.includes(TS_FILES[0]), 8000);
   const openedDock = await p.press(chip(1));
   const row = openedDock && await until(() => p.evaluate(`(${problemRow})?.innerText ?? null`), Boolean, 8000);
@@ -65,9 +81,10 @@ async function countAndReveal(ctx) {
   say("wb-problems-fix-clears-the-count", cleared === true, `after the fixed text on disk: ${await p.evaluate(`[...document.querySelectorAll('button[aria-label$=" problems"]')].map((b) => b.getAttribute("aria-label"))`)}`);
 }
 
-// WB51 B10 and X: ten TS tabs open (TS_FILES[0] already is), PSS 30 s after the last switch, when
-// every hidden TS frame the pane keeps has parked its worker. X spreads B10 − B1 over the pane
-// frames B10 has beyond B1's (the ruling's "live frames − 1" when B1 holds one).
+// WB62 and WB63: ten TS tabs open (TS_FILES[0] already is), PSS 30 s after the last switch, when
+// every hidden TS frame the pane keeps has parked its worker. A parked frame is one CDP saw start a
+// TS worker and saw that worker detach; X spreads B10 − B1 over them. Fewer than MIN_PARKED is a
+// FAIL to measure: the fix is more tabs or panes, never a larger budget.
 async function tenTabs(ctx) {
   const { p, say, info } = ctx;
   const timings = [];
@@ -79,16 +96,21 @@ async function tenTabs(ctx) {
   }
   const tabs = await p.evaluate(`[...document.querySelectorAll("[data-tab-id]")].map((t) => t.getAttribute("title")).filter((t) => t?.endsWith(".ts"))`);
   await sleep(Math.max(0, PARK_AFTER_MS + 1000 - (Date.now() - last)));
-  const frames = (await paneFrames(ctx)).length;
+  const panes = await paneFrames(ctx);
+  const parked = panes.filter((frame) => startedIn(frame, TS_WORKER) > 0 && aliveIn(frame, TS_WORKER) === 0).length;
   const alive = await aliveInPanes(ctx, TS_WORKER);
-  const b10 = await collected(ctx, "files edition, 10 TS tabs, 30 s after the last switch (WB51 B10)");
+  const b0 = ctx.memory[0][1];
+  const b10 = await collected(ctx, "files edition, 10 TS tabs, 30 s after the last switch (WB62 B10)");
   ctx.memory.push(["B10 ten TS tabs +30 s", b10]);
   info("wb21-open-times", timings.join(", "));
-  say("wb21-ten-ts-tabs-open", tabs?.length === TS_FILES.length, `${tabs?.length} TS tabs, ${frames} pane frames live, ${alive} TS workers alive in them`);
-  say("wb51-b10-ten-ts-tabs-within-920-mib", b10 <= B10_MIB, `${b10} MiB PSS, budget ${B10_MIB} (GC, 5 s settle)`);
-  const extra = frames - ctx.b1.frames;
-  const perFrame = extra > 0 ? Math.round(((b10 - ctx.b1.mib) / extra) * 10) / 10 : Infinity;
-  say("wb51-x-per-pane-frame-within-30-mib", perFrame <= PER_FRAME_MIB, `(${b10} − ${ctx.b1.mib}) / (${frames} − ${ctx.b1.frames}) = ${perFrame} MiB per pane frame, budget ${PER_FRAME_MIB}`);
+  say("wb21-ten-ts-tabs-open", tabs?.length === TS_FILES.length, `${tabs?.length} TS tabs, ${panes.length} pane frames live, ${parked} parked, ${alive} TS workers alive in them`);
+  const delta = Math.round((b10 - b0) * 10) / 10;
+  say("wb62-ten-ts-tabs-within-200-mib-of-the-tree", delta <= TEN_DELTA_MIB, `B10 ${b10} − B0 ${b0} = ${delta} MiB, budget ${TEN_DELTA_MIB}`);
+  say("wb62-ten-ts-tabs-within-920-mib", b10 <= B10_MIB, `${b10} MiB PSS, ceiling ${B10_MIB} (GC, 5 s settle)`);
+  const perParked = parked > 0 ? Math.round(((b10 - ctx.b1) / parked) * 10) / 10 : null;
+  if (parked < MIN_PARKED) say("wb63-x-per-parked-frame-within-30-mib", false, `FAIL to measure: ${parked} parked frames (${panes.length} live), need ${MIN_PARKED}; raise the tab or pane count, never the budget`);
+  else say("wb63-x-per-parked-frame-within-30-mib", perParked <= PER_PARKED_MIB, `(B10 ${b10} − B1 ${ctx.b1}) / ${parked} parked = ${perParked} MiB per parked frame, budget ${PER_PARKED_MIB}; ${panes.length} pane frames live`);
+  info("wb60-memory-measures", `B0=${b0} B1=${ctx.b1} B10=${b10} dTS1=${Math.round((ctx.b1 - b0) * 10) / 10} d10=${delta} X=${perParked} live=${panes.length} parked=${parked}`);
 }
 
 // WB54: ten JSON tabs, then PSS 150 s after the last switch, once every JSON worker has idled out.
@@ -145,6 +167,7 @@ function wb22(ctx) {
 
 export async function stepsProblems(ctx) {
   if (!ctx.tree) return ctx.say("wb-problems-steps", false, "no tree frame of this computer");
+  await treeAndOneTs(ctx);
   await countAndReveal(ctx);
   await tenTabs(ctx);
   await stepsPark(ctx);

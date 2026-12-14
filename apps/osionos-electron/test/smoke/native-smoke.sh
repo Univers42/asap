@@ -5,7 +5,7 @@
 # Prerequisites: native/.generated/omdCodec.mjs (native/build-codec.mjs) and the image
 # osionos-electron-frontend:files (VITE_API_URL=app://osionos), and the folder view app://files
 # serves, as build.sh step 2c builds it (scripts/docker-run.sh build-editor in the app).
-# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh [files|files-db|rows|profile|machines]   (exit 1 if any check FAILs)
+# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh [files|files-db|rows|profile|machines]   (exit 1 if any check FAILs, 3 = SKIP: another smoke runs, WB58)
 #   files (default): no backend, pages as .omd in ~/Documents/ASAP, the RAM budget.
 #   files-db: a Postgres sidecar attached through Ctrl+Shift+D (F14 D2/D3). Also needs the router:
 #     router-runtime/data-plane-router (build-router.sh) or SMOKE_ROUTER.
@@ -16,6 +16,20 @@
 #     (default $OUT/shots).
 set -euo pipefail
 EL="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# WB58 (workbench ruling): PSS read beside another smoke is not this build's number, so a busy host
+# is a SKIP (exit 3), never a PASS. Another smoke = a running asap-native-smoke-* container, or a
+# native-smoke.sh process that is not this one, one of its parents (a watchdog) or its subshells.
+# Caveat: a smoke started by other means (an Electron run outside this script) goes unseen.
+lineage() { local pid=$1; while [ "${pid:-0}" -gt 1 ]; do printf ' %s' "$pid"; pid="$(awk '{print $4}' "/proc/$pid/stat" 2>/dev/null)"; done; echo ' '; }
+busy_host() {
+  local mine others containers
+  mine="$(lineage $$)"
+  others="$(pgrep -f 'native-smoke\.sh' | while read -r p; do [[ "$mine" == *" $p "* || "$(lineage "$p")" == *" $$ "* ]] || printf '%s ' "$p"; done)"
+  containers="$(docker ps --filter name=asap-native-smoke- --format '{{.Names}}' | tr '\n' ' ')"
+  [ -z "$others$containers" ] && { echo "preflight quiet host — no other smoke process or container"; return 1; }
+  echo "SKIP quiet-host — another smoke runs: processes [${others% }] containers [${containers% }]"
+}
+if busy_host; then exit 3; fi
 WORK="${NATIVE_SMOKE_WORK:-${TMPDIR:-/tmp}/asap-native-smoke}"
 OUT="${SMOKE_OUT:-$WORK/out}"
 MODE="${1:-files}"
