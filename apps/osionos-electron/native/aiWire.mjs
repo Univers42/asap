@@ -60,3 +60,35 @@ export function readEvent(wire, { event, data }) {
   const content = parsed?.choices?.[0]?.delta?.content;
   return typeof content === "string" && content ? { text: content } : null;
 }
+
+// The launcher's guess (groot ADR 0114 LS34, LS39): the fixed prompt and the typed text, nothing
+// else, at most 12 tokens and no stream. OpenRouter takes its own ordered fallback list (`models`);
+// any other provider gets the first model named.
+// Caveat: OpenRouter's limit on the `models` list length is not verified; the settings cap it at 5.
+const GUESS_PROMPT = "You complete search queries. Reply with only the characters that come right after the text: a few words, no quotes, no explanation. Start with a space when a new word starts.";
+const GUESS_TOKENS = 12;
+const GUESS_TEMPERATURE = 0.2;
+export const OPENROUTER_HOST = "openrouter.ai";
+
+export function guessRequest(creds, { models, text }) {
+  const headers = { "content-type": "application/json", accept: "application/json" };
+  const capped = { max_tokens: GUESS_TOKENS, temperature: GUESS_TEMPERATURE, stream: false };
+  if (creds.wire === "anthropic") {
+    if (creds.apiKey) headers["x-api-key"] = creds.apiKey;
+    headers["anthropic-version"] = ANTHROPIC_VERSION;
+    const body = { model: models[0], system: GUESS_PROMPT, messages: [{ role: "user", content: text }], ...capped };
+    return { url: `${creds.baseUrl}/v1/messages`, headers, body: JSON.stringify(body) };
+  }
+  if (creds.apiKey) headers.authorization = `Bearer ${creds.apiKey}`;
+  const pick = new URL(creds.baseUrl).host === OPENROUTER_HOST ? { models } : { model: models[0] };
+  const body = { ...pick, messages: [{ role: "system", content: GUESS_PROMPT }, { role: "user", content: text }], ...capped };
+  return { url: `${creds.baseUrl}/chat/completions`, headers, body: JSON.stringify(body) };
+}
+
+// A parsed non-streamed answer → its text, or null when the shape is not the wire's.
+export function readGuess(wire, parsed) {
+  const text = wire === "anthropic"
+    ? (Array.isArray(parsed?.content) ? parsed.content.find((c) => c?.type === "text")?.text : undefined)
+    : parsed?.choices?.[0]?.message?.content;
+  return typeof text === "string" ? text : null;
+}

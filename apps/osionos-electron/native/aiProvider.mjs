@@ -9,6 +9,9 @@ export const WIRES = Object.freeze(["openai", "anthropic"]);
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const MODEL = /^[\w.:/@-]{1,128}$/;
 const API_KEY = /^[\x20-\x7e]{1,4096}$/;
+// The launcher's guess (groot ADR 0114 LS33): off until the owner turns it on, at most 5 models.
+const GUESS_OFF = Object.freeze({ on: false, models: Object.freeze([]) });
+const GUESS_MODELS = 5;
 
 // The URL rule (L5): https anywhere, http only on this computer; no credentials, query or
 // fragment. Refused on the raw text too, because WHATWG URL quietly repairs "\" and whitespace.
@@ -39,6 +42,15 @@ function validProvider(input) {
   return { wire, model, url, apiKey: absent ? null : apiKey };
 }
 
+// Exactly { on, models }: a boolean and up to 5 distinct model names; null when anything else.
+export function validGuess(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const { on, models } = input;
+  if (Object.keys(input).length !== 2 || typeof on !== "boolean" || !Array.isArray(models)) return null;
+  if (models.length > GUESS_MODELS || !models.every(validModel) || new Set(models).size !== models.length) return null;
+  return { on, models: [...models] };
+}
+
 // file: the JSON record; files: desktop-seal's sealedFiles(safeStorage); confirm({host, loopback})
 // resolves true only when the owner chose this provider in the native dialog (L4).
 export function createAiProvider({ file, files, confirm = async () => false }) {
@@ -53,8 +65,9 @@ export function createAiProvider({ file, files, confirm = async () => false }) {
     try { read = files.read(file); } catch { return { locked: true }; }
     if (!read) return { locked: false, record: null };
     try {
-      const saved = validProvider(JSON.parse(read.text));
-      return { locked: false, record: { ...saved, sealed: read.sealed } };
+      const parsed = JSON.parse(read.text);
+      const saved = validProvider(parsed);
+      return { locked: false, record: { ...saved, guess: validGuess(parsed.guess) ?? GUESS_OFF, sealed: read.sealed } };
     } catch { return { locked: false, record: null }; }
   }
 
@@ -79,13 +92,34 @@ export function createAiProvider({ file, files, confirm = async () => false }) {
       try { yes = await confirm({ host: next.url.host, loopback: next.url.loopback }); } finally { pending = false; }
       if (yes !== true) throw new ApiError(403, { error: "declined" });
     }
-    const sealed = files.write(file, JSON.stringify({ wire: next.wire, baseUrl: next.url.baseUrl, model: next.model, apiKey }));
-    return status({ locked: false, record: { ...next, apiKey, sealed } });
+    // A new origin is a new provider: the guess goes back to off rather than spend there unasked.
+    const guess = sameOrigin ? before.record.guess : GUESS_OFF;
+    const sealed = write({ ...next, apiKey, guess });
+    return status({ locked: false, record: { ...next, apiKey, guess, sealed } });
+  }
+
+  const write = (record) => files.write(file, JSON.stringify({ wire: record.wire, baseUrl: record.url.baseUrl, model: record.model, apiKey: record.apiKey, guess: record.guess }));
+
+  // The origin is unchanged, so no confirm: the owner already chose where this text may go (L4).
+  function saveGuess(input) {
+    const guess = validGuess(input);
+    if (!guess) throw new ApiError(400, { error: "invalid_guess_settings" });
+    const { locked, record } = current();
+    if (locked) throw new ApiError(423, { error: "locked" });
+    if (!record) throw new ApiError(409, { error: "no_provider" });
+    write({ ...record, guess });
+    return guess;
   }
 
   return {
     status: () => status(),
     save,
+    saveGuess,
+    // { on, models, host } for the guess route, null with no provider (or a locked keychain).
+    guess() {
+      const { record = null } = current();
+      return record && { on: record.guess.on, models: [...record.guess.models], host: record.url.host };
+    },
     clear() {
       if (current().locked) throw new ApiError(423, { error: "locked" });
       rmSync(file, { force: true });
