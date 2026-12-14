@@ -4,9 +4,10 @@
 // reach the page by label only (LF25), the folder dialog is focus-bound and rate-capped across
 // every frame (LF11), a removed root stops answering everywhere (LF17), every queue is capped
 // (LF19, LF21). The ops themselves are the Connector's (fs-ops, fs-save), copied byte-identical
-// (LF10). The writes served are a file save, a new folder and a move inside one root, into a folder
+// (LF10). The writes served are a file save, a new folder, a move or a rename inside one root, and a
+// delete that only moves an entry to the system Trash after main's own box, into or from a folder
 // whose owner allowed edits in main's own box, past the rules in hostFsWrites (LF32-LF37),
-// hostFsFolders (LF49-LF52) and hostFsMoves (LF65-LF67); renames and deletes stay refused.
+// hostFsFolders (LF49-LF52), hostFsMoves (LF53, LF65-LF67) and hostFsDeletes (LF56-LF59, MW3).
 import { randomBytes } from "node:crypto";
 import * as fsOps from "./.generated/hostfs/fs-ops.mjs";
 import { createStagedSaves, save as fsSave } from "./.generated/hostfs/fs-save.mjs";
@@ -17,13 +18,11 @@ import { createBoxLimiter } from "./hostFsBoxes.mjs";
 import { createFolderOps } from "./hostFsFolders.mjs";
 import { createWorkspaceOps } from "./hostFsWorkspaces.mjs";
 import { createEditOps } from "./hostFsEdits.mjs";
+import { refusalOf } from "./hostFsWhy.mjs";
 import { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
 export { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
-// Ruled to ship only after LF38(d) is green and U4 is measured (amendment D). That gate is met for
-// `move`, served on its own (LF65); `rename` stays refused so LF53 holds literally.
-const REFUSED_WRITES = new Set(["rename", "delete"]);
 // The Connector browses $HOME by relative path; the desktop asks the OS dialog instead (chooseRoot).
 const CONNECTOR_ONLY = new Set(["pick", "addRoot"]);
 
@@ -41,6 +40,8 @@ export function createFsSessions({
   machines = null,
   // The app's one box limiter (MS47), shared with the machine boxes; null: this host's own.
   inOneBox: sharedBoxes = null,
+  // LF57's box (true: move to the Trash) and the Trash itself (shell.trashItem); null: no-trash.
+  confirmDelete = async () => false, trash = null,
 }) {
   const sessions = new Map();
   const limiter = createLimiter(nodeWide);
@@ -75,6 +76,7 @@ export function createFsSessions({
   const folders = createFolderOps({
     platform, ops, editable, sensitiveRefusal, enqueue,
     claimedDirs: () => roots.claimedDirs(), isWorkspaceRoot: (rootId) => Boolean(workspaces?.forRoot(rootId)),
+    trashing: { describe: (rootId) => roots.describe(rootId), inOneBox, confirmDelete, trash },
   });
 
   function sweep() {
@@ -165,7 +167,7 @@ export function createFsSessions({
     let timer;
     const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve({ error: "Interrupted" }), opTimeoutMs); });
     const work = through(task)
-      .then((result) => ({ ok: true, ...result }), (error) => ({ error: fsFail(error).wireCode }));
+      .then((result) => ({ ok: true, ...result }), refusalOf);
     return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
   }
 
@@ -207,13 +209,14 @@ export function createFsSessions({
     const session = sessionOf(id, frameKey);
     const routed = remote ? await remote.route(session, request) : null;
     if (routed) return routed;
-    if (REFUSED_WRITES.has(request.op)) return { error: "ReadOnly" };
     if (request.op === "chooseRoot") return choose();
     if (request.op === "allowEdits") return allowEdits(request.root);
     if (request.op === "asWorkspace") return spaces.asWorkspace(request.root);
     if (request.op === "write") return write(session, request);
     if (request.op === "mkdir") return folders.mkdir(session, request);
     if (request.op === "move") return folders.move(session, request);
+    if (request.op === "rename") return folders.rename(session, request);
+    if (request.op === "delete") return folders.delete(session, request);
     if (CONNECTOR_ONLY.has(request.op) || !Object.hasOwn(PERFORM, request.op)) return { error: "Unsupported" };
     return enqueue(session, () => PERFORM[request.op](session, request));
   }

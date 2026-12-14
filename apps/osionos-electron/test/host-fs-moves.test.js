@@ -140,13 +140,13 @@ describe("Move inside a This computer root (LF65-LF67)", { skip: process.platfor
   it("LF66 refuses a folder past 10 000 entries and does not move it", async () => {
     fs.mkdirSync(at("big"));
     for (let index = 0; index < 10_001; index += 1) fs.writeFileSync(at(`big/${index}`), "");
-    assert.deepEqual(await move("big", "b"), { error: "TooLarge" });
+    assert.deepEqual(await move("big", "b"), { error: "TooLarge", why: "too-large" });
     assert.ok(has("big/10000") && !has("b/big"));
   });
 
   it("LF66 refuses a folder holding a .git, however deep", async () => {
     write("repo/src/.git/HEAD");
-    assert.deepEqual(await move("repo", "b"), { error: "PermissionDenied" });
+    assert.deepEqual(await move("repo", "b"), { error: "PermissionDenied", why: "git" });
     assert.ok(has("repo/src/.git/HEAD"));
   });
 
@@ -170,11 +170,11 @@ describe("Move inside a This computer root (LF65-LF67)", { skip: process.platfor
     write("pics/cat.png");
     write("pics.omd");
     fs.mkdirSync(at("lone"));
-    assert.deepEqual(await move("p.OMD", "b"), { error: "ReadOnly" });
-    assert.deepEqual(await move("docs", "b"), { error: "ReadOnly" });
-    assert.deepEqual(await move("pics", "b"), { error: "ReadOnly" });
+    assert.deepEqual(await move("p.OMD", "b"), { error: "ReadOnly", why: "page" });
+    assert.deepEqual(await move("docs", "b"), { error: "ReadOnly", why: "page" });
+    assert.deepEqual(await move("pics", "b"), { error: "ReadOnly", why: "page" });
     write("b/lone.Omd");
-    assert.deepEqual(await move("lone", "b"), { error: "ReadOnly" });
+    assert.deepEqual(await move("lone", "b"), { error: "ReadOnly", why: "page" });
     assert.deepEqual(await move("a/x", "b"), { ok: true, rel: "b/x" });
     reopen();
     assert.deepEqual(await move("docs", "b"), { ok: true, rel: "b/docs" });

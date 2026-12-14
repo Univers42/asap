@@ -29,14 +29,18 @@ export function createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, conf
 
   // Once per session for each (folder, pattern): a file that tools on this computer run (LF37). A new
   // folder is checked as the file it will hold, `rel/x`, since the pattern matches parents (LF52). A
-  // move names its landing `to` and the folder `into`, and one box covers both ends (LF55).
-  async function sensitiveRefusal(session, rootId, rel, { folder = false, to = null, into } = {}) {
+  // move names its landing `to` and the folder `into`, a rename its `newName`, and one box covers both
+  // ends (LF55).
+  async function sensitiveRefusal(session, rootId, rel, { folder = false, to = null, into, newName } = {}) {
     const patternOf = (name) => sensitivePattern(folder ? `${name}/x` : name);
     const keys = [rel, ...(to === null ? [] : [to])].map(patternOf).filter(Boolean).map((pattern) => `${rootId}:${pattern}`);
     if (keys.every((key) => session.confirmed.has(key))) return null;
     const root = await roots.describe(rootId);
     if (!root) return "PermissionDenied";
-    const box = { label: root.label, name: rel, ...(folder && { folder }), ...(to !== null && { into }) };
+    const box = {
+      label: root.label, name: rel, ...(folder && { folder }),
+      ...(into !== undefined && { into }), ...(newName !== undefined && { newName }),
+    };
     const asked = await inOneBox(() => confirmSensitive(box));
     if (asked.refused) return "Interrupted";
     if (asked.answer !== true) return "PermissionDenied";

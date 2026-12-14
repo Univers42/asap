@@ -9,7 +9,7 @@ import { opendir } from "node:fs/promises";
 import path from "node:path";
 
 const GIT = ".git";
-const isPage = (name) => /\.omd$/i.test(name);
+export const isPage = (name) => /\.omd$/i.test(name);
 
 /**
  * `{refused, entries}`: refused is null, "git" (a `.git` anywhere, any case), "page" (a `.omd`,
