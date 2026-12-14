@@ -18,7 +18,7 @@ const USER = os.userInfo().username;
 const route = (id, host) => ({ id, name: `Route ${id}`, host });
 // The fixture's own agent-free config is the only identity; the parent's agent socket is dropped.
 const CHILD_ENV = { PATH: process.env.PATH, HOME: process.env.HOME };
-const LEAK = /SHA256|known_hosts|asap-|127\.0\.0\.|Permission|IDENTIFICATION|subsystem|channel|ssh:/i;
+const LEAK = /SHA256|known_hosts|asap-|127\.0\.0\.|Permission|IDENTIFICATION|subsystem|channel|ssh:|offer|rsa-sha2|negotiate/i;
 
 function scratch(t, name = "data") {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "asap-link-sshd-"));
@@ -71,8 +71,11 @@ test("MS6/MS18: a data folder with a space dials, and the pin file holds only th
   assert.deepEqual(fs.readFileSync(pins, "utf8").trim().split("\n"), [`asap-m1 ${sshd.hostKeyLine}`]);
 });
 
-test("MS12 LEAK: a changed host key surfaces as the word key-changed and nothing else", SKIP, async (t) => {
-  const sshd = await fixture(t);
+// MS54: ssh runs at LogLevel INFO, so both refusals print their fingerprint or offer, paths and
+// address; the link must surface the state word alone. The RSA-only server pins as no-type.
+const LEAKY_REFUSALS = [["a changed host key", {}], ["a host key of another type", { hostKeyType: "rsa" }]];
+for (const [name, options] of LEAKY_REFUSALS) test(`MS12/MS54 LEAK: ${name} at INFO surfaces as the word key-changed and nothing else`, SKIP, async (t) => {
+  const sshd = await fixture(t, options);
   const machine = machineFor({ port: sshd.port, hostKey: sshd.wrongHostKeyLine, routes: [route("r1", "127.0.0.1")] });
   const { link } = await openLink(t, { machine, sshd });
   const seen = [];

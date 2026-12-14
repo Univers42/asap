@@ -11,7 +11,7 @@ const load = () => import("../native/sshChild.mjs");
 // MS53: ssh's own stderr as captured against the sshd fixture (test/support/capture-ssh-stderr.mjs),
 // with the temp paths and the user scrubbed to the names the LEAK check looks for.
 const STDERR = Object.fromEntries(Object.entries(require("./fixtures/ssh-stderr.js")).map(([name, { stderr }]) => [name, stderr]));
-const LEAK = /SHA256|zz-probe-user|zz-capture|known_hosts|127\.0\.0\.1|asap-m1|Permission|channel/;
+const LEAK = /SHA256|zz-probe-user|zz-capture|known_hosts|127\.0\.0\.1|asap-m1|Permission|channel|offer|rsa-sha2/i;
 
 test("ssh is taken from the system path first, then from absolute PATH entries only", async () => {
   const { resolveSsh } = await load();
@@ -82,12 +82,16 @@ async function attemptWith(script) {
   return { handle, fake, lost };
 }
 
-test("MS12 LEAK: a key-changed dial yields only the word key-changed", async () => {
-  const { handle } = await attemptWith(failWith(STDERR["key-changed"]));
-  const outcome = await handle.outcome;
-  assert.deepEqual(outcome, { state: "key-changed" });
-  assert.doesNotMatch(JSON.stringify(outcome), LEAK);
-});
+// MS54: at LogLevel INFO both refusals carry fingerprints, paths, addresses or the server's offer.
+for (const name of ["key-changed", "no-type"]) {
+  test(`MS12/MS54 LEAK: a ${name} dial at INFO yields only the word key-changed`, async () => {
+    assert.match(STDERR[name], LEAK, "the captured text holds what must not surface");
+    const { handle } = await attemptWith(failWith(STDERR[name]));
+    const outcome = await handle.outcome;
+    assert.deepEqual(outcome, { state: "key-changed" });
+    assert.doesNotMatch(JSON.stringify(outcome), LEAK);
+  });
+}
 
 test("an attempt is ready on VERSION, spawned with the given argv and env, and a lost child is classified", async () => {
   const { handle, fake, lost } = await attemptWith(serveSftp());
