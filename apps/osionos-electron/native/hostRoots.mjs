@@ -2,8 +2,10 @@
 // list; this adds the refusals only the desktop knows (LF14: its bundle, its data, the workspaces,
 // the OS), re-checked on every use, keeps a root that went missing in view instead of dropping it
 // (LF18), and labels roots without their absolute path, which never reaches the page (LF25). A root
-// is read-only until its record says `allowEdits`, which only the owner's yes in main's own box
-// sets (ADR 0099, LF32-LF34); removing a root deletes the record, so adding it again starts read-only.
+// takes edits unless its record says `readOnly: true` (ADR 0099 amendment, MW35): Make read-only sets
+// it without a box, and only the owner's yes in main's own box clears it (MW38, MW39). The old
+// `allowEdits` field is ignored and dropped on the next rewrite; removing a root deletes the record,
+// so adding it again starts editable.
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -24,6 +26,7 @@ const realOr = (dir) => realpath(dir).catch(() => path.resolve(dir));
 const touches = (a, b) => isInside(a, b) || isInside(b, a);
 // A workspace folder is a bare path (ASAP's own workspaces) or the record of one attached from a root.
 const spaceOf = (entry) => (typeof entry === "string" ? { dir: entry, rootId: null } : entry);
+const editable = (record) => record.readOnly !== true;
 
 // isTaken: a root id another store already holds (a machine's folders), so one id names one kind.
 export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = () => [], asapDir = path.join(home, "Documents", "ASAP"), isTaken = () => false, newId = () => randomBytes(8).toString("hex") }) {
@@ -78,7 +81,7 @@ export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = (
   async function list() {
     return Promise.all((await records()).map(async (record) => {
       const { missing, refused } = await state(record);
-      const entry = { id: record.id, label: await label(record.realpath), missing, allowEdits: record.allowEdits === true };
+      const entry = { id: record.id, label: await label(record.realpath), missing, allowEdits: editable(record) };
       return refused ? { ...entry, refused: true } : entry;
     }));
   }
@@ -89,7 +92,7 @@ export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = (
     const record = (await records()).find((candidate) => candidate.id === id);
     if (!record) return null;
     const { missing, refused } = await state(record);
-    return missing || refused ? null : { real: record.realpath, allowEdits: record.allowEdits === true };
+    return missing || refused ? null : { real: record.realpath, allowEdits: editable(record) };
   }
 
   const resolve = async (id) => (await access(id))?.real ?? null;
@@ -133,17 +136,21 @@ export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = (
 
   const remove = (id) => serial(() => store.remove(id, FILES_ORIGIN));
 
-  const allowEdits = (id) => serial(async () => {
+  const setReadOnly = (id, readOnly) => serial(async () => {
     const parsed = await readFile(file, "utf8").then(JSON.parse).catch(() => null);
     const record = Array.isArray(parsed?.roots) && parsed.roots.find((candidate) => candidate?.id === id && candidate.appOrigin === FILES_ORIGIN);
     if (!record) throw fsFail("PermissionDenied");
-    record.allowEdits = true;
+    delete record.allowEdits;
+    if (readOnly) record.readOnly = true;
+    else delete record.readOnly;
     const temp = path.join(path.dirname(file), `.roots.${randomBytes(6).toString("hex")}.tmp`);
     await writeFile(temp, `${JSON.stringify(parsed, null, 2)}\n`, { mode: 0o600, flag: "wx" });
     await rename(temp, file);
   });
 
+  const allowEdits = (id) => setReadOnly(id, false);
+  const makeReadOnly = (id) => setReadOnly(id, true);
   const ids = async () => (await records()).map((record) => record.id);
 
-  return { list, resolve, access, describe, add, remove, allowEdits, workspaceRefusal, claimedDirs, ids };
+  return { list, resolve, access, describe, add, remove, allowEdits, makeReadOnly, workspaceRefusal, claimedDirs, ids };
 }

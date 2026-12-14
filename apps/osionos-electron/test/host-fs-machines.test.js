@@ -25,9 +25,10 @@ describe("a machine session's Explorer (MS18, MS22, MS26)", { skip: process.plat
     assert.match(added.body.root.id, /^[a-f0-9]{16}$/);
     assert.notEqual(added.body.root.id, LOCAL_ID);
     assert.deepEqual(added.body, { ok: true, root: { id: added.body.root.id, label: "~/notes" } });
-    assert.deepEqual(world.asked, [{ label: "~/notes", machine: "build box" }]);
+    // MW37: the fake client cannot make the uid's temp, so the folder is shown read-only with that why.
+    assert.deepEqual(world.asked, [{ label: "~/notes", machine: "build box", readOnly: true }]);
     const root = added.body.root.id;
-    assert.deepEqual((await world.answer({ op: "roots", session })).body, { ok: true, roots: [{ id: root, label: "~/notes", missing: false, allowEdits: false }] });
+    assert.deepEqual((await world.answer({ op: "roots", session })).body, { ok: true, roots: [{ id: root, label: "~/notes", missing: false, allowEdits: false, why: "server-read-only" }] });
     const listed = await world.answer({ op: "list", session, root, rel: "" });
     assert.deepEqual(listed.body.entries.map((entry) => entry.name), ["a.md", "dangling", "in-dir", "in-file", "out", "sub"]);
     assert.deepEqual((await world.answer({ op: "read", session, root, rel: "a.md", offset: 0, length: 5 })).body, { ok: true, data: Buffer.from("hello").toString("base64"), size: 11, mtimeMs: 1700000000000 });

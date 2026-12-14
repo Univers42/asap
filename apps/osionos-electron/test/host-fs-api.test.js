@@ -46,7 +46,7 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-api-")));
     fs.writeFileSync(path.join(dir, "a.md"), "# a");
     performed = [];
-    const roots = { list: async () => [{ id: ID_A, label: "~/a", missing: false, allowEdits: false }], resolve: async (id) => (id === ID_A ? dir : null), access: async (id) => (id === ID_A ? { real: dir, allowEdits: false } : null), add: async () => null, remove: async () => true };
+    const roots = { list: async () => [{ id: ID_A, label: "~/a", missing: false, allowEdits: false }], resolve: async (id) => (id === ID_A ? dir : null), access: async (id) => (id === ID_A ? { real: dir, allowEdits: false } : null), add: async () => null, remove: async () => true, describe: async (id) => (id === ID_A ? { label: "~/a", path: dir, allowEdits: false } : null), makeReadOnly: async () => {} };
     sessions = createFsSessions({ roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true });
     const call = sessions.call;
     // Records an op only once the sessions served it, not when a refusal reached them.
@@ -111,6 +111,16 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
     const bad = ["{", { op: "nope", session }, { op: "roots", session, extra: 1 }, { op: "list", session, root: ID_A, rel: "../x" }, { op: "roots", session: "x" }, { op: "hello", session }, ["roots"]];
     for (const body of bad) assert.equal((await api.handle(post(body))).status, 400, JSON.stringify(body));
     assert.deepEqual(performed, []);
+  });
+
+  it("takes Make read-only with exactly a root, and nothing else (MW38)", async () => {
+    const session = await hello();
+    assert.equal((await api.handle(post({ op: "makeReadOnly", session, root: ID_A, rel: "" }))).status, 400);
+    assert.equal((await api.handle(post({ op: "makeReadOnly", session, root: "x" }))).status, 400);
+    assert.deepEqual(performed, []);
+    const response = await api.handle(post({ op: "makeReadOnly", session, root: ID_A }));
+    assert.deepEqual(await response.json(), { ok: true, allowEdits: false });
+    assert.deepEqual(performed, ["makeReadOnly"]);
   });
 
   it("answers a new folder ReadOnly when its shape is right", async () => {

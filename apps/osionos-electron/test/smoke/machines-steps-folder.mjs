@@ -17,11 +17,11 @@ export const rows = `[...document.querySelectorAll("[role=treeitem]")].map((n) =
 export const flat = (text) => (text ?? "").replace(/\u00a0/g, " ").trim();
 
 // d. The folder browser of the machine's frame: browse, pick, accept the third box.
-async function pickFolder(ctx) {
-  const { p, fr, box, say, info, studio } = ctx;
+export async function pickFolder(ctx, studio = ctx.studio, label = "Studio") {
+  const { p, fr, box, say, info } = ctx;
   const url = `${FILES_PAGE}?machine=${studio}`;
   const iframe = machineIframe(studio);
-  const pressed = await p.press(p.byName("Open folder on Studio"));
+  const pressed = await p.press(p.byName(`Open folder on ${label}`));
   const frame = await fr.find((u) => u === url, `Boolean(${PICKER})`, 10_000);
   const bodyNow = frame ? null : (await fr.find((u) => u === url, "true", 1000).then((f) => f && fr.evaluate(f, "document.body.innerText")));
   say("machine-frame-served-with-its-id", Boolean(frame), frame ? `${url} answers with the folder browser` : `pressed ${pressed}, frame ${bodyNow === null ? "absent" : JSON.stringify(flat(bodyNow))}`);

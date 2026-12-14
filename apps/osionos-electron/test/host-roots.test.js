@@ -34,51 +34,72 @@ describe("hostRoots (ADR 0098 LF14 LF18 LF25)", { skip: process.platform === "wi
     assert.match(added.id, /^[a-f0-9]{16}$/);
     assert.equal(added.label, "~/code/site");
     const listed = await roots.list();
-    assert.deepEqual(listed, [{ id: added.id, label: "~/code/site", missing: false, allowEdits: false }]);
+    assert.deepEqual(listed, [{ id: added.id, label: "~/code/site", missing: false, allowEdits: true }]);
     assert.ok(!JSON.stringify(listed).includes(base), "no absolute path reaches the page");
     assert.equal(await roots.resolve(added.id), dir);
   });
 
-  it("serves a folder read-only until its edits are allowed, and says so fresh on every read (LF33, LF34)", async () => {
+  it("serves a folder editable until it is made read-only, and says so fresh on every read (MW35, MW38, LF34)", async () => {
     const dir = make("home", "notes");
     const other = await roots.add(make("home", "other"));
     const { id } = await roots.add(dir);
+    assert.deepEqual(await roots.access(id), { real: dir, allowEdits: true });
+    assert.deepEqual(await roots.describe(id), { label: "~/notes", path: dir, allowEdits: true });
+    await roots.makeReadOnly(id);
     assert.deepEqual(await roots.access(id), { real: dir, allowEdits: false });
-    assert.deepEqual(await roots.describe(id), { label: "~/notes", path: dir, allowEdits: false });
+    assert.deepEqual((await roots.list()).map((root) => root.allowEdits), [true, false]);
+    assert.deepEqual(await open().access(other.id), { real: path.join(home, "other"), allowEdits: true });
     await roots.allowEdits(id);
     assert.deepEqual(await roots.access(id), { real: dir, allowEdits: true });
-    assert.deepEqual((await roots.list()).map((root) => root.allowEdits), [false, true]);
-    assert.deepEqual(await open().access(other.id), { real: path.join(home, "other"), allowEdits: false });
     const file = path.join(userData, "files-edition", "folders.json");
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     assert.deepEqual(fs.readdirSync(path.dirname(file)), ["folders.json"]);
   });
 
-  it("starts read-only again when a folder is removed and added back (LF33)", async () => {
+  it("starts editable again when a read-only folder is removed and added back (MW41)", async () => {
     const dir = make("home", "notes");
     const first = await roots.add(dir);
-    await roots.allowEdits(first.id);
+    await roots.makeReadOnly(first.id);
     await roots.remove(first.id);
     assert.equal(await roots.access(first.id), null);
     const second = await roots.add(dir);
-    assert.deepEqual(await roots.access(second.id), { real: dir, allowEdits: false });
+    assert.deepEqual(await roots.access(second.id), { real: dir, allowEdits: true });
   });
 
-  it("allows edits only on a folder it holds, and a record with any other value stays read-only (LF33)", async () => {
+  it("changes edits only on a folder it holds (LF33)", async () => {
     await assert.rejects(roots.allowEdits("f".repeat(16)), { wireCode: "PermissionDenied" });
-    const { id } = await roots.add(make("home", "notes"));
-    const file = path.join(userData, "files-edition", "folders.json");
-    const stored = JSON.parse(fs.readFileSync(file, "utf8"));
-    stored.roots[0].allowEdits = "yes";
-    fs.writeFileSync(file, JSON.stringify(stored));
-    assert.equal((await roots.access(id)).allowEdits, false);
+    await assert.rejects(roots.makeReadOnly("f".repeat(16)), { wireCode: "PermissionDenied" });
   });
 
-  it("keeps both changes when a folder is added while another's edits are being allowed", async () => {
+  it("reads a folder as read-only only when readOnly is exactly true; the old allowEdits is ignored and never written (MW35)", async () => {
+    const { id } = await roots.add(make("home", "e"));
+    const file = path.join(userData, "files-edition", "folders.json");
+    const rewrite = (fields) => {
+      const stored = JSON.parse(fs.readFileSync(file, "utf8"));
+      const { allowEdits: _old, readOnly: _now, ...rest } = stored.roots[0];
+      stored.roots[0] = { ...rest, ...fields };
+      fs.writeFileSync(file, JSON.stringify(stored));
+    };
+    const read = async () => [(await roots.access(id)).allowEdits, (await roots.list())[0].allowEdits];
+    assert.deepEqual(await read(), [true, true], "absent: on");
+    rewrite({ allowEdits: false });
+    assert.deepEqual(await read(), [true, true], "legacy allowEdits:false: on");
+    rewrite({ readOnly: "yes" });
+    assert.deepEqual(await read(), [true, true]);
+    rewrite({ readOnly: true, allowEdits: true });
+    assert.deepEqual(await read(), [false, false], "readOnly:true: off");
+    await roots.allowEdits(id);
+    const record = JSON.parse(fs.readFileSync(file, "utf8")).roots[0];
+    assert.deepEqual([Object.hasOwn(record, "allowEdits"), Object.hasOwn(record, "readOnly")], [false, false]);
+    await roots.makeReadOnly(id);
+    assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).roots[0].readOnly, true);
+  });
+
+  it("keeps both changes when a folder is added while another is made read-only", async () => {
     const { id } = await roots.add(make("home", "notes"));
-    const [, added] = await Promise.all([roots.allowEdits(id), roots.add(make("home", "more"))]);
-    assert.equal((await roots.access(id)).allowEdits, true);
-    assert.equal((await roots.access(added.id)).allowEdits, false);
+    const [, added] = await Promise.all([roots.makeReadOnly(id), roots.add(make("home", "more"))]);
+    assert.equal((await roots.access(id)).allowEdits, false);
+    assert.equal((await roots.access(added.id)).allowEdits, true);
   });
 
   it("labels a folder outside home by its base name only", async () => {
@@ -133,7 +154,7 @@ describe("hostRoots (ADR 0098 LF14 LF18 LF25)", { skip: process.platform === "wi
     const dir = make("home", "gone");
     const { id } = await roots.add(dir);
     fs.rmSync(dir, { recursive: true });
-    assert.deepEqual(await roots.list(), [{ id, label: "~/gone", missing: true, allowEdits: false }]);
+    assert.deepEqual(await roots.list(), [{ id, label: "~/gone", missing: true, allowEdits: true }]);
     assert.equal(await roots.resolve(id), null);
     make("home", "gone");
     assert.equal(await roots.resolve(id), dir, "the same path back is the same root");
@@ -152,18 +173,6 @@ describe("hostRoots (ADR 0098 LF14 LF18 LF25)", { skip: process.platform === "wi
     const { id } = await roots.add(make("home", "r"));
     await roots.remove(id);
     assert.deepEqual(await roots.list(), []);
-  });
-
-  it("reads allowEdits only when it is exactly true", async () => {
-    const { id } = await roots.add(make("home", "e"));
-    const file = path.join(userData, "files-edition", "folders.json");
-    const stored = JSON.parse(fs.readFileSync(file, "utf8"));
-    stored.roots[0].allowEdits = "yes";
-    fs.writeFileSync(file, JSON.stringify(stored));
-    assert.equal((await roots.list())[0].allowEdits, false);
-    stored.roots[0].allowEdits = true;
-    fs.writeFileSync(file, JSON.stringify(stored));
-    assert.deepEqual(await roots.list(), [{ id, label: "~/e", missing: false, allowEdits: true }]);
   });
 
   it("refuses a 33rd root with NoSpace", async () => {

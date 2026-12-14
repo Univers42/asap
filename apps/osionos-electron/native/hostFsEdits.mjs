@@ -10,7 +10,7 @@ import { createKeyedQueue, saveLanding, saveMode, sensitivePattern } from "./hos
 export function createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue }) {
   const oneSavePerFile = createKeyedQueue();
 
-  // The owner's yes in main's own box is the only thing that turns a folder's edits on (LF32).
+  // The owner's yes in main's own box is the only thing that lifts a folder's read-only (LF32, MW39).
   async function allowEdits(rootId) {
     try {
       const root = await roots.describe(rootId);
@@ -25,6 +25,16 @@ export function createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, conf
     } catch (error) {
       return { error: fsFail(error).wireCode };
     }
+  }
+
+  // No box: it only turns safety on (MW38). Queued like any op, so the session's limits hold.
+  async function makeReadOnly(session, rootId) {
+    return enqueue(session, async () => {
+      if (!(await roots.describe(rootId))) throw fsFail("PermissionDenied");
+      await roots.makeReadOnly(rootId);
+      broadcast({ op: "roots" });
+      return { allowEdits: false };
+    });
   }
 
   // Once per session for each (folder, pattern): a file that tools on this computer run (LF37). A new
@@ -80,5 +90,5 @@ export function createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, conf
     }
   }
 
-  return { allowEdits, sensitiveRefusal, editable, write, inTurnFile: oneSavePerFile };
+  return { allowEdits, makeReadOnly, sensitiveRefusal, editable, write, inTurnFile: oneSavePerFile };
 }
