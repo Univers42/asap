@@ -223,9 +223,14 @@ export function createFsSessions({
     });
   }
 
+  // MW71: a "This computer" session sees the local roots, a machine session only that machine's.
+  // Out of scope reads as an unknown root, so a frame cannot learn which ids the other scope holds.
+  const inScope = (session, rootId) => (remote?.machineOf(rootId) ?? null) === session.scope;
+
   /** One op for a session; resolves to the wire answer, rejects with GateRefusal (403, 429). */
   async function call(id, frameKey, request) {
     const session = sessionOf(id, frameKey);
+    if (typeof request.root === "string" && !inScope(session, request.root)) return { error: "NotFound" };
     const routed = remote ? await remote.route(session, request) : null;
     if (routed) return routed;
     if (request.op === "chooseRoot") return choose();

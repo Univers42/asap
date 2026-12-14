@@ -183,6 +183,8 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
       open(session, push) { session.remote = hub.forSocket(push); },
       close(session) { session.remote?.closeAll(); },
       route,
+      /** The machine a root id belongs to, or null for any other id (MW71's scope check). */
+      machineOf: (rootId) => store.find(rootId)?.machine ?? null,
       ends: createMachineEnds({ store, edits }),
     };
   };

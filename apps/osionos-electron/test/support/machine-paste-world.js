@@ -44,9 +44,12 @@ async function machinePasteWorld(t, made, { readOnly = false, onRequest } = {}) 
   });
   const { id: machineRoot } = await store.add({ machine: MACHINE, path: notes, label: "~/notes", readOnly });
   const win = rig.window({ machines });
+  // MW71: each frame names only its own scope's roots, so a machine-root op goes through the
+  // machine's frame; the clip itself stays in main and crosses frames.
+  const far = win.sessions.hello("1:2", MACHINE);
   const answers = [];
   const call = async (request) => {
-    const answer = await win.call(request);
+    const answer = request.root === machineRoot ? await win.sessions.call(far, "1:2", request) : await win.call(request);
     answers.push(answer);
     return answer;
   };
