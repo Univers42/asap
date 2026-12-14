@@ -8,13 +8,16 @@
 // W lists that key too, so a login the app should never attempt would show in its log as Accepted.
 // R2 exists because the desktop refuses a second machine whose host key is already pinned (409
 // system_exists): the roaming machine's good route cannot be R itself.
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
-const { startSshd } = require("../support/sshd-fixture.js");
+// The host tour runs from the checkout (../support); the native smoke mounts only test/smoke at
+// /smoke, so there the fixture is the packaged app's copy.
+const SSHD_FIXTURE = new URL("../support/sshd-fixture.js", import.meta.url).pathname;
+const { startSshd } = require(existsSync(SSHD_FIXTURE) ? SSHD_FIXTURE : "/app/test/support/sshd-fixture.js");
 
 // ssh expands ~ from the passwd entry, not from $HOME (the entry script sets HOME=/tmp/home).
 export const PASSWD_HOME = userInfo().homedir;
