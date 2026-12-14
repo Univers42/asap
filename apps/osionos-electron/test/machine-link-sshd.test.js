@@ -10,7 +10,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { startSshd, sshdSkipReason } = require("./support/sshd-fixture.js");
 const { defer } = require("./support/defer.js");
-const { disconnectServer } = require("./support/ssh-wire-fakes.js");
+const { disconnectServer, cuttingProxy } = require("./support/ssh-wire-fakes.js");
 
 const load = () => import("../native/machineLink.mjs");
 const SKIP = { skip: sshdSkipReason() ?? false, timeout: 30_000 };
@@ -111,6 +111,34 @@ for (const [name, reason] of Object.entries(FORGED_REASONS)) {
     assert.deepEqual(await settled(link), { state: "offline", route: null });
     assert.deepEqual(link.state(), { state: "offline", route: null }, "no notes: the route is not skipped as another machine");
     assert.ok(seen.every((status) => !status.notes), JSON.stringify(seen));
+  });
+}
+
+// MS53: a connection cut by the network, closed or reset, is offline: ssh says so in a line that
+// matches no refusal, and the link retries.
+for (const [name, cut] of [["closed after the server's version", { serverBytes: 40 }], ["reset mid key exchange", { clientBytes: 600, mode: "reset" }]]) {
+  test(`MS53: a connection ${name} is offline`, SKIP, async (t) => {
+    const sshd = await fixture(t);
+    const proxy = await cuttingProxy(sshd.port, cut);
+    defer(t, () => proxy.close());
+    const machine = machineFor({ port: proxy.port, hostKey: sshd.hostKeyLine, routes: [route("r1", "127.0.0.1")] });
+    const { link } = await openLink(t, { machine, sshd });
+    assert.deepEqual(await settled(link), { state: "offline", route: null });
+  });
+}
+
+// MS53: a banner comes after key exchange, so only the pinned key's holder can forge lines with it;
+// ssh's own verdict is printed after it and is the one the link reads.
+const FORGED_BANNERS = [
+  ["a key refusal, then the key is not authorized", { authorize: false, banner: "Host key verification failed.\n" }, "needs-key"],
+  ["a denial, then the sign-in works and sftp is off", { sftp: false, banner: `${USER}@127.0.0.1: Permission denied (publickey).\n` }, "no-sftp"],
+];
+for (const [name, options, state] of FORGED_BANNERS) {
+  test(`MS53: the pinned server's banner forges ${name}: ${state}`, SKIP, async (t) => {
+    const sshd = await fixture(t, options);
+    const machine = machineFor({ port: sshd.port, hostKey: sshd.hostKeyLine, routes: [route("r1", "127.0.0.1")] });
+    const { link } = await openLink(t, { machine, sshd });
+    assert.deepEqual(await settled(link), { state, route: null });
   });
 }
 

@@ -65,10 +65,9 @@ test("MS43: the attacker's RSA key served on its own → exit 255, no route, and
   assert.deepEqual(log.split("\n").filter((line) => LOGIN.test(line)), []);
 });
 
-// ssh reports a host-key type mismatch through logdie, at INFO; the ruled LogLevel=ERROR (MS4)
-// silences it (probed on OpenSSH 9.6: stderr is empty, exit 255), so the link reads offline. Naming
-// it key-changed needs a ruling on LogLevel, not a guess from an empty stderr.
-test("MS43: the same refusal is named key-changed", { ...SKIP, todo: "ruled LogLevel=ERROR hides 'no matching host key type found'" }, async (t) => {
+// ssh reports a host-key type mismatch through logdie, which prints at INFO (MS50), so the link
+// names the refusal instead of reading an empty stderr as offline.
+test("MS43: the same refusal is named key-changed", SKIP, async (t) => {
   const { link } = await attackerCase(t);
   assert.deepEqual(await settled(link()), { state: "key-changed", route: null });
 });

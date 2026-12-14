@@ -8,22 +8,10 @@ const { createFakeClock, flush } = require("./support/fake-clock.js");
 
 const load = () => import("../native/sshChild.mjs");
 
-// Real OpenSSH 9.6 text for each failure (probed against the sshd fixture), with the fingerprint
-// and paths replaced by recognisable fakes the LEAK checks look for.
-const STDERR = {
-  "key-changed": "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\n"
-    + "The fingerprint for the ED25519 key sent by the remote host is\r\nSHA256:LeakLeakLeakLeakLeakLeakLeakLeakLeakLeak123.\r\n"
-    + "Add correct host key in /home/zz-probe-user/data dir/machines/m1.known_hosts to get rid of this message.\r\n"
-    + "Host key for asap-m1 has changed and you have requested strict checking.\r\nHost key verification failed.\r\n",
-  "unknown-type": "No ED25519 host key is known for asap-m1 and you have requested strict checking.\r\nHost key verification failed.\r\n",
-  "no-type": "Unable to negotiate with 10.0.0.1 port 22: no matching host key type found. Their offer: ssh-rsa\r\n",
-  "needs-key": "zz-probe-user@10.0.0.1: Permission denied (publickey).\r\n",
-  "needs-key-pw": "zz-probe-user@10.0.0.1: Permission denied (publickey,password).\r\n",
-  "no-sftp": "subsystem request failed on channel 0\r\n",
-  refused: "ssh: connect to host 10.0.0.1 port 22: Connection refused\r\n",
-  timeout: "ssh: connect to host 10.0.0.1 port 22: Connection timed out\r\n",
-};
-const LEAK = /SHA256|zz-probe-user|known_hosts|10\.0\.0\.1|asap-m1|Permission|channel/;
+// MS53: ssh's own stderr as captured against the sshd fixture (test/support/capture-ssh-stderr.mjs),
+// with the temp paths and the user scrubbed to the names the LEAK check looks for.
+const STDERR = Object.fromEntries(Object.entries(require("./fixtures/ssh-stderr.js")).map(([name, { stderr }]) => [name, stderr]));
+const LEAK = /SHA256|zz-probe-user|zz-capture|known_hosts|127\.0\.0\.1|asap-m1|Permission|channel/;
 
 test("ssh is taken from the system path first, then from absolute PATH entries only", async () => {
   const { resolveSsh } = await load();
@@ -55,16 +43,6 @@ test("MS11: the ssh child sees the allowlist and SSH_AUTH_SOCK only, never an as
   };
   assert.deepEqual(sshEnv(parent), { PATH: "/usr/bin", HOME: "/home/u", LANG: "C.UTF-8", TMPDIR: "/t", SSH_AUTH_SOCK: "/run/agent.sock" });
   assert.deepEqual(Object.keys(sshEnv({ PATH: "/usr/bin" })), ["PATH"], "no agent socket is no key at all, not an empty one");
-});
-
-test("MS12: each probed ssh failure maps to one fixed state", async () => {
-  const { classifyStderr } = await load();
-  const expected = {
-    "key-changed": "key-changed", "unknown-type": "key-changed", "no-type": "key-changed",
-    "needs-key": "needs-key", "needs-key-pw": "needs-key", "no-sftp": "no-sftp", refused: "offline", timeout: "offline",
-  };
-  for (const [name, state] of Object.entries(expected)) assert.equal(classifyStderr(STDERR[name]), state, name);
-  assert.equal(classifyStderr(""), "offline");
 });
 
 test("MS12/MS50: stderr keeps its first and last 4 KiB, so a server cannot grow the parent's memory nor hide the last line", async () => {
@@ -118,7 +96,7 @@ test("an attempt is ready on VERSION, spawned with the given argv and env, and a
   const [call] = fake.calls;
   assert.deepEqual([call.command, call.args, call.options.env], ["/usr/bin/ssh", ["-s", "x"], { PATH: "/usr/bin" }]);
   assert.equal(call.options.shell, undefined);
-  call.child.stderr.write(STDERR.timeout);
+  call.child.stderr.write(STDERR.reset);
   call.child.exit(255);
   await flush();
   assert.deepEqual(lost, ["offline"]);
