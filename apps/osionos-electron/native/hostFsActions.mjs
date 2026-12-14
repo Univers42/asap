@@ -9,9 +9,10 @@ import { resolveTarget } from "./.generated/hostfs/fs-confine.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { relOf } from "./hostFsEntryChecks.mjs";
 import { touchesGit } from "./hostFsWrites.mjs";
+import { openLocal } from "./hostFsOpen.mjs";
 import { refusedFor } from "./hostFsWhy.mjs";
 
-export const ACTION_OPS = new Set(["reveal", "copyPath", "openTerminal", "preview"]);
+export const ACTION_OPS = new Set(["reveal", "copyPath", "openTerminal", "preview", "open"]);
 const PREVIEWABLE = new Set([".html", ".htm", ".pdf"]);
 
 // A C0 control or DEL in a copied path would paste as a line break or an escape into a shell (WB5).
@@ -58,6 +59,12 @@ export function createHostActions({ rootOf, copyText, reveal, openTerminal, prev
       if (!(await openTerminal(dir))) throw fsFail("PermissionDenied");
       return {};
     },
+    // ADR 0113 BF4: the one resolver; the app asks it for every file it opens on the desktop.
+    async open({ root, rel }) {
+      const rootReal = await rootOf(root);
+      return openLocal({ rootReal, rel, real: await realInside(rootReal, rel), preview });
+    },
+    // Deprecated by ADR 0113 BF4 (`open`); kept until the app's last caller moves.
     // LP11: the token serves the realpath's folder, so a link inside the root previews its target's.
     async preview({ root, rel }) {
       if (typeof preview !== "function") throw refusedFor("no-web-tab");
