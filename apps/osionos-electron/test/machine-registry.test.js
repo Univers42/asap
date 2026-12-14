@@ -58,6 +58,19 @@ test("an invalid record reads unsupported, names no route and dials nothing (MS3
   assert.equal(fake.calls.length, 0);
 });
 
+test("MS44: a record pinning three lines is invalid: unsupported, no route, no ssh child, no re-pin", async (t) => {
+  const EC = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBA92nLGtTzTh7J41lGyGVXQstAoRIt1Js1Z1awxq5Fizukm84nLoG55palOemzHSXjuuuKyehLTEzxTbeziVjNY=";
+  const record = sshRecord();
+  record.ssh.hostKeys = [KEY, EC, "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC7"];
+  const { registry, fake, dataDir } = await open(t, { records: [record] });
+  assert.deepEqual(registry.link(ID).state(), { state: "unsupported", route: null });
+  registry.connect(ID);
+  await flush();
+  assert.equal(fake.calls.length, 0);
+  assert.equal(record.ssh.hostKeys.length, 3);
+  assert.equal(fs.existsSync(path.join(dataDir, "machines", `${ID}.known_hosts`)), false);
+});
+
 test("forget stops the link, removes its known_hosts and pid file, then tells every listener (MS17)", async (t) => {
   const { registry, fake, dataDir, records } = await open(t);
   registry.link(ID);

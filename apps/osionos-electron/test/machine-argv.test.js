@@ -36,9 +36,11 @@ test("MS4/MS5: the argv is exactly the ruled list, with HostName, -p and -l alwa
   assert.ok(sshArgv(machine({ port: undefined }), route("nas.local"), KH).join(" ").includes("-p 22 -l alice -- nas.local sftp"));
 });
 
-test("an rsa pin offers only the sha2 signatures; repeated types are offered once", async () => {
+test("MS43: the pinned type only is offered; an rsa pin offers only the sha2 signatures", async () => {
   const { hostKeyAlgorithms } = await load("sshArgv.mjs");
-  assert.equal(hostKeyAlgorithms([KEY, RSA, KEY]), "ssh-ed25519,rsa-sha2-512,rsa-sha2-256");
+  assert.equal(hostKeyAlgorithms([RSA]), "rsa-sha2-512,rsa-sha2-256");
+  assert.equal(hostKeyAlgorithms([KEY]), "ssh-ed25519");
+  for (const pins of [[KEY, RSA], [KEY, KEY], [KEY, RSA, KEY]]) assert.throws(() => hostKeyAlgorithms(pins), TypeError, `${pins.length} pins`);
 });
 
 const REFUSED = [
@@ -60,6 +62,7 @@ const REFUSED = [
   ["port 65536", { port: 65536 }],
   ["a string port", { port: "22" }],
   ["no host key", { hostKeys: [] }],
+  ["two host keys (MS44)", { hostKeys: [KEY, RSA] }],
   ["a host key of an unknown type", { hostKeys: ["ssh-dss AAAAB3NzaC1kc3M="] }],
   ["a host key with a newline", { hostKeys: [`${KEY}\nevil ssh-ed25519 AAAA`] }],
 ];
@@ -80,16 +83,18 @@ test("MS6: a data folder ssh would expand or unquote is refused; a spaced one is
   for (const dir of ["/Users/x/Library/Application Support/ASAP", "C:\\Users\\x\\AppData\\Roaming\\ASAP"]) assert.equal(dataDirRefused(dir), false, dir);
 });
 
-test("MS6/MS18: the pin file is rewritten 0600 in a 0700 folder with only asap-<id> lines", { skip: process.platform === "win32" && "posix modes" }, async (t) => {
+test("MS6/MS18/MS43: the pin file is rewritten 0600 in a 0700 folder with its one asap-<id> line", { skip: process.platform === "win32" && "posix modes" }, async (t) => {
   const { writeKnownHosts, knownHostsPath } = await load("sshArgv.mjs");
   const dataDir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "asap-kh-"));
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
-  const m = machine({ hostKeys: [KEY, RSA] });
+  const m = machine({ hostKeys: [RSA] });
   const file = knownHostsPath(dataDir, m.id);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, "evil.example ssh-ed25519 AAAA\n", { mode: 0o644 });
   assert.equal(writeKnownHosts(dataDir, m), file);
-  assert.equal(fs.readFileSync(file, "utf8"), `asap-${m.id} ${KEY}\nasap-${m.id} ${RSA}\n`);
+  assert.equal(fs.readFileSync(file, "utf8"), `asap-${m.id} ${RSA}\n`);
+  assert.throws(() => writeKnownHosts(dataDir, machine({ hostKeys: [KEY, RSA] })), TypeError);
+  assert.equal(fs.readFileSync(file, "utf8"), `asap-${m.id} ${RSA}\n`);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
 });

@@ -11,10 +11,13 @@ const { SIGNATURES, validId, validUser, validPort, validHost, keyLineType } = gr
 const refuse = (what) => { throw new TypeError(`machine ${what} refused`); };
 const keyType = (line) => keyLineType(line) ?? refuse("host key");
 
-/** The HostKeyAlgorithms value: the pinned types only, each once, in pin order. */
+/**
+ * The HostKeyAlgorithms value: the signatures of the one pinned key (MS43). A record pinning more
+ * than one line is invalid (MS44), never trimmed: picking one here would be a silent re-pin.
+ */
 export function hostKeyAlgorithms(hostKeys) {
-  if (!Array.isArray(hostKeys) || !hostKeys.length) refuse("host key");
-  return [...new Set(hostKeys.flatMap((line) => SIGNATURES.get(keyType(line))))].join(",");
+  if (!Array.isArray(hostKeys) || hostKeys.length !== 1) refuse("host key");
+  return SIGNATURES.get(keyType(hostKeys[0])).join(",");
 }
 
 function checkedSsh(machine, route) {

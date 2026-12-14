@@ -3,7 +3,8 @@
 // order is the ruling's: the request is checked whole, box 1 names every route before anything
 // depends on the host (a decline answers alike for a known and an unknown host, and dials
 // nothing), then each route is scanned, then box 2 shows the key, then the record is sealed with
-// every key the scan read. No refusal message quotes a host, a user or a key.
+// that one key, the strongest the routes agree on (MS42): a second pinned type would be a second
+// key an attacker could serve. No refusal message quotes a host, a user or a key.
 const crypto = require("node:crypto");
 const os = require("node:os");
 const grammar = require("./desktop-ssh-grammar");
@@ -14,6 +15,7 @@ const { validLabel } = require("./desktop-mounts");
 const MAX_ROUTES = 6;
 const MAX_MACHINES = 16;
 const ROUTE_NAME_MAX = 40;
+const RSA_MIN_BITS = 2048;
 const DECLINED = "The system was declined in ASAP's dialog.";
 
 function refuse(status, message, extra = {}) { throw Object.assign(new Error(message), { status, ...extra }); }
@@ -52,19 +54,28 @@ function machineSsh(input, localUser = () => os.userInfo().username) {
 }
 
 // Routes that answer must present one key set: two sets mean two machines, or one route that
-// reaches something else, and either way there is nothing safe to pin.
+// reaches something else, and either way there is nothing safe to pin. The whole set is compared,
+// not only the pinned key, so a route serving one extra key still disagrees.
 function agreedKeys(answered) {
   const sets = answered.map(({ keys }) => [...new Set(keys)].sort().join("\n"));
   if (sets.some((set) => set !== sets[0])) refuse(409, "The routes of this machine answered with different host keys; nothing was added.", { error: "routes_disagree" });
   return grammar.byStrength([...new Set(answered[0].keys)]);
 }
 
-// A machine is one set of host keys, so any key already pinned names a machine already stored.
-function checkFits(records, keys) {
+function pinnable(keys) {
+  const pin = keys[0];
+  if (grammar.keyLineType(pin) === "ssh-rsa" && grammar.rsaBits(pin) < RSA_MIN_BITS) {
+    refuse(422, `This machine's strongest host key is an RSA key under ${RSA_MIN_BITS} bits, which ASAP does not pin; nothing was added.`, { error: "weak_host_key" });
+  }
+  return pin;
+}
+
+// A machine is its one pinned key, so a stored record pinning it names a machine already stored.
+function checkFits(records, pin = null) {
   const machines = records.filter((record) => record.kind === "ssh");
   if (machines.length >= MAX_MACHINES) refuse(422, `ASAP keeps at most ${MAX_MACHINES} machines; remove one first.`);
-  const twin = machines.find((record) => record.ssh?.hostKeys?.some((key) => keys.includes(key)));
-  if (twin) refuse(409, `The machine "${twin.label}" already has these host keys.`, { error: "system_exists" });
+  const twin = pin && machines.find((record) => record.ssh?.hostKeys?.includes(pin));
+  if (twin) refuse(409, `The machine "${twin.label}" already has this host key.`, { error: "system_exists" });
 }
 
 function keyQuestion(label, keys, answered) {
@@ -91,17 +102,18 @@ function createMachineAdd({ records, save, machine = {} }) {
     const { label, ssh } = system;
     const port = ssh.port ?? 22;
     await ask(confirmRoutes, { label, routes: ssh.routes.map(({ name, host }) => ({ name, user: ssh.user, host, port })) });
-    checkFits(records(), []);
+    checkFits(records());
     const results = await scanKeys({ routes: ssh.routes.map(({ name, host }) => ({ name, host })), port });
     const answered = results.filter(({ result }) => result === "keys");
     if (!answered.length) refuse(502, "No route of this machine answered.", { error: "unreachable", details: { routes: results.map(({ name, result }) => ({ name, result })) } });
     const keys = agreedKeys(answered);
-    checkFits(records(), keys);
+    const pin = pinnable(keys);
+    checkFits(records(), pin);
     await ask(confirmKey, keyQuestion(label, keys, answered));
     // From the re-read to the write, synchronous: a second add cannot slip in between.
     const current = records();
-    checkFits(current, keys);
-    const stored = { ...system, ssh: { ...ssh, hostKeys: keys } };
+    checkFits(current, pin);
+    const stored = { ...system, ssh: { ...ssh, hostKeys: [pin] } };
     save([...current, stored]);
     return stored;
   };

@@ -1,7 +1,7 @@
 "use strict";
 // Adding a machine (DESIGN §4.1–4.2, ruling MS14–MS15): the request is checked whole, box 1 names
 // every route before anything depends on the host, the host keys come from a scan of each route,
-// and box 2 shows the strongest key's fingerprint before the record is sealed with every key.
+// and box 2 shows the strongest key's fingerprint before the record is sealed with that one key (MS42).
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -103,15 +103,54 @@ test("MS14: a declined box 1 spawns nothing, leaves systems.json byte-identical,
   assert.equal(hash(file), before);
 });
 
-test("MS15: three scanned key types are all pinned, strongest first, and HostKeyAlgorithms lists only those", async (t) => {
-  const file = fresh(t);
-  const shown = [];
-  const machines = store(file, { confirmRoutes: yes, confirmKey: async (q) => { shown.push(q); return true; }, scanKeys: keys(EC, RSA, ED) });
+// An ssh-rsa pin line for a fresh key of `bits`: string "ssh-rsa", mpint e, mpint n.
+function rsaLine(bits) {
+  const { n, e } = crypto.generateKeyPairSync("rsa", { modulusLength: bits }).publicKey.export({ format: "jwk" });
+  const field = (buf) => { const size = Buffer.alloc(4); size.writeUInt32BE(buf.length); return Buffer.concat([size, buf]); };
+  const mpint = (b64) => { const raw = Buffer.from(b64, "base64url"); return raw[0] & 0x80 ? Buffer.concat([Buffer.from([0]), raw]) : raw; };
+  return `ssh-rsa ${Buffer.concat([field(Buffer.from("ssh-rsa")), field(mpint(e)), field(mpint(n))]).toString("base64")}`;
+}
+const RSA2048 = rsaLine(2048);
+
+test("MS42: a three-type scan pins one line, the ed25519 key, and HostKeyAlgorithms offers only it", async (t) => {
+  const machines = store(fresh(t), { confirmRoutes: yes, confirmKey: yes, scanKeys: keys(EC, RSA2048, ED) });
   const added = await machines.add(request());
-  assert.deepEqual(added.ssh.hostKeys, [ED, EC, RSA]);
-  assert.deepEqual(shown, [{ label: "Studio", type: "ssh-ed25519", fingerprint: "SHA256:p2oBR8TPwy74jF66cKIrzSpCBsh7aphbkNZvjdUM6tg", others: 2, routes: ["Office"] }]);
+  assert.deepEqual(machines.find(added.id).ssh.hostKeys, [ED]);
   const { hostKeyAlgorithms } = await import("../native/sshArgv.mjs");
-  assert.equal(hostKeyAlgorithms(machines.find(added.id).ssh.hostKeys), "ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256");
+  assert.equal(hostKeyAlgorithms(machines.find(added.id).ssh.hostKeys), "ssh-ed25519");
+});
+
+test("MS42: a scan without ed25519 pins the ecdsa line; an rsa-only one of 2048 bits pins the rsa line", async (t) => {
+  const { hostKeyAlgorithms } = await import("../native/sshArgv.mjs");
+  const ecdsa = await store(fresh(t), { confirmRoutes: yes, confirmKey: yes, scanKeys: keys(RSA2048, EC) }).add(request());
+  assert.deepEqual(ecdsa.ssh.hostKeys, [EC]);
+  assert.equal(hostKeyAlgorithms(ecdsa.ssh.hostKeys), "ecdsa-sha2-nistp256");
+  const rsa = await store(fresh(t), { confirmRoutes: yes, confirmKey: yes, scanKeys: keys(RSA2048) }).add(request());
+  assert.deepEqual(rsa.ssh.hostKeys, [RSA2048]);
+  assert.equal(hostKeyAlgorithms(rsa.ssh.hostKeys), "rsa-sha2-512,rsa-sha2-256");
+});
+
+test("MS42: an rsa key under 2048 bits is not pinnable: 422 weak_host_key, box 2 never shows, nothing stored", async (t) => {
+  const file = fresh(t);
+  let keyBoxes = 0;
+  const weak = rsaLine(1024);
+  const e = await store(file, { confirmRoutes: yes, confirmKey: async () => { keyBoxes += 1; return true; }, scanKeys: keys(weak) }).add(request()).catch((error) => error);
+  assert.deepEqual([e.status, e.error], [422, "weak_host_key"]);
+  assert.doesNotMatch(e.message, /AAAA|SHA256/);
+  assert.equal(keyBoxes, 0);
+  assert.equal(hash(file), "absent");
+  for (const broken of [RSA, "ssh-rsa AAAA"]) {
+    const refused = await store(file, { confirmRoutes: yes, confirmKey: yes, scanKeys: keys(broken) }).add(request()).catch((error) => error);
+    assert.deepEqual([refused.status, refused.error], [422, "weak_host_key"], "an rsa blob that does not decode is not pinnable either");
+  }
+  assert.equal(hash(file), "absent");
+});
+
+test("MS42: system_exists compares the pinned key only, not every key the scan read", async (t) => {
+  const file = fresh(t);
+  await store(file, { confirmRoutes: yes, confirmKey: yes, scanKeys: keys(EC) }).add(request());
+  const added = await store(file, { confirmRoutes: yes, confirmKey: yes, scanKeys: keys(ED, EC) }).add(request(undefined, { label: "Other" }));
+  assert.deepEqual(added.ssh.hostKeys, [ED]);
 });
 
 test("the stored machine has main's ids and the ruled record shape, and the file stays version 1", async (t) => {
