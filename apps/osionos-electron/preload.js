@@ -80,6 +80,28 @@ const browserApi = () => ({
   onChord: relayTo("browser:chord"),
 });
 
+// The see-through window (macOS): main alone holds the mode, so <html>'s data-window-glass only
+// mirrors main's answer, at load and after a change main applied; the page never decides it.
+const glassSupported = process.argv.includes("--osionos-window-glass") && location.origin === "app://osionos";
+const glassMode = () => ipcRenderer.invoke("win:glass-get");
+function showGlass(mode) {
+  const mark = () => {
+    if (mode === "thin") document.documentElement.setAttribute("data-window-glass", "thin");
+    else document.documentElement.removeAttribute("data-window-glass");
+  };
+  if (document.documentElement) mark();
+  else document.addEventListener("DOMContentLoaded", mark, { once: true });
+}
+const windowGlass = {
+  supported: glassSupported,
+  get: glassMode,
+  set: (mode) => ipcRenderer.invoke("win:glass-set", mode).then((result) => {
+    if (result && result.ok) showGlass(result.mode);
+    return result;
+  }),
+};
+if (glassSupported) glassMode().then(showGlass);
+
 contextBridge.exposeInMainWorld("osionosDesktop", {
   minimize: () => ipcRenderer.send("win:minimize"),
   toggleMaximize: () => ipcRenderer.send("win:toggle-maximize"),
@@ -90,6 +112,7 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   nativeWindowButtons: process.argv.includes("--osionos-native-buttons"),
   isFullScreen: () => ipcRenderer.invoke("win:is-fullscreen"),
   onFullScreenChange: onState("win:fullscreen"),
+  ...(location.origin === "app://osionos" ? { windowGlass } : {}),
   ...(ptyAllowed ? { pty: localPtyApi() } : {}),
   // Places the terminal view over the panel, or asks main to show it; main decides (ADR 0097). No shell API comes with it.
   ...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show") } : {}),

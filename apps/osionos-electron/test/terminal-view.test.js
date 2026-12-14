@@ -7,12 +7,20 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { toViewBounds, KEY_HOLD_MS } = require("../desktop-terminal-view");
 const { contents, event, key, CHORD, keyIsDropped, setup } = require("./support/terminal-view-fakes");
+const { OPAQUE_BACKGROUND } = require("../desktop-window-glass");
 
 const root = path.join(__dirname, "..");
 const source = (file) => fs.readFileSync(path.join(root, file), "utf8");
 const RECT = { x: 0, y: 500, width: 1280, height: 300 };
 
 describe("the files edition's terminal view", () => {
+  it("G2-22: the view paints its own opaque background, so a see-through main window does not show through it", () => {
+    const s = setup();
+    s.terminal.placeFromApp(event(s.app), RECT);
+    assert.equal(s.view().background, OPAQUE_BACKGROUND);
+    assert.match(s.view().background, /^#[0-9a-f]{6}$/i, "six hex digits: no alpha channel");
+  });
+
   it("TP2: a sandboxed WebContentsView with the terminal preload, on app://terminal only, opening nothing", () => {
     const s = setup();
     s.terminal.placeFromApp(event(s.app), RECT);

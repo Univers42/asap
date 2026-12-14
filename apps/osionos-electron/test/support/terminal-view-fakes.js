@@ -41,6 +41,7 @@ function setup({ focused = true } = {}) {
     constructor(options) { this.options = options; this.visible = true; this.bounds = null; this.webContents = fakeContents(8, "app://terminal/index.html"); views.push(this); }
     setBounds(b) { this.bounds = b; }
     setVisible(v) { this.visible = v; }
+    setBackgroundColor(c) { this.background = c; }
   }
   const app = fakeContents(1, "app://osionos/index.html");
   const winListeners = {};
