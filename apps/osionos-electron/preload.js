@@ -61,6 +61,23 @@ const onState = (channel) => (listener) => {
   return () => ipcRenderer.removeListener(channel, relay);
 };
 
+// The web tab (ADR 0109, contract 2026-12-14): main started this window with the flag only where
+// the tab is on (BD6, SB1), and re-checks every call against the app's top frame (C12).
+const webTabAllowed = process.argv.includes("--osionos-web-tab") && location.origin === "app://osionos";
+const relayTo = (channel) => (listener) => {
+  const relay = (_event, message) => listener(message);
+  ipcRenderer.on(channel, relay);
+  return () => ipcRenderer.removeListener(channel, relay);
+};
+const browserApi = () => ({
+  open: (tabId, text) => ipcRenderer.invoke("browser:open", tabId, text),
+  place: (tabId, rect) => ipcRenderer.send("browser:place", tabId, rect),
+  act: (tabId, action) => ipcRenderer.send("browser:act", tabId, action),
+  close: (tabId) => ipcRenderer.send("browser:close", tabId),
+  onState: relayTo("browser:state"),
+  onChord: relayTo("browser:chord"),
+});
+
 contextBridge.exposeInMainWorld("osionosDesktop", {
   minimize: () => ipcRenderer.send("win:minimize"),
   toggleMaximize: () => ipcRenderer.send("win:toggle-maximize"),
@@ -75,4 +92,5 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   // Places the terminal view over the panel, or asks main to show it; main decides (ADR 0097). No shell API comes with it.
   ...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show") } : {}),
   ...(localFolders ? { localFolders: true } : {}),
+  ...(webTabAllowed ? { browser: browserApi() } : {}),
 });

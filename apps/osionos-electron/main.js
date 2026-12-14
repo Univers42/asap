@@ -17,6 +17,7 @@ const { ptyEnabledFor, terminalViewFor, createPtyBroker } = require("./desktop-p
 const { createTerminalView } = require("./desktop-terminal-view");
 const { createPtyTickets } = require("./desktop-pty-tickets");
 const { hostActionsFor } = require("./desktop-host-actions");
+const { createBrowserTabs, registerBrowserIpc, webTabFor } = require("./desktop-browser");
 const { createAppHandler } = require("./desktop-app-protocol");
 const { createAppShortcuts } = require("./desktop-app-shortcuts");
 const { wireWindowKeys } = require("./desktop-keys");
@@ -102,6 +103,7 @@ const openMounts = (fill) => (mountsWindow ??= createMountsWindow({
 // the main window alone (C12).
 const MACHINE_WINDOW = { width: 1400, height: 900, frame: true, autoHideMenuBar: true, backgroundColor: "#ffffff" };
 app.on("web-contents-created", (_e, contents) => {
+  if (webTab && webTab.ownsContents(contents)) return;
   const openThrottle = createExternalOpenThrottle();
   const remote = isRemoteContents(contents);
   const isMachinePage = (url) => !remote && contents.opener != null && isMachineWindowUrl(url);
@@ -153,6 +155,10 @@ if (terminalView) {
   ipcMain.on("terminal:place", terminalView.placeFromApp);
   ipcMain.on("terminal:show", terminalView.showFromApp);
 }
+// The web tab (ADR 0109): views in their own partition with their own guards, so the early return above (BD6, SB1).
+const WEB_TAB = webTabFor(EDITION, { remote: Boolean(PROFILE.origin), noSandbox: app.commandLine.hasSwitch("no-sandbox") });
+const webTab = WEB_TAB ? createBrowserTabs({ mainWindow: () => mainWindow, session, shell }) : null;
+if (webTab) registerBrowserIpc(ipcMain, webTab, appTopFrame);
 function startPtyHost() {
   const child = utilityProcess.fork(path.join(__dirname, "pty-host.js"), [], { serviceName: "osionos-terminal" });
   child.on("message", (message) => ptyBroker.onHostMessage(message));
@@ -186,7 +192,7 @@ function createWindow() {
       // navigation/window-open guards (web-contents-created) keep foreign pages out
       // of this window, and authz stays in the auth-gateway + Postgres RLS.
       webSecurity: webSecurityFor(EDITION),
-      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : [])],
+      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(WEB_TAB ? ["--osionos-web-tab"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : [])],
     },
   });
   mainWindow = win;
@@ -212,6 +218,7 @@ function createWindow() {
 
   wireWindowKeys(win.webContents, appHome);
   if (terminalView) terminalView.attach(win);
+  if (webTab) webTab.attach(win);
 }
 
 app.whenReady().then(async () => {
@@ -274,11 +281,10 @@ app.whenReady().then(async () => {
   if (process.env.ASAP_OPEN_DATABASES === "1" && filesEdition?.databases) {
     mainWindow.once("show", () => openMounts());
   }
-  // OS-level recovery works with a dead renderer while an ASAP window has focus.
+  // OS-level recovery works with a dead renderer; it reloads the main window, never a focused web tab view (SB13).
   // Remote profiles return above with their own reload target.
   shortcuts.set("CommandOrControl+Shift+R", () => {
-    const w = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
-    if (w) w.loadURL(appHome());
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.loadURL(appHome());
   });
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
