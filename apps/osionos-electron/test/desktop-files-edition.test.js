@@ -290,7 +290,7 @@ describe("main.js quit wiring", () => {
     const main = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
     const willQuit = main.match(/app\.on\("will-quit",\s*\(\)\s*=>\s*\{([\s\S]*?)\n\}\);/);
     assert.ok(willQuit, "expected app.on(\"will-quit\", ...) in main.js");
-    for (const token of ["globalShortcut.unregisterAll()", "stopFolderGuard()", "filesHost.stop()", "filesEdition.stop()"]) {
+    for (const token of ["shortcuts.dispose()", "stopFolderGuard()", "filesHost.stop()", "filesEdition.stop()"]) {
       assert.ok(willQuit[1].includes(token), `expected ${token} inside will-quit`);
     }
     const beforeQuit = main.match(/app\.on\("before-quit",\s*\(\)\s*=>\s*\{([\s\S]*?)\n\}\);/);
