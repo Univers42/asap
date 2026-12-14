@@ -64,8 +64,40 @@ namespace and drives it over CDP. It needs the image `osionos-electron-frontend:
   (printed as INFO `u8-trash`), a symlink delete refused with its target unchanged (LF61 v), a
   folder holding `.git` refused (LF61 iii), and no frame errors. Shots land in `$NATIVE_SMOKE_SHOTS`.
 
+- `web-tab-*` (groot ADR 0109, `web-tab-check.mjs`): the web tab, driven through the page's
+  `osionosDesktop.browser` and probed inside the view's own CDP target. Two `node:http` servers on
+  127.0.0.1 stand for the owner's network: the owner opens a page on one; the other is the target of
+  every probe from the public page, `https://example.com/`, and its request log must stay empty.
+  A name that resolves to loopback counts as the owner's own network by design, so a public page
+  cannot be faked locally.
+  - `web-tab-offered` (BD6): offered exactly when the sandbox is on. The container runs
+    `--no-sandbox`, so there the tab is absent (PASS) and the other web-tab checks are SKIP.
+    The tour must have it.
+  - `web-tab-nothing-before-open` (WM1): no view target exists before the first open.
+  - `web-tab-loads-typed-address`, `web-tab-owner-may-open-loopback`: an owner-typed
+    `127.0.0.1:<port>/typed` loads, and the server sees it.
+  - `web-tab-page-sees-no-app` (BD4): no `osionosDesktop`, `require` or `process` in the page,
+    `app://` fetches reject, and `open` refuses an `app:` address.
+  - `web-tab-public-page-cannot-reach-loopback` (BM1/BM4): a fetch, an `<img>`, an `<iframe>`, a
+    `WebSocket` and a blob worker. A worker that example.com's CSP refuses is recorded, not failed.
+  - `web-tab-public-page-cannot-move-tab-to-loopback` (BM2): `location.href` to loopback is
+    reported `blocked` and never arrives.
+  - `web-tab-router-unreachable` (BD5): runs only when a router runs; with no database attached
+    there is none, so it is SKIP with that fact.
+  - `web-tab-public-name-resolving-to-loopback`: a move to `localtest.me` (a public name that
+    resolves to 127.0.0.1) never arrives.
+  - `web-tab-closes-clean` (WM4): the target goes away within 5 s of `close`.
+  - `web-tab-memory` (WM5): the process tree's memory (Linux PSS, macOS RSS, Windows working set)
+    at start, open and after close. It FAILs at +250 MB open or +100 MB after close.
+
+  The three public-page checks need an outside network. Without one (the local container) they are
+  SKIP. Under `SMOKE_TOUR=1` (the three-OS tour) a SKIP of any of them FAILs the run. The pure rules
+  have a unit test: `node --test apps/osionos-electron/test/smoke/web-tab-rules.test.mjs`.
+
 Does NOT check: Windows or macOS (the desktop tour workflow does, without RAM and TCP), a
-packaged `.deb`/AppImage (it runs unpacked), or memory after long use.
+packaged `.deb`/AppImage (it runs unpacked), or memory after long use. For the web tab: the
+launcher rows, the placeholder's position, focus, or a redirect from a public page to loopback (no
+public page we control can redirect).
 
 ## Attached databases (`native-smoke.sh files-db`, groot F14 ruling D2/D3)
 
