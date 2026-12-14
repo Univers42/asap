@@ -9,7 +9,7 @@ import { touchesPrivate } from "./hostFsOpen.mjs";
 import { refusedFor } from "./hostFsWhy.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 
-const { browserTypeOf, sniffConfirms } = types;
+const { browserTypeOf, typeOf, sniffConfirms } = types;
 
 // cap1: machine PDF/raster preview only; text, edit and save keep FS_LIMITS.maxFileBytes (8 MiB).
 export const MACHINE_PREVIEW_MAX_BYTES = 16 << 20;
@@ -19,6 +19,7 @@ const SERVED_KINDS = new Set(["pdf", "image"]);
 const asFile = (why) => ({ viewer: "file", why });
 // null: open as a file; a why: a browser type this path cannot serve from a machine.
 const machineWhy = (name) => {
+  if (typeOf(name).kind === "media") return asFile("media");
   const type = browserTypeOf(name);
   if (!type) return asFile(null);
   return SERVED_KINDS.has(type.kind) ? null : asFile("machine-html");

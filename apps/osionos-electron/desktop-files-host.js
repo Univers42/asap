@@ -185,6 +185,13 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
     const { canceled, filePaths } = await dialog.showOpenDialog(win, { ...folderPicker, properties: [...folderPicker.properties] });
     return canceled || filePaths.length === 0 ? null : filePaths[0];
   };
+  // ADR 0113 BF45: "Download a copy" asks where in main's own dialog; the frame never names a path.
+  const chooseSave = async (name) => {
+    const win = live();
+    if (!win) return null;
+    const { canceled, filePath } = await dialog.showSaveDialog(win, { defaultPath: name });
+    return canceled || !filePath ? null : filePath;
+  };
   let roots = null;
   const side = await machineSide({
     load, userDataDir, registry, systems, safeStorage, rootIds: () => roots.ids(),
@@ -197,7 +204,7 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   });
   roots = openHostRoots({ userData: userDataDir, home, appPaths, asapDir, workspaceDirs, isTaken: side.isTaken });
   const sessions = createFsSessions({
-    roots, chooseFolder, workspaces, machines: side.machines, inOneBox,
+    roots, chooseFolder, chooseSave, workspaces, machines: side.machines, inOneBox,
     confirmWorkspace: (root) => askOver(dialog, live(), workspaceBox(root)),
     confirmEdits: (root) => askOver(dialog, live(), editsBox(root)),
     confirmSensitive: (file) => askOver(dialog, live(), sensitiveBox(file)),
