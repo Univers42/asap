@@ -17,7 +17,7 @@ async function open({ proxy, resolveHost = async () => ({ endpoints: [] }), prob
   const session = { fromPartition: (name) => { asked.push(name); return ses; } };
   const network = createOwnNetwork({ resolveHost, networkInterfaces: interfaces });
   for (const host of ownerHosts) await network.addOwnerHost(host);
-  const got = await openPartition({ session, network, onProblem: (contents, problem) => problems.push({ contents, problem }) });
+  const got = await openPartition({ session, network, onReport: (contents, patch) => problems.push({ contents, ...patch }) });
   return { ses, got, asked };
 }
 
@@ -127,14 +127,25 @@ describe("the public-to-private request filter (BM1)", () => {
 });
 
 describe("the main-frame refusal (BM1)", () => {
-  const resolveHost = async (host) => ({ endpoints: (dns[host] || []).map((address) => ({ address })) });
+  const resolveHost = async (host) => {
+    if (host === "broken.example") throw new Error("ENOTFOUND");
+    return { endpoints: (dns[host] || []).map((address) => ({ address })) };
+  };
 
   it("reports a cancelled main frame as a blocked private address", async () => {
     const problems = [];
     const { ses } = await open({ resolveHost, problems });
     const webContents = { id: 3 };
     assert.deepEqual(await decide(ses, { url: "http://rebind.example/", resourceType: "mainFrame", webContents }), { cancel: true });
-    assert.deepEqual(problems, [{ contents: webContents, problem: { kind: "blocked", detail: "private-address" } }]);
+    assert.deepEqual(problems, [{ contents: webContents, problem: { kind: "blocked", detail: "private-address" }, title: "" }]);
+  });
+
+  it("still cancels a main frame whose name did not resolve, but reports it as a failed lookup", async () => {
+    const problems = [];
+    const { ses } = await open({ resolveHost, problems });
+    const webContents = { id: 5 };
+    assert.deepEqual(await decide(ses, { url: "http://broken.example/", resourceType: "mainFrame", webContents }), { cancel: true });
+    assert.deepEqual(problems, [{ contents: webContents, problem: { kind: "failed", detail: "ERR_NAME_NOT_RESOLVED" }, title: "" }]);
   });
 
   it("reports nothing when a subresource is cancelled", async () => {
@@ -169,6 +180,6 @@ describe("the response filter on the connected address (BM1)", () => {
     const { ses } = await open({ problems });
     const webContents = { id: 4 };
     assert.deepEqual(answer(ses, { url: "https://example.com/", ip: "192.168.1.1", resourceType: "mainFrame", frame: null, webContents }), { cancel: true });
-    assert.deepEqual(problems, [{ contents: webContents, problem: { kind: "blocked", detail: "private-address" } }]);
+    assert.deepEqual(problems, [{ contents: webContents, problem: { kind: "blocked", detail: "private-address" }, title: "" }]);
   });
 });

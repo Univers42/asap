@@ -60,6 +60,33 @@ describe("the owner-opened private name", () => {
   });
 });
 
+describe("the refusal the tab reports", () => {
+  it("names a mistyped address a failed lookup, not the LAN, and drops the last page's title", async () => {
+    const typo = async (host) => { if (host.endsWith(".invalid")) throw new Error("ERR_NAME_NOT_RESOLVED"); return resolveHost(host); };
+    const w = world({ resolveHost: typo });
+    await w.tabs.open("t1", "https://example.com/");
+    const wc = w.made[0].webContents;
+    wc.title = "local /after-trap";
+    wc.emit("page-title-updated", {}, wc.title);
+    wc.commits = false;
+    assert.deepEqual(await w.tabs.open("t1", "http://no-such-host-zz9.invalid/"), { ok: true, url: "http://no-such-host-zz9.invalid/" });
+    assert.deepEqual(await decide(w.ses, { url: "http://no-such-host-zz9.invalid/", resourceType: "mainFrame", webContents: wc }), { cancel: true });
+    const last = w.states().at(-1);
+    assert.deepEqual([last.problem, last.title], [{ kind: "failed", detail: "ERR_NAME_NOT_RESOLVED" }, ""]);
+  });
+
+  it("drops the last page's title when it blocks a private address", async () => {
+    const w = world({ resolveHost });
+    await w.tabs.open("t1", "https://example.com/");
+    const wc = w.made[0].webContents;
+    wc.title = "Example";
+    wc.emit("page-title-updated", {}, wc.title);
+    await decide(w.ses, { url: "http://evil.example/", resourceType: "mainFrame", webContents: wc });
+    const last = w.states().at(-1);
+    assert.deepEqual([last.problem, last.title], [{ kind: "blocked", detail: "private-address" }, ""]);
+  });
+});
+
 describe("the address the tab reports", () => {
   it("is the committed page's, never a pending or stopped one", async () => {
     const w = world();

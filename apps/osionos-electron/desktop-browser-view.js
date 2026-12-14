@@ -59,7 +59,7 @@ function guardNavigation(wc, { chainUrl, advanceChain, isOwnNetwork, load, repor
     const allowed = event.isMainFrame === false ? subframeAllowed(event.url) : moveAllowed(from, event.url, isOwnNetwork);
     if (allowed) return true;
     event.preventDefault();
-    if (event.isMainFrame !== false) report({ problem: refusal(event.url) });
+    if (event.isMainFrame !== false) report({ title: "", problem: refusal(event.url) });
     return false;
   };
   const judgeStarted = (event) => { judge(event, startedFrom(event, chainUrl)); };

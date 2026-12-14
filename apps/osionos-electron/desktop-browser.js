@@ -96,7 +96,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     partition = partition || openPartition({
       session,
       network,
-      onProblem: (contents, problem) => { const tab = tabOf(contents); if (tab) report(tab, { problem, url: contents.getURL() }); },
+      onReport: (contents, patch) => { const tab = tabOf(contents); if (tab) report(tab, { ...patch, url: contents.getURL() }); },
     }).then((ses) => { browserSession = ses; refuseClientCertificates(); return ses; }, (error) => { partition = null; throw error; });
     return partition;
   };

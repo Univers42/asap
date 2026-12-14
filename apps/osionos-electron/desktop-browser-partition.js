@@ -36,24 +36,27 @@ function askerUrls(details) {
   }
 }
 
-const PRIVATE_ADDRESS = { kind: "blocked", detail: "private-address" };
+// A refused main frame takes the page with it, so the last page's title no longer names the tab.
+const PRIVATE_ADDRESS = { problem: { kind: "blocked", detail: "private-address" }, title: "" };
+const NAME_NOT_RESOLVED = { problem: { kind: "failed", detail: "ERR_NAME_NOT_RESOLVED" }, title: "" };
 
 // BM1, judged by the one own-network predicate (desktop-browser-network.js). Caveat: the name is
 // resolved here and Chromium resolves it again to connect; an answer that changes in between (DNS
 // rebinding with a zero TTL) gets one request out, and the response filter below withholds only its
-// answer. A failed lookup fails closed, so a mistyped public name reads as a blocked private address.
+// answer. A failed lookup fails closed: the load is cancelled and reported as ERR_NAME_NOT_RESOLVED.
 // WebRTC's non-proxied UDP is off (desktop-browser-view.js), but TURN over TCP to a server the page
 // names, and WebTransport, never pass webRequest.
-function privateRequestFilter(network, onProblem) {
+function privateRequestFilter(network, onReport) {
   const fromOwnNetwork = (details) => askerUrls(details).every((url) => network.isOwnNetwork(networkHostOf(url)));
   return async (details) => {
     const host = networkHostOf(details.url);
     if (host === null) return false;
     if (details.resourceType === "mainFrame") {
       if (network.isOwnNetwork(host)) return false;
-      const cancel = await network.isPrivateTarget(host);
-      if (cancel) onProblem(details.webContents, PRIVATE_ADDRESS);
-      return cancel;
+      const kind = await network.targetKind(host);
+      if (kind === "public") return false;
+      onReport(details.webContents, kind === "private" ? PRIVATE_ADDRESS : NAME_NOT_RESOLVED);
+      return true;
     }
     return !fromOwnNetwork(details) && network.isPrivateTarget(host);
   };
@@ -62,38 +65,38 @@ function privateRequestFilter(network, onProblem) {
 // Caveat: by the time headers arrive the request was already sent to whatever address Chromium
 // connected to; this withholds only the response. Without details.ip (absent from Electron's
 // typings, cached or proxied responses) it does nothing.
-function privateResponseFilter(network, onProblem) {
+function privateResponseFilter(network, onReport) {
   return (details) => {
     const host = networkHostOf(details.url);
     if (!details.ip || host === null || !network.isPrivateIp(details.ip) || network.isOwnNetwork(host)) return false;
     const isMainFrame = details.resourceType === "mainFrame";
     if (!isMainFrame && askerUrls(details).every((url) => network.isOwnNetwork(networkHostOf(url)))) return false;
-    if (isMainFrame) onProblem(details.webContents, PRIVATE_ADDRESS);
+    if (isMainFrame) onReport(details.webContents, PRIVATE_ADDRESS);
     return true;
   };
 }
 
-function refuseEverything(ses, onProblem) {
+function refuseEverything(ses, onReport) {
   ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   ses.setPermissionCheckHandler(() => false);
   ses.setDevicePermissionHandler(() => false);
   ses.setSpellCheckerEnabled(false);
   ses.on("will-download", (event, _item, contents) => {
     event.preventDefault();
-    onProblem(contents, { kind: "blocked", detail: "download" });
+    onReport(contents, { problem: { kind: "blocked", detail: "download" } });
   });
 }
 
 /** The hardened partition, once its proxy rule is in place. Rejects when the proxy step fails. */
-async function openPartition({ session, network, onProblem }) {
+async function openPartition({ session, network, onReport }) {
   const ses = session.fromPartition(PARTITION);
-  refuseEverything(ses, onProblem);
-  const cancels = privateRequestFilter(network, onProblem);
+  refuseEverything(ses, onReport);
+  const cancels = privateRequestFilter(network, onReport);
   // An unexpected throw cancels: both filters fail closed.
   ses.webRequest.onBeforeRequest((details, callback) => {
     cancels(details).then((cancel) => callback({ cancel }), () => callback({ cancel: true }));
   });
-  const withholds = privateResponseFilter(network, onProblem);
+  const withholds = privateResponseFilter(network, onReport);
   ses.webRequest.onHeadersReceived((details, callback) => {
     let cancel = true;
     try { cancel = withholds(details); } catch { /* fail closed: cancel stays true */ }

@@ -88,6 +88,14 @@ describe("guardView", () => {
     }
   });
 
+  it("drops the last page's title when it refuses a main-frame move", () => {
+    const { wc, seen } = guarded();
+    navigate(wc, "will-navigate", "http://192.168.1.1/admin");
+    navigate(wc, "will-redirect", "javascript:alert(1)");
+    const refusals = seen.patches.filter((p) => "problem" in p);
+    assert.deepEqual(refusals.map((p) => p.title), ["", ""]);
+  });
+
   it("refuses a public page moving the main frame to the owner's network (BM2)", () => {
     const { wc, seen } = guarded();
     assert.equal(navigate(wc, "will-navigate", "http://192.168.1.1/admin"), true);

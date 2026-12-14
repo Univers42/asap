@@ -58,6 +58,13 @@ describe("createOwnNetwork", () => {
     assert.equal(await network.isPrivateTarget("example.com"), false);
   });
 
+  it("tells a name that did not resolve from a private one, so a typo is not reported as the LAN", async () => {
+    const network = make();
+    const kinds = {};
+    for (const host of ["nas.lan", "nas.example", "broken.example", "example.com"]) kinds[host] = await network.targetKind(host);
+    assert.deepEqual(kinds, { "nas.lan": "private", "nas.example": "private", "broken.example": "unresolved", "example.com": "public" });
+  });
+
   it("keeps a name the owner opened when it resolves private, never a public or unknown one", async () => {
     const network = make();
     for (const host of ["nas.example", "example.com", "broken.example", "router.lan"]) await network.addOwnerHost(host);

@@ -40,22 +40,24 @@ function createOwnNetwork({ resolveHost, networkInterfaces = os.networkInterface
   const isOwnNetwork = (host) => typeof host === "string" && host !== ""
     && (isOwnNetworkHost(host) || ownerHosts.has(host.toLowerCase()) || inOwnPrefix(host));
   const isPrivateIp = (address) => isPrivateAddress(address) || inOwnPrefix(address);
-  // A lookup that fails is read as private: a name we cannot place is not let near the LAN.
-  const isPrivateTarget = async (host) => {
-    if (isOwnNetwork(host)) return true;
+  // "unresolved" is kept apart from "private" so a typo is reported as one, yet both are refused.
+  const targetKind = async (host) => {
+    if (isOwnNetwork(host)) return "private";
     try {
-      return (await resolvedAddresses(resolveHost, host)).some(isPrivateIp);
+      return (await resolvedAddresses(resolveHost, host)).some(isPrivateIp) ? "private" : "public";
     } catch {
-      return true;
+      return "unresolved";
     }
   };
+  // A lookup that fails is refused: a name we cannot place is not let near the LAN.
+  const isPrivateTarget = async (host) => (await targetKind(host)) !== "public";
   const addOwnerHost = async (host) => {
     if (typeof host !== "string" || host === "") return;
     let joins = isOwnNetwork(host);
     if (!joins) joins = await resolvedAddresses(resolveHost, host).then((all) => all.some(isPrivateIp), () => false);
     if (joins) ownerHosts.add(host.toLowerCase());
   };
-  return { isOwnNetwork, isPrivateIp, isPrivateTarget, addOwnerHost };
+  return { isOwnNetwork, isPrivateIp, isPrivateTarget, targetKind, addOwnerHost };
 }
 
 module.exports = { createOwnNetwork, PREFIX_TTL_MS };
