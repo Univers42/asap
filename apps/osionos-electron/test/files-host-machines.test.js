@@ -9,6 +9,9 @@ const path = require("node:path");
 const { defer } = require("./support/defer.js");
 const { TREE } = require("./support/fake-remote-client.js");
 const { MACHINE, post, fakeLink, fakeRegistry } = require("./support/machine-fs-world.js");
+const { pathToFileURL } = require("node:url");
+const { startProxied, sftpServerSkipReason } = require("./support/fake-sftp-server.js");
+const { trustedAbove } = require("./support/trusted-above.js");
 const { startFilesHost, FRAME_HEADER } = require("../desktop-files-host");
 
 const FRAME = "7:3";
@@ -51,12 +54,34 @@ describe("the files host serves a machine's folders when it has a registry", () 
     assert.deepEqual(boxes.map(({ buttons, message, detail, defaultId, cancelId }) => ({ buttons, message, detail, defaultId, cancelId })), [{
       buttons: ["Cancel", "Show"],
       message: "Show “~/notes” of “build box” in the Explorer?",
-      detail: "ASAP will be able to read files in that folder on that machine. Nothing there can be changed.",
+      detail: "ASAP will be able to read files in that folder on that machine. Nothing there changes until you allow edits.",
       defaultId: 0, cancelId: 0,
     }]);
     assert.ok(fs.existsSync(file));
     const roots = await answer({ op: "roots", session });
     assert.deepEqual(roots.body.roots.map((root) => root.label), ["~/notes"]);
+  });
+
+  it("MW18 asks main's own Allow edits box, worded with the folder and machine, then reports the grant", { skip: sftpServerSkipReason() ?? false }, async (t) => {
+    const { createSftpClient } = await import(pathToFileURL(path.join(__dirname, "..", "native", "sftpClient.mjs")).href);
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "files-host-edits-")));
+    const served = startProxied(createSftpClient, { cwd: base });
+    defer(t, () => { served.stop(); fs.rmSync(base, { recursive: true, force: true }); });
+    await served.client.ready;
+    fs.mkdirSync(path.join(base, "notes"));
+    fs.chmodSync(path.join(base, "notes"), 0o755);
+    const link = fakeLink({});
+    link.client = trustedAbove(served.client, base);
+    const { answer, boxes } = await host(t, { registry: fakeRegistry(new Map([[MACHINE, link]])) });
+    const { body: { session } } = await answer({ op: "hello", machine: MACHINE });
+    const { body: { root: { id: root } } } = await answer({ op: "addRoot", session, rel: "notes" });
+    assert.deepEqual(await answer({ op: "allowEdits", session, root }), { status: 200, body: { ok: true, allowEdits: true } });
+    assert.deepEqual(boxes.slice(1).map(({ buttons, message, defaultId, cancelId }) => ({ buttons, message, defaultId, cancelId })), [{
+      buttons: ["Cancel", "Allow edits"], message: "Allow edits in “~/notes” on “build box”?", defaultId: 0, cancelId: 0,
+    }]);
+    assert.doesNotMatch(JSON.stringify(boxes), new RegExp(base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    const roots = await answer({ op: "roots", session });
+    assert.deepEqual(roots.body.roots.map((shown) => shown.allowEdits), [true]);
   });
 
   it("without a registry a machine's hello is refused and no machine list is made", async (t) => {

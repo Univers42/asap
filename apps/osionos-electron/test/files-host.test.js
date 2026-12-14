@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { resolveAppRequest, filesCsp, createAppHandler } = require("../desktop-app-protocol");
 const { isAllowedSubframeUrl, rendererCsp } = require("../desktop-guards");
-const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders, askOver, editsBox, sensitiveBox, workspaceBox, trashFolderBox } = require("../desktop-files-host");
+const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders, askOver, editsBox, machineEditsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox } = require("../desktop-files-host");
 
 const rendererDir = "/opt/osionos/renderer";
 const present = new Set(["index.html", "editor/index.html", "editor/assets/main.js", "terminal/index.html"].map((f) => path.join(rendererDir, f)));
@@ -161,6 +161,39 @@ describe("the boxes that guard a save are main's own (ADR 0099 LF32, LF37)", () 
     const box = sensitiveBox({ label: "~/site", name: ".husky", folder: true });
     assert.deepEqual(box.buttons, ["Cancel", "Create folder"]);
     assert.match(box.message, /folder “\.husky” in “~\/site”/);
+  });
+});
+
+describe("the boxes of a machine folder name it as the page shows it, never by a remote path (MW18, MW17, MS22)", () => {
+  const dialogAnswering = (response, seen) => ({ showMessageBox: async (win, options) => { seen.push({ win, options }); return { response }; } });
+
+  it("MW18 asks to allow edits in the folder on the machine, Cancel first and the default", async () => {
+    const seen = [];
+    const box = machineEditsBox({ label: "~/notes", machine: "build box" });
+    assert.equal(await askOver(dialogAnswering(1, seen), {}, box), true);
+    assert.equal(await askOver(dialogAnswering(0, seen), {}, box), false);
+    const { options } = seen[0];
+    assert.deepEqual(options.buttons, ["Cancel", "Allow edits"]);
+    assert.equal(options.defaultId, 0);
+    assert.equal(options.cancelId, 0);
+    assert.equal(options.message, "Allow edits in “~/notes” on “build box”?");
+    assert.doesNotMatch(JSON.stringify(box), /\/home|\/Users/);
+  });
+
+  it("MW17 names the machine in a sensitive save or new folder, and says its tools run it", () => {
+    const save = sensitiveBox({ label: "~/notes", machine: "build box", name: ".envrc" });
+    assert.deepEqual(save.buttons, ["Cancel", "Save"]);
+    assert.equal(save.message, "Save “.envrc” in “~/notes” on “build box”?");
+    assert.match(save.detail, /Tools on that machine/);
+    const folder = sensitiveBox({ label: "~/notes", machine: "build box", name: ".vscode", folder: true });
+    assert.deepEqual(folder.buttons, ["Cancel", "Create folder"]);
+    assert.equal(folder.message, "Create the folder “.vscode” in “~/notes” on “build box”?");
+    assert.match(folder.detail, /Tools on that machine/);
+    assert.doesNotMatch(sensitiveBox({ label: "~/site", name: ".envrc" }).message, /on “/);
+  });
+
+  it("MS22 no longer promises a shown folder can never change", () => {
+    assert.doesNotMatch(showBox({ label: "~/notes", machine: "build box" }).detail, /Nothing there can be changed/);
   });
 });
 

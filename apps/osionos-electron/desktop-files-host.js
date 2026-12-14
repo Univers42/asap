@@ -64,14 +64,27 @@ const moveBox = ({ label, name, into }) => ({
   message: into === "" ? `Move “${name}” to the top of “${label}”?` : `Move “${name}” into “${into}” in “${label}”?`,
   detail: "Tools on this computer read the files in these folders and can run what they say.",
 });
-const sensitiveBox = ({ label, name, folder = false, into }) => (into !== undefined ? moveBox({ label, name, into }) : folder ? {
-  buttons: ["Cancel", "Create folder"],
-  message: `Create the folder “${name}” in “${label}”?`,
-  detail: "Tools on this computer read the files in this folder and can run what they say.",
-} : {
-  buttons: ["Cancel", "Save"],
-  message: `Save “${name}” in “${label}”?`,
-  detail: "Tools on this computer read this file and can run what it says.",
+// MW17: a machine folder's box names the machine, as the page shows it, and whose tools run the file.
+const sensitiveBox = ({ label, name, folder = false, into, machine }) => {
+  if (into !== undefined) return moveBox({ label, name, into });
+  const where = machine === undefined ? `“${label}”` : `“${label}” on “${machine}”`;
+  const tools = machine === undefined ? "Tools on this computer" : "Tools on that machine";
+  return folder ? {
+    buttons: ["Cancel", "Create folder"],
+    message: `Create the folder “${name}” in ${where}?`,
+    detail: `${tools} read the files in this folder and can run what they say.`,
+  } : {
+    buttons: ["Cancel", "Save"],
+    message: `Save “${name}” in ${where}?`,
+    detail: `${tools} read this file and can run what it says.`,
+  };
+};
+
+// MW18, MS22: the folder and machine are named as the page shows them; no remote path leaves main.
+const machineEditsBox = ({ label, machine }) => ({
+  buttons: ["Cancel", "Allow edits"],
+  message: `Allow edits in “${label}” on “${machine}”?`,
+  detail: "ASAP will be able to change files in that folder on that machine; nothing changes until you do. Removing the folder from the Explorer turns this off.",
 });
 
 // LF40: the four effects are stated before the yes, because the third and fourth change files on disk.
@@ -92,12 +105,12 @@ const trashFolderBox = ({ name, count }) => ({
 const showBox = ({ label, machine }) => ({
   buttons: ["Cancel", "Show"],
   message: `Show “${label}” of “${machine}” in the Explorer?`,
-  detail: "ASAP will be able to read files in that folder on that machine. Nothing there can be changed.",
+  detail: "ASAP will be able to read files in that folder on that machine. Nothing there changes until you allow edits.",
 });
 
 // The machines' side of the Explorer (MS18, MS19): only with the files edition's machine registry.
 // The two root stores check each other so one id names one kind.
-async function machineSide({ load, userDataDir, registry, systems, safeStorage, rootIds, confirmShow }) {
+async function machineSide({ load, userDataDir, registry, systems, safeStorage, rootIds, confirms }) {
   if (!registry) return { machines: null, isTaken: () => false };
   const { openMachineRoots } = await load("machineRoots.mjs");
   const { createMachineFs } = await load("hostFsMachines.mjs");
@@ -106,7 +119,7 @@ async function machineSide({ load, userDataDir, registry, systems, safeStorage, 
     files: sealedFiles(safeStorage),
     isTaken: async (id) => (await rootIds()).includes(id),
   });
-  return { machines: createMachineFs({ registry, systems, store, confirmShow }), isTaken: (id) => store.has(id) };
+  return { machines: createMachineFs({ registry, systems, store, ...confirms }), isTaken: (id) => store.has(id) };
 }
 
 // window() is the app's BrowserWindow or null; workspaceDirs() lists the workspace folders (LF14).
@@ -130,7 +143,11 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   let roots = null;
   const side = await machineSide({
     load, userDataDir, registry, systems, safeStorage, rootIds: () => roots.ids(),
-    confirmShow: (box) => askOver(dialog, live(), showBox(box)),
+    confirms: {
+      confirmShow: (box) => askOver(dialog, live(), showBox(box)),
+      confirmEdits: (box) => askOver(dialog, live(), machineEditsBox(box)),
+      confirmSensitive: (box) => askOver(dialog, live(), sensitiveBox(box)),
+    },
   });
   roots = openHostRoots({ userData: userDataDir, home, appPaths, asapDir, workspaceDirs, isTaken: side.isTaken });
   const sessions = createFsSessions({
@@ -158,4 +175,4 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   };
 }
 
-module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox, startFilesHost };
+module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, machineEditsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox, startFilesHost };
