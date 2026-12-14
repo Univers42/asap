@@ -41,12 +41,15 @@ export function createWalk(top, { limits = WALK_LIMITS, checkDir = () => {}, now
     else if (depth > 0) counts.files += 1;
   }
 
-  async function children(client, { path, node, depth }) {
+  async function children(client, at) {
+    const { path, node, depth } = at;
     checkDir(path, node);
     const listing = await listed(client, path);
     if (listing.truncated) throw tooLarge();
     if (listing.entries.some((entry) => isGit(entry.name))) throw refused("PermissionDenied", "git");
     counts.skipped += listing.skipped;
+    // Kept on the folder too: a delete must leave a folder whose entries it cannot name (MW12).
+    if (listing.skipped) at.skipped = listing.skipped;
     if (listing.entries.length && depth + 1 > limits.depth) throw tooLarge();
     if (entries.length + listing.entries.length + listing.skipped > limits.entries) throw tooLarge();
     for (let at = 0; at < listing.entries.length; at += IN_FLIGHT) {

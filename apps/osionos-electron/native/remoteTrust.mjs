@@ -31,6 +31,9 @@ function ancestry(dir) {
 
 const isTrusted = (node, uid) => node.kind === "dir" && node.mode !== null && (node.uid === uid || node.uid === 0);
 
+/** A folder inside the shown one that only its owner, us or root, can change (MW6 for a delete walk). */
+export const isPrivateDir = (node, uid) => isTrusted(node, uid) && (node.mode & WRITABLE_BY_OTHERS) === 0;
+
 // A folder others may write into is safe only when it is sticky and the next one down is ours, so
 // they cannot rename it away (/tmp/<ours>). The folder we write in is never let through that way:
 // there the next component is the entry we are about to create, which no LSTAT can vouch for.

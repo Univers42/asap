@@ -16,7 +16,7 @@ const isWithin = (dir, path) => path === dir || path.startsWith(`${dir}/`);
 
 // The entry itself, never what it points to: its parent's REALPATH plus its own name, so a link
 // is renamed or moved as a link (MW7), with the parent's chain checked (MW6).
-async function sourceOf(machine, rel) {
+export async function sourceOf(machine, rel) {
   checkNames(rel);
   const { landing } = await landingOf(machine, rel);
   const node = await inspectOrNull(machine.client, landing);
