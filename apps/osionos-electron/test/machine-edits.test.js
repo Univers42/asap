@@ -142,6 +142,16 @@ test("MW17: a yes covers the pattern for the rest of the session", { skip }, asy
   assert.equal(at.boxes.filter((box) => box.kind === "sensitive").length, 1);
 });
 
+test("MW17: a machine folder asks about a shell start file, .ssh and bin as it does locally", { skip }, async (t) => {
+  const at = await world(t, { sensitive: false });
+  await at.store.setAllowEdits(at.root, true); // granted in the store, so the three boxes are all MW17's (MS47 allows 3 per 10 s)
+  assert.deepEqual(await at.save(".bashrc", "x"), { error: "PermissionDenied" });
+  assert.deepEqual(await at.ask({ op: "mkdir", rel: ".ssh" }), { error: "PermissionDenied" });
+  assert.deepEqual(await at.ask({ op: "mkdir", rel: "bin" }), { error: "PermissionDenied" });
+  assert.deepEqual(at.boxes.map((box) => box.name), [".bashrc", ".ssh", "bin"]);
+  assert.deepEqual(fs.readdirSync(at.notes), []);
+});
+
 test("MS23: no answer or event names the remote path, its user or its host", { skip }, async (t) => {
   const at = await world(t, { onRequest: asPosixRename });
   await at.ask({ op: "allowEdits" });

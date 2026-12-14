@@ -44,6 +44,19 @@ describe("hostFsWrites (ADR 0099)", { skip: process.platform === "win32" && "Win
     for (const [rel, pattern] of table) assert.equal(writes.sensitivePattern(rel), pattern, rel);
   });
 
+  it("names the shell start files, the account's own config and the folders a login runs, in any case (MW17)", () => {
+    const table = [
+      [".bashrc", ".bashrc"], [".zshrc", ".zshrc"], [".profile", ".profile"], [".bash_profile", ".bash_profile"],
+      [".zprofile", ".zprofile"], [".zshenv", ".zshenv"], [".bash_login", ".bash_login"], ["sub/.BASHRC", ".bashrc"],
+      [".gitconfig", ".gitconfig"], [".pam_environment", ".pam_environment"], [".ssh/authorized_keys", ".ssh/"],
+      [".ssh/x", ".ssh/"], [".config/autostart/a.desktop", ".config/autostart/"],
+      [".config/systemd/user/a.service", ".config/systemd/user/"], ["Library/LaunchAgents/a.plist", "Library/LaunchAgents/"],
+      ["library/launchagents/a.plist", "Library/LaunchAgents/"], [".local/bin/tool", ".local/bin/"], ["bin/tool", "bin/"],
+      [".config/x.toml", null], [".ssh", null], ["bin", null], ["binary/x", null], [".local/share/x", null], ["profile", null],
+    ];
+    for (const [rel, pattern] of table) assert.equal(writes.sensitivePattern(rel), pattern, rel);
+  });
+
   it("refuses a save that lands under .git through a link, and a new file named into it (LF37)", async () => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-writes-")));
     try {

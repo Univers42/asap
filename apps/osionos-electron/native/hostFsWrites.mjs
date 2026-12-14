@@ -21,11 +21,18 @@ const partsOf = (rel) => rel.split(/[\\/]+/).filter(Boolean).map((part) => part.
 /** Whether any part of the path is `.git`, in any letter case: a folder, a worktree's gitfile, a file inside. */
 export const touchesGit = (rel) => partsOf(rel).includes(".git");
 
-// Caveat: a name match on five well-known places. A tool that runs another file (a Makefile, a
-// package.json script, `.git` hooks moved by core.hooksPath) is not asked about; the owner allowed
-// edits in the folder knowing it holds code.
-const SENSITIVE_FILES = [".envrc", ".npmrc"];
-const SENSITIVE_FOLDERS = [".vscode/", ".github/workflows/", ".husky/"];
+// Caveat: a name match on well-known places (LF37, MW17). A tool that runs another file (a Makefile,
+// a package.json script, `.git` hooks moved by core.hooksPath, a shell file sourced under another
+// name) is not asked about; the owner allowed edits in the folder knowing it holds code. A folder
+// matches at any depth, so `src/bin/x` asks too: over-asking, never under-asking.
+const SENSITIVE_FILES = [
+  ".envrc", ".npmrc", ".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile", ".zshenv", ".bash_login",
+  ".gitconfig", ".pam_environment",
+];
+const SENSITIVE_FOLDERS = [
+  ".vscode/", ".github/workflows/", ".husky/", ".ssh/", ".config/autostart/", ".config/systemd/user/",
+  "Library/LaunchAgents/", ".local/bin/", "bin/",
+];
 
 /** The pattern the owner is asked about before this file is saved, or null. */
 export function sensitivePattern(rel) {
@@ -33,7 +40,7 @@ export function sensitivePattern(rel) {
   const name = parts.at(-1);
   if (SENSITIVE_FILES.includes(name)) return name;
   const folders = `/${parts.slice(0, -1).join("/")}/`;
-  return SENSITIVE_FOLDERS.find((folder) => folders.includes(`/${folder}`)) ?? null;
+  return SENSITIVE_FOLDERS.find((folder) => folders.includes(`/${folder.toLowerCase()}`)) ?? null;
 }
 
 // The file's own realpath when it exists, else its resolved folder plus its name.
