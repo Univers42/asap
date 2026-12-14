@@ -1,5 +1,5 @@
 "use strict";
-// The web tab's partition (ADR 0110): made on the first open, never at start (WM1), and hardened
+// The web tab's partition (ADR 0111): made on the first open, never at start (WM1), and hardened
 // before its first request. electron's session module is passed in; this file never loads electron.
 
 const { applyProxyBypass } = require("./desktop-proxy");

@@ -1,5 +1,5 @@
 "use strict";
-// The web tab judges "the owner's own network" by one predicate everywhere (ADR 0110 BM1, BM2): a
+// The web tab judges "the owner's own network" by one predicate everywhere (ADR 0111 BM1, BM2): a
 // private name the owner opened gains it, a name a page opened never does.
 
 const { describe, it } = require("node:test");

@@ -61,7 +61,7 @@ const onState = (channel) => (listener) => {
   return () => ipcRenderer.removeListener(channel, relay);
 };
 
-// The web tab (ADR 0110, contract 2026-12-14): main started this window with the flag only where
+// The web tab (ADR 0111, contract 2026-12-14): main started this window with the flag only where
 // the tab is on (BD6, SB1), and re-checks every call against the app's top frame (C12).
 const webTabAllowed = process.argv.includes("--osionos-web-tab") && location.origin === "app://osionos";
 const relayTo = (channel) => (listener) => {

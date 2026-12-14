@@ -1,5 +1,5 @@
 "use strict";
-// The guards one web tab's view carries (ADR 0110 BD1, BD2, BD11, BM2, BD15's certificate half),
+// The guards one web tab's view carries (ADR 0111 BD1, BD2, BD11, BM2, BD15's certificate half),
 // against a fake webContents.
 
 const { describe, it } = require("node:test");

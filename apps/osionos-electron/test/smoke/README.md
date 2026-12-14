@@ -64,7 +64,7 @@ namespace and drives it over CDP. It needs the image `osionos-electron-frontend:
   (printed as INFO `u8-trash`), a symlink delete refused with its target unchanged (LF61 v), a
   folder holding `.git` refused (LF61 iii), and no frame errors. Shots land in `$NATIVE_SMOKE_SHOTS`.
 
-- `web-tab-*` (groot ADR 0110, `web-tab-check.mjs`): the web tab, driven through the page's
+- `web-tab-*` (groot ADR 0111, `web-tab-check.mjs`): the web tab, driven through the page's
   `osionosDesktop.browser` and probed inside the view's own CDP target. Two `node:http` servers on
   127.0.0.1 stand for the owner's network: the owner opens a page on one; the other is the target of
   every probe from the public page, `https://example.com/`, and its request log must stay empty.

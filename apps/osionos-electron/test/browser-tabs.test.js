@@ -1,5 +1,5 @@
 "use strict";
-// The web tabs main keeps (ADR 0110 BD3, BD6, BD13, WM1-WM4) and the IPC contract of 2026-12-14,
+// The web tabs main keeps (ADR 0111 BD3, BD6, BD13, WM1-WM4) and the IPC contract of 2026-12-14,
 // against fake electron pieces and a manual clock.
 
 const { describe, it } = require("node:test");

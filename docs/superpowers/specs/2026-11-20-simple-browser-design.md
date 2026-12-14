@@ -274,7 +274,7 @@ lists what changes.
 
 ## Contract 2026-12-14 — what the desktop exposes and what the app expects
 
-One seam between `apps/osionos-electron` and the app. Conditions cited are ADR 0110's.
+One seam between `apps/osionos-electron` and the app. Conditions cited are ADR 0111's.
 
 ### `window.osionosDesktop.browser` (absent when the tab is off: BD6, SB1)
 

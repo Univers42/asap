@@ -1,5 +1,5 @@
 "use strict";
-// The one judge of the owner's own network (ADR 0110 BM1, BM2): literals and reserved suffixes,
+// The one judge of the owner's own network (ADR 0111 BM1, BM2): literals and reserved suffixes,
 // the names the owner opened, and this machine's own interface prefixes.
 
 const { describe, it } = require("node:test");

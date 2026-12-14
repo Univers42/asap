@@ -1,5 +1,5 @@
 "use strict";
-// A page in the web tab never answers the app's own prompts for it (ADR 0110 BM4): the client
+// A page in the web tab never answers the app's own prompts for it (ADR 0111 BM4): the client
 // certificate the owner holds is not offered to a site the tab opened.
 
 const { describe, it } = require("node:test");

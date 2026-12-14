@@ -1,5 +1,5 @@
 "use strict";
-// The web tab's views (ADR 0110): main alone makes, loads, places and closes them; the app's page
+// The web tab's views (ADR 0111): main alone makes, loads, places and closes them; the app's page
 // names a tab by id and gets back its state. Nothing exists until the first open (WM1). The
 // electron pieces are passed in, so the unit tests run where electron is not installed.
 
@@ -264,7 +264,7 @@ function registerBrowserIpc(ipcMain, tabs, allowed) {
   ipcMain.on("browser:close", (event, tabId) => { if (allowed(event)) tabs.close(tabId); });
 }
 
-// The web tab (ADR 0110): views in their own partition with their own guards, so the app's
+// The web tab (ADR 0111): views in their own partition with their own guards, so the app's
 // guards return early for them (BD6, SB1). Main's one call; null when the gate is shut.
 function startWebTab({ edition, remote, noSandbox, ipcMain, allowed, ...electron }) {
   if (!webTabFor(edition, { remote, noSandbox })) return null;

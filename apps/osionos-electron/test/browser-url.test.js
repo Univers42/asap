@@ -1,6 +1,6 @@
 "use strict";
 // Tests for desktop-browser-url.js: the web tab's address, scheme, private-address and search-
-// template rules (ADR 0110; contract "Address rules"), driven by the fixture the page shares.
+// template rules (ADR 0111; contract "Address rules"), driven by the fixture the page shares.
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

@@ -1,4 +1,4 @@
-// The web tab smoke's verdict rules (groot ADR 0110), kept apart from Electron so a plain
+// The web tab smoke's verdict rules (groot ADR 0111), kept apart from Electron so a plain
 // `node --test` proves them: which checks may never be SKIP, when the tab must be offered, the
 // memory budget, and the sum over the app's process tree.
 
@@ -35,7 +35,7 @@ export const OPEN_BUDGET_MB = 250;
 export const AFTER_CLOSE_BUDGET_MB = 100;
 
 /**
- * WM5 against ADR 0110's measured baselines (Linux 402 -> 505 -> 428 MB).
+ * WM5 against ADR 0111's measured baselines (Linux 402 -> 505 -> 428 MB).
  * Caveat: the thresholds are budgets, not physics: a GC or cache moment moves a total by tens
  * of MB, and RSS (macOS, Windows) counts shared pages once per process, so totals over-state.
  */
