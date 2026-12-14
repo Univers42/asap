@@ -63,6 +63,7 @@ function treeHandlers(tree) {
     realpath: (req, send) => send(reply.name(req.id, [{ name: req.text === "." ? "/r" : req.text, kind: "dir" }])),
     stat: statOf,
     lstat: statOf,
+    fstat: (req, send) => statOf({ id: req.id, text: req.text.slice(1) }, send),
     opendir: (req, send) => send(tree[req.text]?.kind === "dir" ? reply.handle(req.id, `D${req.text}`) : reply.status(req.id, 2)),
     readdir: (req, send) => {
       const dir = req.text.slice(1);

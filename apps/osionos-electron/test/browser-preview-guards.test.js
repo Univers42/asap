@@ -10,7 +10,8 @@ const { openPartition } = require("../desktop-browser-partition");
 const { createOwnNetwork } = require("../desktop-browser-network");
 const { guardView } = require("../desktop-browser-view");
 const { isOwnNetworkHost } = require("../desktop-browser-url");
-const { PREVIEW_SCHEME } = require("../desktop-browser-preview");
+const { PREVIEW_SCHEME, createPreviewRegistry } = require("../desktop-browser-preview");
+const { createPreviewHandler } = require("../desktop-browser-preview-serve");
 const { fakeSession, fakeContents, fakeEvent } = require("./support/fake-browser");
 
 const T = `asap-preview://p${"a".repeat(26)}`;
@@ -83,6 +84,22 @@ describe("the preview scheme in the partition (LP7, LP17)", () => {
       assert.deepEqual(await decide(ses, sub(url, `${T}/index.html`)), { cancel: true }, url);
     }
     assert.deepEqual(await decide(ses, { url: "http://router.example/", resourceType: "mainFrame", webContents: owner }), { cancel: true }, "a LAN main frame");
+  });
+
+  it("cancels loopback and LAN requests from a machine page too, while its own assets pass (BF41)", async () => {
+    const registry = createPreviewRegistry();
+    const page = registry.mintSource({ fetch: async () => ({ status: 404 }) }, "index.html");
+    assert.equal(registry.claim(page, 7), true);
+    const ses = await partition({ preview: {
+      serve: createPreviewHandler({ entryOf: registry.entryOf }),
+      boundHere: (contents, url) => contents === owner && registry.isBoundTo(url, 7),
+    } });
+    const base = page.slice(0, page.lastIndexOf("/"));
+    assert.deepEqual(await decide(ses, sub(`${base}/css/a.css`, page)), { cancel: false });
+    for (const url of ["http://127.0.0.1:8080/", "http://192.168.1.1/", "http://[::1]/"]) {
+      assert.deepEqual(await decide(ses, sub(url, page)), { cancel: true }, url);
+    }
+    registry.killAll();
   });
 });
 

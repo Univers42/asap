@@ -246,6 +246,21 @@ export function createSftpClient({ input, output, onFatal, limits: overrides = {
         await step(closeQuietly(session, handle)).catch(() => null);
       }
     },
+    /**
+     * ADR 0113 BF38: the whole file through one handle, sized by FSTAT on that handle, so a preview
+     * asset costs open, fstat, its READs and close. `admit({kind, size})` false closes it unread (null).
+     */
+    async readFile(path, { step = (work) => work, before = () => {}, admit = () => true } = {}) {
+      const handle = await step(session.call("open", { path: checkPath(path) }));
+      try {
+        const { kind, size } = describe(await step(session.call("fstat", { handle })));
+        if (kind === "file" && size > limits.maxRead) throw fsFail("TooLarge");
+        if (!admit({ kind, size })) return null;
+        return await readRange(session, handle, { offset: 0, length: size, limits, pace: { step, before } });
+      } finally {
+        await step(closeQuietly(session, handle)).catch(() => null);
+      }
+    },
     ...writeMethods(session, { checkPath, kindOf: describe }),
     close: session.close,
   };

@@ -305,3 +305,35 @@ test("integration: a real ssh child to a loopback sshd lists, stats and reads", 
   await new Promise((resolve) => child.once("exit", resolve));
   assert.deepEqual(fatals, []);
 });
+
+// ADR 0113 BF38: a machine preview asset costs open, fstat on the handle, its READs and close; no
+// separate stat. `admit` sees the handle's kind and size before any READ; false closes it unread.
+test("readFile: open, fstat, READs, close and nothing else; admit refuses before any READ", async () => {
+  const { client, requests } = await fake();
+  const seen = [];
+  const data = await client.readFile("/r/a.txt", { admit: (info) => { seen.push(info); return true; } });
+  assert.equal(data.toString(), "hello over sftp");
+  assert.deepEqual(seen, [{ kind: "file", size: 15 }]);
+  assert.deepEqual(requests.filter((r) => r.op !== "init").map((r) => r.op), ["open", "fstat", "read", "close"]);
+  requests.length = 0;
+  assert.equal(await client.readFile("/r/a.txt", { admit: () => false }), null);
+  assert.deepEqual(requests.map((r) => r.op), ["open", "fstat", "close"]);
+  assert.equal(wire(await client.readFile("/r/missing").catch((e) => e)), "NotFound");
+  client.close();
+});
+
+test("readFile: a size past maxRead is TooLarge before any READ, and `before` stops between READs", async () => {
+  const big = { "/r": { kind: "dir" }, "/r/big": { kind: "file", data: Buffer.alloc(100_000, 1) } };
+  const { client, requests } = await fake({ tree: big, limits: { maxRead: 50_000 } });
+  assert.equal(wire(await client.readFile("/r/big").catch((e) => e)), "TooLarge");
+  assert.equal(requests.filter((r) => r.op === "read").length, 0);
+  client.close();
+  const second = await fake({ tree: big });
+  let reads = 0;
+  const stop = new Error("stop");
+  const outcome = await second.client.readFile("/r/big", { before: () => { reads += 1; if (reads > 1) throw stop; } }).catch((e) => e);
+  assert.equal(outcome, stop);
+  assert.equal(second.requests.filter((r) => r.op === "read").length, 1);
+  assert.equal(second.requests.at(-1).op, "close", "the handle is closed after the stop");
+  second.client.close();
+});
