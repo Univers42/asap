@@ -76,6 +76,12 @@ jobs:
         working-directory: apps/osionos-electron
         run: node native/build-hostfs.mjs
 
+      # The tests import packages from node_modules (@activepieces among them): without an install
+      # 6 fail with ENOENT. --ignore-scripts: no Electron download, nothing runs from a package.
+      - name: Install the app's packages
+        working-directory: apps/osionos-electron
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
       - name: node --test
         working-directory: apps/osionos-electron
         run: node --test test/*.test.js
