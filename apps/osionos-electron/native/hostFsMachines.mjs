@@ -15,7 +15,7 @@ import { refusalOf, refusedFor } from "./hostFsWhy.mjs";
 
 const SERVED = new Set(["list", "stat", "read", "watch"]);
 // Copy, cut and paste reach a machine root through the window's transfers (MW21-MW32), not here.
-const TRANSFERS = new Set(["clip", "paste", "duplicate"]);
+const TRANSFERS = new Set(["clip", "paste", "duplicate", "dragBegin", "dropTransfer"]);
 const EDITS = new Set(["allowEdits", "makeReadOnly", "write", "mkdir", "rename", "move", "delete"]);
 // "connecting" goes on to run(), whose client() waits up to 5 s for the sweep; any other state is
 // refused here, so a key-changed, offline or forgotten machine is never dialled by a file op.

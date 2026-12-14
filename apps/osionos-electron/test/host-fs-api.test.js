@@ -161,6 +161,24 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
     for (const body of good) assert.equal((await api.handle(post(body))).status, 200, JSON.stringify(body));
   });
 
+  it("MW69/MW70 takes a dragBegin of nonce, root and rel, a dragRevoke of a token, a dropTransfer of token, root, toDir and mode", async () => {
+    const session = await hello();
+    const token = "0".repeat(32);
+    const bad = [
+      { op: "dragBegin", session, nonce: token, root: ID_A }, { op: "dragBegin", session, nonce: 1, root: ID_A, rel: "a" },
+      { op: "dragBegin", session, nonce: token, root: ID_A, rel: "" }, { op: "dragBegin", session, nonce: token, root: ID_A, rel: "a", mode: "cut" },
+      { op: "dragRevoke", session }, { op: "dragRevoke", session, token, root: ID_A }, { op: "dragRevoke", session, token: 1 },
+      { op: "dropTransfer", session, token, root: ID_A, toDir: "" }, { op: "dropTransfer", session, token, root: ID_A, toDir: ".", mode: "cut" },
+      { op: "dropTransfer", session, token, root: ID_A, toDir: "", mode: "cut", rel: "a" }, { op: "dropTransfer", session, root: ID_A, toDir: "", mode: "cut" },
+    ];
+    for (const body of bad) assert.equal((await api.handle(post(body)).then((r) => r.status)), 400, JSON.stringify(body));
+    const good = [
+      { op: "dragBegin", session, nonce: token, root: ID_A, rel: "a" }, { op: "dragRevoke", session, token },
+      { op: "dropTransfer", session, token, root: ID_A, toDir: "", mode: "move" },
+    ];
+    for (const body of good) assert.equal((await api.handle(post(body))).status, 200, JSON.stringify(body));
+  });
+
   it("puts no Access-Control-Allow-* header on any answer (LF3)", async () => {
     const session = await hello();
     const answers = await Promise.all([

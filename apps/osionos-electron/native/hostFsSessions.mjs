@@ -27,6 +27,7 @@ export { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
 // The Connector browses $HOME by relative path; the desktop asks the OS dialog instead (chooseRoot).
 const CONNECTOR_ONLY = new Set(["pick", "addRoot"]);
+const TRANSFER_OPS = new Set(["clip", "paste", "duplicate", "dragBegin", "dragRevoke", "dropTransfer"]);
 
 const readOnlyOn = (platform, listed) => (platform === "win32" ? listed.map((root) => ({ ...root, readOnly: true })) : listed);
 
@@ -232,7 +233,11 @@ export function createFsSessions({
     const session = sessionOf(id, frameKey);
     if (typeof request.root === "string" && !inScope(session, request.root)) return { error: "NotFound" };
     const routed = remote ? await remote.route(session, request) : null;
-    if (routed) return routed;
+    if (routed) {
+      // A machine root's removal ends its clip and its drags as a local one's does (MW21, MW69).
+      if (request.op === "removeRoot" && routed.ok) transfers.dropRoot(request.root);
+      return routed;
+    }
     if (request.op === "chooseRoot") return choose();
     if (request.op === "allowEdits") return allowEdits(request.root);
     if (request.op === "makeReadOnly") return makeReadOnly(session, request.root);
@@ -242,7 +247,7 @@ export function createFsSessions({
     if (request.op === "move") return folders.move(session, request);
     if (request.op === "rename") return folders.rename(session, request);
     if (request.op === "delete") return folders.delete(session, request);
-    if (request.op === "clip" || request.op === "paste" || request.op === "duplicate") return transfers[request.op](session, request);
+    if (TRANSFER_OPS.has(request.op)) return transfers[request.op](session, request);
     if (ACTION_OPS.has(request.op)) return enqueue(session, () => actions[request.op](request));
     if (CONNECTOR_ONLY.has(request.op) || !Object.hasOwn(PERFORM, request.op)) return { error: "Unsupported" };
     return enqueue(session, () => PERFORM[request.op](session, request));

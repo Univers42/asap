@@ -13,6 +13,7 @@ import { relOf } from "./hostFsEntryChecks.mjs";
 import { intoFolder } from "./hostFsMoves.mjs";
 import { createAcross } from "./transferAcross.mjs";
 import { createClipboard } from "./transferClip.mjs";
+import { createDragTokens } from "./transferDragTokens.mjs";
 import { createLocalEnds, identify, pageIn } from "./transferLocalEnd.mjs";
 import { walkTransfer } from "./transferWalk.mjs";
 import { freeBytesOf, runTransfer, trashTakesBeside } from "./transferRun.mjs";
@@ -29,6 +30,7 @@ const posixDir = (rel) => (path.posix.dirname(rel) === "." ? "" : path.posix.dir
 export function createTransfers(deps) {
   const { roots, editable, inOneBox, confirmTransfer, journal, isWorkspaceRoot } = deps;
   const clipboard = createClipboard({ now: deps.now, monotonic: deps.monotonic });
+  const drags = createDragTokens({ now: deps.now, monotonic: deps.monotonic });
   const oneAtATime = createKeyedQueue();
   const freeBytes = deps.freeBytes ?? freeBytesOf;
   let pending = 0;
@@ -131,10 +133,12 @@ export function createTransfers(deps) {
     return (await identify(real, rel)).identity;
   }
 
+  const identityOf = (root, rel) => (across?.owns(root) ? across.identity(root, rel) : identified(root, rel));
+
   async function clip(session, { root, rel, mode }) {
     try {
       if (mode !== "copy" && mode !== "cut") throw fsFail("Unsupported");
-      const identity = across?.owns(root) ? await across.identity(root, rel) : await identified(root, rel);
+      const identity = await identityOf(root, rel);
       clipboard.set({ session: session.id, rootId: root, rel, mode, identity });
       return { ok: true };
     } catch (error) {
@@ -143,20 +147,20 @@ export function createTransfers(deps) {
   }
 
   // Inside one root a cut is the folder move: no box past the move's own, nothing copied (MW33).
-  async function moveWithin(session, held, toDir) {
-    if (posixDir(held.rel) === toDir) return { ok: true, pasted: false };
-    const moved = await deps.move(session, { op: "move", root: held.rootId, rel: held.rel, toDir });
+  async function moveWithin(session, { root, rel }, toDir) {
+    if (posixDir(rel) === toDir) return { ok: true, pasted: false };
+    const moved = await deps.move(session, { op: "move", root, rel, toDir });
     if (moved.error) return moved;
-    clipboard.drop();
     return { ok: true, pasted: true, rel: moved.rel, kept: [] };
   }
 
   async function paste(session, { root, toDir }) {
     const held = clipboard.take();
     if (!held) return { error: "NotFound" };
-    if (held.mode === "cut" && held.rootId === root) return moveWithin(session, held, toDir);
     const from = { root: held.rootId, rel: held.rel, identity: held.identity };
-    const answer = await transfer(session, { from, to: { root, toDir }, mode: held.mode });
+    const answer = held.mode === "cut" && held.rootId === root
+      ? await moveWithin(session, from, toDir)
+      : await transfer(session, { from, to: { root, toDir }, mode: held.mode });
     if (held.mode === "cut" && answer.pasted && clipboard.take() === held) clipboard.drop();
     return answer;
   }
@@ -166,9 +170,46 @@ export function createTransfers(deps) {
     return transfer(session, { from: { root, rel }, to: { root, toDir: posixDir(rel) }, mode: "copy" });
   }
 
+  // MW69: what the source frame drags is named here, under its nonce; the identity is taken now and
+  // read at the drop, so the token is held before the drop can ask for it.
+  async function dragBegin(session, { nonce, root, rel }) {
+    if (typeof rel !== "string" || rel === "" || !isFsRel(rel)) return { error: "PermissionDenied" };
+    const identity = Promise.resolve().then(() => identityOf(root, rel)).catch(() => null);
+    if (!drags.begin(nonce, { session: session.id, root, rel, identity })) return { error: "Conflict" };
+    if (await identity) return { ok: true };
+    drags.revoke(nonce, session.id);
+    return { error: "NotFound" };
+  }
+
+  function dragRevoke(session, { token }) {
+    drags.revoke(token, session.id);
+    return { ok: true };
+  }
+
+  // MW70: the drop names the token and where to. One sessions instance serves one window
+  // (desktop-files-host), so a token redeemed here was begun in the same window by construction.
+  async function dropTransfer(session, { token, root, toDir, mode }) {
+    if (mode !== "copy" && mode !== "cut") return { error: "Unsupported" };
+    const held = await drags.redeem(token);
+    const identity = await held?.identity;
+    if (!identity) return { error: "NotFound" };
+    const from = { root: held.root, rel: held.rel, identity };
+    if (mode === "cut" && held.root === root) {
+      const now = await identityOf(held.root, held.rel).catch(() => null);
+      return now === identity ? moveWithin(session, from, toDir) : { error: "Conflict" };
+    }
+    return transfer(session, { from, to: { root, toDir }, mode });
+  }
+
   return {
-    clip, paste, duplicate, transfer,
-    dropSession: (sessionId) => clipboard.dropSession(sessionId),
-    dropRoot: (rootId) => clipboard.dropRoot(rootId),
+    clip, paste, duplicate, transfer, dragBegin, dragRevoke, dropTransfer,
+    dropSession: (sessionId) => {
+      clipboard.dropSession(sessionId);
+      drags.dropSession(sessionId);
+    },
+    dropRoot: (rootId) => {
+      clipboard.dropRoot(rootId);
+      drags.dropRoot(rootId);
+    },
   };
 }
