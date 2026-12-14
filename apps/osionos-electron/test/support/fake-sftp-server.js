@@ -138,10 +138,11 @@ const sftpServerSkipReason = () => (require("node:fs").existsSync(SFTP_SERVER) ?
  * loopback pipes), through a proxy a test can bend: `onRequest(req)` returns nothing to forward,
  * `{ answer }` to answer itself, `{ answer, forward: true }` to forward and swap the server's reply,
  * or `{ replace }` to forward other bytes; `onReply(frame, req)` may return a replacement frame.
+ * `readOnly` starts it with -R, as an `internal-sftp -R` key would.
  */
-function startProxied(createSftpClient, { cwd, allow, onRequest = () => undefined, onReply = () => undefined, limits } = {}) {
+function startProxied(createSftpClient, { cwd, allow, readOnly = false, onRequest = () => undefined, onReply = () => undefined, limits } = {}) {
   const { spawn } = require("node:child_process");
-  const args = allow ? ["-p", allow] : [];
+  const args = [...(allow ? ["-p", allow] : []), ...(readOnly ? ["-R"] : [])];
   const child = spawn(SFTP_SERVER, args, { cwd, env: { PATH: "/usr/bin:/bin", HOME: cwd }, stdio: ["pipe", "pipe", "ignore"] });
   const toClient = new PassThrough();
   const fromClient = new PassThrough();

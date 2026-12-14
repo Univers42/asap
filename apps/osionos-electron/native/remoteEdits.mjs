@@ -1,7 +1,8 @@
 // The edits a files session serves on a machine folder (groot ruling machines-writes MW5, MW6, MW13,
-// MW17, MW18), the machine twin of hostFsEdits: the owner's yes in main's own box, worded with the
-// folder and machine as the page shows them, turns a folder's edits on; no box is shown for a folder
-// the link's server cannot write safely, and a save or new folder reads the grant again at commit.
+// MW17, MW18, MW35-MW39), the machine twin of hostFsEdits: a folder takes edits unless its record is
+// read-only; Make read-only needs no box, and only the owner's yes in main's own box turns edits back
+// on. No box is shown for a folder the link's server cannot write safely, and a save or new folder
+// reads the grant again at commit.
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { GateRefusal } from "./hostFsLimits.mjs";
 import { createKeyedQueue, saveMode, sensitivePattern } from "./hostFsWrites.mjs";
@@ -64,7 +65,7 @@ export function createMachineEdits(deps) {
   const trust = createLinkTrust();
   const oneSavePerFile = createKeyedQueue();
   const machineOf = (record) => systems.find(record.machine)?.label ?? "";
-  const granted = (record) => store.find(record.id)?.allowEdits === true;
+  const granted = (record) => store.find(record.id)?.readOnly !== true;
 
   // Runs `work(client, uid)` inside the folder's link once the link is proven and the grant read
   // again (LF34); resolves the wire answer, a named refusal unwrapped.
@@ -94,6 +95,25 @@ export function createMachineEdits(deps) {
       if (error instanceof GateRefusal) throw error;
       return { error: fsFail(error).wireCode };
     }
+  }
+
+  // MW37: what a folder about to be shown would be refused at its first save, checked fresh; null
+  // when the server writes it safely. No record exists yet, so the gate holds no folder.
+  async function grantRefusal(session, { machine, path }) {
+    const answer = unwrapped(await enqueue(session, () => gate(machine, (client) => outcome(async () => {
+      await trust.prepared({ id: null, machine, path }, client, { fresh: true });
+      return {};
+    })), direct));
+    return answer.error ? answer : null;
+  }
+
+  // MW38: no box; a save staged before it reads the grant again at commit and is refused.
+  async function makeReadOnly(session, record) {
+    return enqueue(session, async () => {
+      if (!(await store.setAllowEdits(record.id, false))) throw fsFail("NotFound");
+      broadcast({ op: "roots" });
+      return { allowEdits: false };
+    }, direct);
   }
 
   // Once per session for each (folder, pattern), as on this computer (LF37, MW17); a new folder is
@@ -149,5 +169,5 @@ export function createMachineEdits(deps) {
 
   const entries = createEntryEdits({ granted, committed, sensitiveRefusal });
   const deletes = createDeleteEdits({ granted, committed, machineOf, inOneBox, confirmDelete: deps.confirmDelete });
-  return { allowEdits, write, mkdir, ...entries, ...deletes, forget: trust.forget };
+  return { allowEdits, makeReadOnly, grantRefusal, write, mkdir, ...entries, ...deletes, forget: trust.forget };
 }

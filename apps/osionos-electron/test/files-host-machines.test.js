@@ -62,7 +62,7 @@ describe("the files host serves a machine's folders when it has a registry", () 
     assert.deepEqual(roots.body.roots.map((root) => root.label), ["~/notes"]);
   });
 
-  it("MW18 asks main's own Allow edits box, worded with the folder and machine, then reports the grant", { skip: sftpServerSkipReason() ?? false }, async (t) => {
+  it("MW37-MW39: a folder on OpenSSH's sftp-server is shown with edits on, Make read-only needs no box, and Allow edits asks main's own box", { skip: sftpServerSkipReason() ?? false }, async (t) => {
     const { createSftpClient } = await import(pathToFileURL(path.join(__dirname, "..", "native", "sftpClient.mjs")).href);
     const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "files-host-edits-")));
     const served = startProxied(createSftpClient, { cwd: base });
@@ -75,6 +75,9 @@ describe("the files host serves a machine's folders when it has a registry", () 
     const { answer, boxes } = await host(t, { registry: fakeRegistry(new Map([[MACHINE, link]])) });
     const { body: { session } } = await answer({ op: "hello", machine: MACHINE });
     const { body: { root: { id: root } } } = await answer({ op: "addRoot", session, rel: "notes" });
+    assert.deepEqual((await answer({ op: "roots", session })).body.roots.map((shown) => shown.allowEdits), [true]);
+    assert.deepEqual(await answer({ op: "makeReadOnly", session, root }), { status: 200, body: { ok: true, allowEdits: false } });
+    assert.equal(boxes.length, 1, "only the Show box");
     assert.deepEqual(await answer({ op: "allowEdits", session, root }), { status: 200, body: { ok: true, allowEdits: true } });
     assert.deepEqual(boxes.slice(1).map(({ buttons, message, defaultId, cancelId }) => ({ buttons, message, defaultId, cancelId })), [{
       buttons: ["Cancel", "Allow edits"], message: "Allow edits in “~/notes” on “build box”?", defaultId: 0, cancelId: 0,
