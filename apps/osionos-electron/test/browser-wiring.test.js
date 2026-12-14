@@ -141,3 +141,20 @@ describe("browsing history wiring (ADR 0114 LS14)", () => {
     assert.equal(listeners.get("history:visit").length, 0);
   });
 });
+
+describe("web suggestion wiring (ADR 0114 LS17, LS18)", () => {
+  it("the preload has no suggestions without the web tab (a remote profile), or on another origin", () => {
+    assert.equal(runPreload({ argv: [], origin: "app://osionos" }).api.webSuggest, undefined);
+    assert.equal(runPreload({ argv: ["--osionos-web-tab"], origin: "http://127.0.0.1:4000" }).api.webSuggest, undefined);
+  });
+
+  it("query sends an engine id, the text and a query id, never a URL; cancel sends", async () => {
+    const { api, calls } = runPreload({ argv: ["--osionos-web-tab"], origin: "app://osionos" });
+    assert.deepEqual(Object.keys(api.webSuggest).sort(), ["cancel", "query"]);
+    await api.webSuggest.query("duckduckgo", "rust bor", 3);
+    api.webSuggest.cancel();
+    assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+      ["invoke", "suggest:query", { engineId: "duckduckgo", text: "rust bor", queryId: 3 }], ["send", "suggest:cancel"],
+    ]);
+  });
+});

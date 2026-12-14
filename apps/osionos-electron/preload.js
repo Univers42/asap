@@ -87,6 +87,11 @@ const browsingHistoryApi = () => ({
   user: (id) => ipcRenderer.invoke("history:user", id),
   forget: (id) => ipcRenderer.invoke("history:forget", id),
 });
+// ADR 0114 LS17: the renderer names an engine and sends the text; main owns every URL.
+const webSuggestApi = () => ({
+  query: (engineId, text, queryId) => ipcRenderer.invoke("suggest:query", { engineId, text, queryId }),
+  cancel: () => ipcRenderer.send("suggest:cancel"),
+});
 
 // The see-through window (macOS): main alone holds the mode, so <html>'s data-window-glass only
 // mirrors main's answer, at load and after a change main applied; the page never decides it.
@@ -125,5 +130,5 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   // Places the terminal view over the panel, or asks main to show it; main decides (ADR 0097). No shell API comes with it.
   ...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show"), themeTerminal: (theme) => ipcRenderer.send("terminal:theme", theme) } : {}),
   ...(localFolders ? { localFolders: true } : {}),
-  ...(webTabAllowed ? { browser: browserApi(), browsingHistory: browsingHistoryApi() } : {}),
+  ...(webTabAllowed ? { browser: browserApi(), browsingHistory: browsingHistoryApi(), webSuggest: webSuggestApi() } : {}),
 });

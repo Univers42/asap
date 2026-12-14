@@ -290,10 +290,10 @@ function registerBrowserIpc(ipcMain, tabs, allowed) {
   ipcMain.on("browser:close", (event, tabId) => { if (allowed(event)) tabs.close(tabId); });
 }
 
-// The web tab (ADR 0111): views in their own partition with their own guards, so the app's
-// guards return early for them (BD6, SB1). Main's one call; null when the gate is shut.
+// The web tab (ADR 0111) and its suggestions (ADR 0114 LS18): main's one call; null when the gate is shut (BD6, SB1).
 function startWebTab({ edition, remote, noSandbox, ipcMain, allowed, historyDir, profile, ...electron }) {
   if (!webTabFor(edition, { remote, noSandbox })) return null;
+  require("./desktop-web-suggest-ipc").startWebSuggest({ ipcMain, allowed });
   const tabs = createBrowserTabs({ ...electron, history: require("./desktop-browsing-history-ipc").startBrowsingHistory({ ipcMain, allowed, historyDir, profile, ...electron }) });
   registerBrowserIpc(ipcMain, tabs, allowed);
   return tabs;
