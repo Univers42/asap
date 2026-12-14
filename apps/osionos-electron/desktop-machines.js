@@ -78,15 +78,13 @@ function checkFits(records, pin = null) {
   if (twin) refuse(409, `The machine "${twin.label}" already has this host key.`, { error: "system_exists" });
 }
 
-function keyQuestion(label, keys, answered) {
-  const strongest = keys[0];
-  const others = new Set(keys.map(grammar.keyLineType)).size - 1;
-  return { label, type: grammar.keyLineType(strongest), fingerprint: grammar.keyFingerprint(strongest), others, routes: answered.map(({ name }) => name) };
+function keyQuestion(label, pin, answered) {
+  return { label, type: grammar.keyLineType(pin), fingerprint: grammar.keyFingerprint(pin), routes: answered.map(({ name }) => name) };
 }
 
 /**
  * The add flow for a validated ssh system. `machine`: confirmRoutes({label, routes}) and
- * confirmKey({label, type, fingerprint, others, routes}) resolve true for yes; scanKeys is
+ * confirmKey({label, type, fingerprint, routes}) resolve true for yes; scanKeys is
  * native/hostKeyScan.mjs's scanHostKeys; inOneBox is the shared box limiter. Every default says no.
  */
 function createMachineAdd({ records, save, machine = {} }) {
@@ -109,7 +107,7 @@ function createMachineAdd({ records, save, machine = {} }) {
     const keys = agreedKeys(answered);
     const pin = pinnable(keys);
     checkFits(records(), pin);
-    await ask(confirmKey, keyQuestion(label, keys, answered));
+    await ask(confirmKey, keyQuestion(label, pin, answered));
     // From the re-read to the write, synchronous: a second add cannot slip in between.
     const current = records();
     checkFits(current, pin);

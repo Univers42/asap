@@ -120,6 +120,14 @@ test("MS42: a three-type scan pins one line, the ed25519 key, and HostKeyAlgorit
   assert.equal(hostKeyAlgorithms(machines.find(added.id).ssh.hostKeys), "ssh-ed25519");
 });
 
+test("MS45: box 2 is asked about the pinned key only: label, type, fingerprint, routes", async (t) => {
+  const questions = [];
+  const confirmKey = async (question) => { questions.push(question); return true; };
+  await store(fresh(t), { confirmRoutes: yes, confirmKey, scanKeys: keys(EC, RSA2048, ED) }).add(request());
+  assert.deepEqual(Object.keys(questions[0]).sort(), ["fingerprint", "label", "routes", "type"]);
+  assert.equal(questions[0].type, "ssh-ed25519");
+});
+
 test("MS42: a scan without ed25519 pins the ecdsa line; an rsa-only one of 2048 bits pins the rsa line", async (t) => {
   const { hostKeyAlgorithms } = await import("../native/sshArgv.mjs");
   const ecdsa = await store(fresh(t), { confirmRoutes: yes, confirmKey: yes, scanKeys: keys(RSA2048, EC) }).add(request());

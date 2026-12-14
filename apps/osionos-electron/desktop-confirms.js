@@ -33,11 +33,12 @@ function createConfirms({ dialog, window = () => null }) {
       message: `Add the machine "${label}"?`,
       detail: ["ASAP will ask each route for the machine's host key, then show it to you:", ...routes.map(routeLine)].join("\n"),
     }),
-    // Box 2 (MS15): the owner compares this fingerprint with the machine's own before ASAP pins it.
-    confirmKey: ({ label, type, fingerprint, others, routes }) => yes(dialog, onWindow, {
+    // Box 2 (MS15, MS45): the owner compares this fingerprint with the machine's own before ASAP pins
+    // it. The one key pinned is the only key named: a count of others read as if they were trusted too.
+    confirmKey: ({ label, type, fingerprint, routes }) => yes(dialog, onWindow, {
       type: "question", buttons: ["Trust and add", "Cancel"], defaultId: 1, cancelId: 1, title: "Trust a machine's key",
       message: `Trust this key for the machine "${label}"?`,
-      detail: [fingerprint, others ? `${type} +${others} other key types` : type, `Answered on: ${routes.join(", ")}`,
+      detail: [fingerprint, type, `Answered on: ${routes.join(", ")}`,
         `Compare with \`ssh-keygen -lf /etc/ssh/ssh_host_${keyFile(type)}_key.pub\` on that machine.`].join("\n"),
     }),
   };
