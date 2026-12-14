@@ -128,3 +128,23 @@ Liquid Glass becomes a lit glass scene, and any theme can wear it.
   right; a shadow cast over them turns both false. With the OS forced to the opposite colour
   scheme the frames keep the app's scheme, and the card shows through the tree frame with no
   opaque block. Not run on a Mac test copy; the disk-saves smoke was not run.
+
+## Amendment: thinner chrome, the bottom panel (2026-12-14, osionos `1ef40b0b5`, ASAP Local 0.6.35)
+
+On 0.6.33 the owner saw "just a beautiful background", then asked: "all panels should be liquid
+glass when liquid glass is on.. the search bar too. there should be some transparency you know
+with a color".
+
+- The chrome tint goes from 55 % / 52 % to 30 % light / 35 % dark. Secondary text on glass is
+  lifted 45 % (muted) and 70 % (subtle) towards the primary; that lift is what allows the thin
+  tint. Sweeping tint against lift over every palette and shipped theme, these are the least
+  tints that keep 4.5:1 (worst 4.59 light, 4.54 dark). At 0 % the lights alone leave secondary
+  text at 3.9:1, so thinner needs weaker lights, not more lift.
+- The bottom panel's header turns to glass over the theme's own code header colour, with its
+  secondary code text lifted the same way. The terminal keeps its code ground from 2.25rem down
+  (G-6 holds: the code ground is never mixed with transparent).
+- Unchanged: no blur on chrome, no outer shadow, the reading ground opaque. A lower alpha on the
+  same grounds changes neither scroll cost nor the frames' `isVisible` (filesFrameVisibility
+  passes). The cost is hierarchy: muted and subtle text sit closer to the primary on glass.
+- Evidence: canvas-all 8228/8228; 117 e2e at 3 workers; on beta the card reads
+  `color(srgb 1 1 1 / 0.3)` light and `/ 0.35` dark.
