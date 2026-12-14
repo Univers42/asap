@@ -25,6 +25,7 @@ function fakeLink(tree) {
   const link = { runs: 0, status: "ready", client: fakeClient(tree) };
   link.state = () => ({ state: link.status, route: null });
   link.run = async (task) => { link.runs += 1; return task(link.client); };
+  link.runLong = async (task) => { link.runs += 1; return task(link.client, { step: (work) => work, now: () => 0 }); };
   return link;
 }
 

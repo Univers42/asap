@@ -1,8 +1,8 @@
 "use strict";
 // A machine session's files API over real OpenSSH and a private loopback sshd: a root swapped for
 // a symlink after it was added stays refused across a real reconnect and then shows missing
-// (MS21), and a watch sees a file created on the machine (MS24). host-fs-machines.test.js covers
-// the same flows over an in-memory client.
+// (MS21), a watch sees a file created on the machine (MS24), and a PDF opens in the web tab (BF13).
+// host-fs-machines.test.js and machine-open.test.js cover the same flows over fakes.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -99,4 +99,18 @@ test("MS24: a watch on a machine folder announces a file created there", SKIP, a
   changed = changed.map(({ watch: id, names }) => ({ id, names }));
   assert.deepEqual(changed, [{ id: watch, names: ["new.md"] }]);
   assert.deepEqual((await w.answer({ op: "unwatch", session: w.session, watch })).body, { ok: true });
+});
+
+test("BF13: a PDF on the machine opens in the web tab from one read over real OpenSSH", SKIP, async (t) => {
+  const { createPreviewRegistry, tokenOf } = require("../desktop-browser-preview.js");
+  const previews = createPreviewRegistry();
+  defer(t, () => previews.killAll());
+  const w = await machineWorld(t, { host: { previewBuffer: previews.reserve } });
+  const doc = Buffer.alloc(3 << 20, 0x20);
+  doc.write("%PDF-1.7\n");
+  fs.writeFileSync(path.join(w.root, "doc.pdf"), doc);
+  const opened = (await w.answer({ op: "open", session: w.session, root: w.id, rel: "doc.pdf" })).body;
+  assert.equal(opened.viewer, "browser");
+  assert.ok(previews.entryOf(tokenOf(opened.url)).buffer.equals(doc));
+  assert.equal(w.link.state().state, "ready");
 });

@@ -82,7 +82,7 @@ export function createFsSessions({
   const broadcast = (message) => { for (const session of sessions.values()) push(session, message); };
   const spaces = createWorkspaceOps({ roots, workspaces, confirmWorkspace, inOneBox, broadcast });
   const { allowEdits, makeReadOnly, sensitiveRefusal, editable, write, inTurnFile } = createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue });
-  const remote = machines?.({ inOneBox, broadcast, enqueue, copyText: host?.copyText ?? null }) ?? null;
+  const remote = machines?.({ inOneBox, broadcast, enqueue, copyText: host?.copyText ?? null, previewBuffer: host?.previewBuffer ?? null }) ?? null;
   const folders = createFolderOps({
     platform, ops, editable, sensitiveRefusal, enqueue,
     claimedDirs: () => roots.claimedDirs(), isWorkspaceRoot: (rootId) => Boolean(workspaces?.forRoot(rootId)),
