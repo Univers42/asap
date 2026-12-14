@@ -14,6 +14,7 @@ import { sleep } from "./smoke-cdp.mjs";
 import { clipboardText, clipboardWrite } from "./files-clipboard.mjs";
 import { evaluator } from "./terminal-view-check.mjs";
 import { DISK, DISK_ROOT } from "./files-disk-fixture.mjs";
+import { stepsUnsaved } from "./files-steps-unsaved.mjs";
 
 const IFRAME = `document.querySelector('section[aria-label="This computer"] iframe')`;
 const FILE = DISK.linkTarget;
@@ -32,7 +33,7 @@ const MENU_ITEMS = `(() => {
 })()`;
 const menuLabels = `${MENU_ITEMS}.map((n) => n.querySelector(".action-label")?.textContent.trim()).filter(Boolean)`;
 const menuEntry = (label) => `${MENU_ITEMS}.find((n) => n.querySelector(".action-label")?.textContent.trim() === ${JSON.stringify(label)})`;
-const paneFrames = `[...document.querySelectorAll("iframe")].filter((f) => f.src.startsWith("app://files/") && !f.closest("aside") && !f.closest("section")).length`;
+const paneFrames = `[...document.querySelectorAll("iframe")].filter((f) => f.src.startsWith("app://files/") && !f.closest("aside") && !f.closest("section") && f.closest("[data-tab-visible]")).length`;
 const tabOf = (name) => `[...document.querySelectorAll("[data-tab-id]")].find((t) => t.getAttribute("title") === ${JSON.stringify(name)})`;
 const tabItem = (label) => `[...document.querySelectorAll('[aria-label="Tab actions"] [role=menuitem]')].find((n) => n.textContent.trim() === ${JSON.stringify(label)})`;
 
@@ -67,16 +68,19 @@ async function editorBodyCopiesPath(ctx) {
     for (const frame of await ctx.fr.live()) if (frame.id !== ctx.tree.id && await ctx.fr.evaluate(frame, `Boolean(document.querySelector(".monaco-editor .view-lines"))`).catch(() => false)) return frame;
     return null;
   }, Boolean, 15_000);
-  const centre = editor && await ctx.p.evaluate(`(() => { const r = (${paneIframe})?.getBoundingClientRect(); return r && r.width ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`);
-  if (centre) await ctx.p.clickAt(centre.x, centre.y, 1, "right");
+  // As a user does after the terminal step held focus: a left click into the text, then the
+  // right-click. Pressed on the editor's own lines, as the unsaved step types into them.
+  const lines = `document.querySelector(".monaco-editor .view-lines")`;
+  const centre = editor && await ctx.fr.press(editor, paneIframe, lines) && await ctx.fr.rightPress(editor, paneIframe, lines);
   const frame = centre ? await frameWithMenu(ctx) : null;
   const labels = frame ? await ctx.fr.evaluate(frame, menuLabels) : [];
   await ctx.p.shot("file-editor-body-menu");
   ctx.info("file-editor-menu-monaco-defaults", `shown ${JSON.stringify(MONACO_DEFAULTS.filter((l) => labels.includes(l)))}, not shown ${JSON.stringify(MONACO_DEFAULTS.filter((l) => !labels.includes(l)))}; all ${JSON.stringify(labels)}`);
   const chosen = frame ? await ctx.fr.press(frame, paneIframe, menuEntry("Copy Path")) : false;
+  const hit = chosen || !centre ? null : await ctx.p.evaluate(`(() => { const n = document.elementFromPoint(${centre.x}, ${centre.y}); return n ? n.tagName + " pane=" + (n === ${paneIframe}) + " visible=" + Boolean(n.closest("[data-tab-visible]")) + " src=" + n.getAttribute("src") : null; })()`);
   if (!chosen) await ctx.p.key("Escape");
   const got = chosen ? await clipboardBecomes(ctx, want) : null;
-  ctx.say("file-editor-menu-copy-path", Boolean(marker) && Boolean(chosen) && got === want, `editor ${editor ? "drawn" : "not drawn in 15 s"}, menu ${frame ? "opened" : "not seen"}, chosen ${Boolean(chosen)}, clipboard ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+  ctx.say("file-editor-menu-copy-path", Boolean(marker) && Boolean(chosen) && got === want, `editor ${editor ? "drawn" : "not drawn in 15 s"}, pressed at ${JSON.stringify(centre)} on ${hit}, menu ${frame ? "opened" : "not seen"}, chosen ${Boolean(chosen)}, clipboard ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
 }
 
 async function tabMenuCopiesPath(ctx) {
@@ -139,8 +143,11 @@ export async function stepsMenus(ctx, term) {
   const open = await openFile(ctx);
   ctx.say("file-opens-in-a-tab", open, `${FILE} ${open ? "opened" : "has no tab"}`);
   if (open) {
-    await editorBodyCopiesPath(ctx);
+    // WHY: the tab's press first: after the terminal view held the keyboard, the page's first
+    // synthetic press into a frame went nowhere (every merged-head smoke run until this order).
     await tabMenuCopiesPath(ctx);
+    await editorBodyCopiesPath(ctx);
+    await stepsUnsaved(ctx);
   }
   await explorerOpensToTheSide(ctx);
 }
