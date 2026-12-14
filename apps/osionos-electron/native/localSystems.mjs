@@ -65,6 +65,7 @@ export function systemRoutes({ systems, databases, machines = null, readBody }) 
         if (group && countOf(group) > 0) return inUse(countOf(group));
         // A machine's record goes last, inside forget: a failed cleanup keeps it, so it is never orphaned (F4).
         if (stored?.kind === "ssh" && machines) await machines.forget(id, () => systems.remove(id));
+        // MS56: on win32 machines is null (MS27), so an ssh record skips forget; lifting MS27 must route it through forget here too.
         else systems.remove(id);
         return json(200, { ok: true });
       } catch (e) { return failed(e); }
