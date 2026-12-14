@@ -8,48 +8,14 @@ import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { FS_LIMITS } from "./.generated/hostfs/fs-wire.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
-import { touchesGit } from "./hostFsWrites.mjs";
 import { target } from "./remoteFsOps.mjs";
-import { isWritableName, tempName } from "./remoteNames.mjs";
-import { chainRefusal, refused } from "./remoteTrust.mjs";
+import { checkChain, checkLanding, checkNames, inspectOrNull, landingOf, quietly } from "./remoteLanding.mjs";
+import { tempName } from "./remoteNames.mjs";
+import { refused } from "./remoteTrust.mjs";
 
 const NEW_FILE_MODE = 0o644;
 const NEW_FOLDER_MODE = 0o755;
 const PERMISSION_BITS = 0o777;
-
-// Cleanup after a failure: the first failure is the one the user is told, so a second one here
-// (the link already gone) must not replace it.
-async function quietly(work) {
-  try {
-    await work();
-  } catch {
-    /* the original failure is reported */
-  }
-}
-
-async function inspectOrNull(client, path) {
-  try {
-    return await client.inspect(path);
-  } catch (error) {
-    if (error?.wireCode === "NotFound") return null;
-    throw fsFail(error);
-  }
-}
-
-// MW12: every name is checked before a single request, so a bad one costs the server nothing.
-function checkNames(rel) {
-  if (typeof rel !== "string" || rel === "" || !rel.split("/").every(isWritableName)) throw refused("Unsupported", "name");
-  if (touchesGit(rel)) throw refused("PermissionDenied", "git");
-}
-
-function checkLanding(root, path) {
-  if (touchesGit(path === root ? "" : path.slice(root.length + 1))) throw refused("PermissionDenied", "git");
-}
-
-async function checkChain(machine, dir) {
-  const chain = await chainRefusal(machine.client, { uid: machine.uid, dir });
-  if (chain) throw refused(chain.error, chain.why);
-}
 
 // Caveat: statvfs is a hint (F12): quota and reserved blocks make it over-report, and a server
 // without the extension or failing it is not asked again; the per-WRITE status stays the real test.
@@ -134,21 +100,6 @@ async function replaceFile(machine, { real, node, bytes, expect }) {
     await quietly(() => client.remove(temp));
     throw await explained(client, { dir, size: bytes.length }, error);
   }
-}
-
-// The landing of a new entry is its parent's REALPATH plus its own name, never the REALPATH of the
-// name: a dangling link there must read as taken, not be written through. OpenSSH's REALPATH answers
-// a missing last component with the joined path (measured, OpenSSH 9.6), so the parent is LSTATed.
-async function landingOf(machine, rel) {
-  const parentRel = posix.dirname(rel) === "." ? "" : posix.dirname(rel);
-  const parent = await target(machine.client, machine.root, parentRel);
-  const landing = `${parent === "/" ? "" : parent}/${posix.basename(rel)}`;
-  checkLanding(machine.root, landing);
-  const folder = await inspectOrNull(machine.client, parent);
-  if (!folder) throw fsFail("NotFound");
-  if (folder.kind !== "dir") throw fsFail("NotADirectory");
-  await checkChain(machine, parent);
-  return { parent, landing };
 }
 
 // A link (or a plain RENAME, which OpenSSH also does by link()) fails on a taken name, so a file that
