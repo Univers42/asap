@@ -159,7 +159,9 @@ describe("the desktop tree opens no path (WB6)", () => {
     });
   }
 
-  it("has no shell.openPath, and openExternal only at main.js's two link handlers", () => {
+  // ADR 0111: the web tab's "open in system browser" is the third, and opens only the tab's own
+  // http(s) URL after isBrowsableUrl, the same kind of target as main.js's link handlers.
+  it("has no shell.openPath, and openExternal only at main.js's two link handlers and the web tab's one", () => {
     const hits = [];
     for (const file of sources(root)) {
       fs.readFileSync(file, "utf8").split("\n").forEach((line, index) => {
@@ -169,6 +171,8 @@ describe("the desktop tree opens no path (WB6)", () => {
     }
     const external = hits.filter((hit) => hit.startsWith("openExternal main.js:"));
     assert.equal(external.length, 2, hits.join("\n"));
-    assert.deepEqual(hits.filter((hit) => !external.includes(hit)), []);
+    const webTab = hits.filter((hit) => hit.startsWith("openExternal desktop-browser.js:"));
+    assert.equal(webTab.length, 1, hits.join("\n"));
+    assert.deepEqual(hits.filter((hit) => !external.includes(hit) && !webTab.includes(hit)), []);
   });
 });
