@@ -9,9 +9,9 @@ import { childEnv } from "./routerChild.mjs";
 // MS50: the first and the last 4 KiB are kept, because ssh prints the line that decides last, after
 // whatever banner the server sent. Caveat: the middle of a longer stderr is dropped; a deciding
 // line followed by more than 4 KiB of other text is not seen and the attempt reads as offline,
-// which retries instead of refusing. A server can send that much text before key exchange too, as
-// a disconnect reason (30 KB printed whole, probed on 9.6), but that line starts the stderr and
-// stays in the head.
+// which retries instead of refusing. Before key exchange a server can send only a disconnect
+// reason, and ssh 9.6 prints it cut short (a 30 000-character reason came out as one 449-character
+// line, 491 bytes of stderr in all, probed 2026-12-14), so it always fits in the head.
 export const STDERR_CAP = 8192;
 const STDERR_HALF = STDERR_CAP / 2;
 // Caveat: a child that ignores stdin EOF and SIGTERM holds its stop for the full 2 s. One whose
