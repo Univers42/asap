@@ -1,0 +1,75 @@
+// What the Problems smokes (files-steps-problems.mjs, files-steps-park.mjs) read off the packaged
+// files edition: the status bar's count, the dock's rows, a file opened from the tree, the language
+// workers each files frame started, and the package's PSS after a GC and a 5 s settle.
+// Caveat: a worker is seen through Target.setAutoAttach on each files frame this driver attached; a
+// frame that came and went between two polls is never seen, and a worker counts as alive until its
+// frame reports it detached, so a closed frame's workers stay "alive" (count live frames only).
+import { report } from "./smoke-cdp.mjs";
+import { FILES_PAGE, treeRow } from "./machines-frames.mjs";
+
+const IFRAME = `document.querySelector('section[aria-label="This computer"] iframe')`;
+const rowOf = (name) => `${treeRow(name)}?.querySelector("div")`;
+const showsFile = (name) => `Boolean(document.querySelector(".monaco-editor") && document.querySelector(${JSON.stringify(`span[title="${name}"]`)}))`;
+export const chip = (count) => `document.querySelector(${JSON.stringify(`button[aria-label="${count} problems"]`)})`;
+// Every pane's active tab: the menus steps leave an Open to the Side pane in front of this one.
+export const activeTab = `[...document.querySelectorAll("[data-tab-id][data-active]")].map((t) => t.getAttribute("title")).join(" | ") || null`;
+// A Problems row: a button whose last span reads "line:col" (IdeProblemsPanel).
+export const problemRow = `[...document.querySelectorAll("button[title]")].find((b) => /^\\d+:\\d+$/.test(b.lastElementChild?.textContent.trim() ?? ""))`;
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const settle = () => sleep(5000);
+
+// The smoke's own method (report(): Pss summed from /proc/*/smaps_rollup); the table goes to the log.
+export function pss(label) {
+  const table = report(label);
+  console.log(table);
+  return Number(/PACKAGE TOTAL\s+PSS\s+([\d.]+)/.exec(table)?.[1] || Infinity);
+}
+// A budget reading: garbage collected in the page and every files frame first, then the 5 s settle.
+// Without it the same ten TS tabs read 832 and 891 MiB on two runs, the difference being garbage
+// the next GC returns (the tree-only baseline moved 658 → 707 MiB with them, 2026-12-14).
+// Caveat: a forced GC reads below what a user's idle app holds until V8 collects on its own.
+export async function collected(ctx, label) {
+  await ctx.c.send("HeapProfiler.collectGarbage");
+  for (const frame of await ctx.fr.live()) await frame.session.send("HeapProfiler.collectGarbage").catch(() => undefined);
+  await settle();
+  return pss(label);
+}
+
+// Each files frame reports the workers it starts (and has started) as Target.attachedToTarget.
+export async function watchWorkers(frames) {
+  for (const frame of frames) {
+    const params = { autoAttach: true, waitForDebuggerOnStart: false };
+    await frame.session.send("Target.setAutoAttach", { ...params, flatten: true }).catch(() => frame.session.send("Target.setAutoAttach", { ...params, flatten: false }));
+  }
+}
+// One entry per worker session: setAutoAttach is sent again after each open, so a worker already
+// attached is not counted twice if the frame reports it again.
+function attachedIn(events) {
+  const sessions = new Map();
+  for (const e of events) {
+    if (e.method === "Target.attachedToTarget" && /worker/.test(e.params?.targetInfo?.type ?? "")) sessions.set(e.params.sessionId, e.params.targetInfo.url);
+  }
+  return sessions;
+}
+export const workers = (fr) => [...attachedIn(fr.events()).values()];
+// The disk steps leave save-me.txt open, so Monaco's own editor worker may run; a language worker
+// (json, ts, css, html) is the one WB20 keeps off until a file of that language opens.
+export const languageWorkers = (fr) => workers(fr).filter((url) => !/editor\.worker/.test(url));
+// The `kind` workers (a url pattern) one frame started, and those it has not seen detach.
+export const startedIn = (frame, kind) => [...attachedIn(frame.session.events).values()].filter((url) => kind.test(url)).length;
+export function aliveIn(frame, kind) {
+  const gone = new Set(frame.session.events.filter((e) => e.method === "Target.detachedFromTarget").map((e) => e.params?.sessionId));
+  return [...attachedIn(frame.session.events)].filter(([id, url]) => kind.test(url) && !gone.has(id)).length;
+}
+export const paneFrames = async (ctx) => (await ctx.fr.live()).filter((frame) => frame.id !== ctx.tree.id);
+export const aliveInPanes = async (ctx, kind) => (await paneFrames(ctx)).reduce((sum, frame) => sum + aliveIn(frame, kind), 0);
+
+// A press on the tree row, then the pane frame drawing `name`; ms from the press, or null.
+export async function openFile(ctx, name) {
+  const { fr, tree } = ctx;
+  const started = Date.now();
+  const pressed = await fr.press(tree, IFRAME, rowOf(name));
+  const pane = pressed && await fr.find((u, f) => u.startsWith(FILES_PAGE) && f.id !== tree.id, showsFile(name), 20_000);
+  if (pane) await watchWorkers(await fr.live());
+  return { pane, ms: pane ? Date.now() - started : null, started };
+}

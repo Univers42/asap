@@ -41,7 +41,9 @@
   - The typed-cd path is retired.
 - **U2: PwC** (WB17–WB23).
   - One worker router, no network, and the 2307/2792 suppression carries a Caveat.
-  - Memory is measured against 513 MiB.
+  - Memory is measured against amendment 1's WB51, as package PSS after a GC and a 5 s settle:
+    tree only ≤ 720 MiB, one TS tab shown ≤ 850, ten TS tabs 30 s after the last switch ≤ 920,
+    and ≤ 30 MiB per extra parked file frame. All tabs closed is back within 60 of the tree only.
 - **U3 read: PwC** (WB24–WB32, WB35).
   - Absolute git paths only, never `/usr/bin/git` or `xcrun` on a Mac. CLT is detected with
     `xcode-select -p`. The floor is 2.32.
