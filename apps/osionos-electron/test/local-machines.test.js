@@ -169,6 +169,31 @@ test("a route that answers with another key reaches the page as {route, note} on
   }
 });
 
+test("MS27: on win32 the page API refuses an ssh add before any box or ssh, a stored machine's row carries no state, connect is 404", async (t) => {
+  const asked = [];
+  const ask = (step, answer) => async (input) => { asked.push(step); return answer(input); };
+  const { call: linux, systems, machines, fake, dir } = await rig(t, { confirmRoutes: ask("routes", yes), confirmKey: ask("key", yes), scanKeys: ask("scan", answered(ED)) });
+  const { id } = (await linux("POST", "/api/systems", office)).body.system;
+  await machines.stopAll();
+  const before = fake.calls.length;
+  asked.length = 0;
+  const { createLocalApi } = await native("localApi.mjs");
+  const databases = createDatabases({ file: path.join(dir, "mounts.json"), safeStorage: null, router: () => ({}), confirm: no });
+  const api = createLocalApi({ session, registry: { stores: () => [] }, databases, serve: async () => null, systems, machines, platform: "win32" });
+  const call = async (method, p, body) => {
+    const res = await api(new Request(`app://osionos${p}`, { method, headers: { authorization: "Bearer t", "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }));
+    return { status: res.status, body: await res.json() };
+  };
+  const added = await call("POST", "/api/systems", { ...office, label: "Lab", routes: [{ name: "Lab", host: "10.0.0.9" }] });
+  assert.equal(added.status, 422);
+  assert.deepEqual(systems.records().map((r) => r.id), [id]);
+  assert.deepEqual(await call("POST", `/api/systems/${id}/connect`), { status: 404, body: { error: "not_found" } });
+  const row = (await call("GET", "/api/systems")).body.systems.find((s) => s.id === id);
+  assert.deepEqual(row, { id, label: "Studio", kind: "ssh", databases: 0 });
+  assert.equal(fake.calls.length, before);
+  assert.deepEqual(asked, []);
+});
+
 test("h6Machines is on only with the machine registry wired and off Windows; h6Systems stays", async (t) => {
   const { api, systems, machines } = await rig(t);
   const { createLocalApi } = await native("localApi.mjs");

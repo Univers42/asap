@@ -16,14 +16,14 @@ const keychain = {
 
 const fakeRouter = { url: () => null, key: "k".repeat(64), port: () => null, setMounts: async () => {}, probeMount: async () => ({ ok: true }), stop: async () => {} };
 
-/** `machine` reaches startFilesEdition as is; `before(dataDir)` runs before the edition starts. */
-async function bootMachines(t, machine = {}, { before = () => {} } = {}) {
+/** `machine` and `platform` reach startFilesEdition as is; `before(dataDir)` runs before the edition starts. */
+async function bootMachines(t, machine = {}, { before = () => {}, platform = process.platform } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "asap-machines-edition-"));
   defer(t, () => fs.rmSync(root, { recursive: true, force: true }));
   const userDataDir = path.join(root, "data");
   const dataDir = path.join(userDataDir, "files-edition");
   before(dataDir);
-  const edition = await startFilesEdition({ nativeDir: path.join(__dirname, "..", "..", "native"), userDataDir, documentsDir: path.join(root, "docs"), trash: async () => {}, router: fakeRouter, safeStorage: keychain, machine });
+  const edition = await startFilesEdition({ nativeDir: path.join(__dirname, "..", "..", "native"), userDataDir, documentsDir: path.join(root, "docs"), trash: async () => {}, router: fakeRouter, safeStorage: keychain, machine, platform });
   defer(t, () => edition.stop());
   await edition.openDatabases();
   const send = (method, url, headers, body) => edition.localApi(new Request(`app://osionos${url}`, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }));

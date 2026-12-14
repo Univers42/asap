@@ -108,7 +108,7 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
 
   const lockedRoutes = {
     ...(databases ? databaseRoutes({ databases, serve, readBody: bodyOf, systems: withSystems ? systems : null }) : {}),
-    ...(withSystems ? systemRoutes({ systems, databases, machines, readBody: bodyOf }) : {}),
+    ...(withSystems ? systemRoutes({ systems, databases, machines: withMachines ? machines : null, readBody: bodyOf }) : {}),
   };
   const sealed = {
     ...lockedRoutes,

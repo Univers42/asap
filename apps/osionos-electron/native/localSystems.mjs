@@ -26,7 +26,8 @@ function inUse(count) {
 }
 
 // systems: the store (records, find, add, remove). databases: the attached databases (records).
-// machines: the machine registry, or null. readBody(request): localApi's size-capped JSON reader.
+// machines: the machine registry, or null where machines are off (Windows, MS27): then an ssh add is
+// refused before the store opens a box or runs ssh-keyscan. readBody(request): localApi's size-capped JSON reader.
 export function systemRoutes({ systems, databases, machines = null, readBody }) {
   // A store refusal may name its own error (a machine add's busy, unreachable, routes_disagree,
   // system_exists) and carry route-name details; otherwise the status decides.
@@ -44,6 +45,7 @@ export function systemRoutes({ systems, databases, machines = null, readBody }) 
     },
     "POST /api/systems": async (req) => {
       const body = await readBody(req);
+      if (body?.kind === "ssh" && !machines) return json(422, { error: "system_refused", message: "This ASAP does not add machines over ssh on this computer." });
       try {
         const { id, label, kind } = await systems.add(body);
         // The first connection starts now, in the background (DESIGN §4.2).

@@ -54,6 +54,23 @@ test("both machine boxes reach the owner through startFilesEdition's machine opt
   assert.deepEqual(asked, [["routes", "Studio", ["Office"]], ["key", "Studio", ["Office"]]]);
 });
 
+test("MS27: on win32 the files edition makes no machines: an ssh add opens no box and scans nothing, connect is 404, the frame host gets no registry", async (t) => {
+  const asked = [];
+  const machine = {
+    isFocused: () => true,
+    confirmRoutes: async () => { asked.push("routes"); return true; },
+    confirmKey: async () => { asked.push("key"); return true; },
+    scanKeys: async () => { asked.push("scan"); return []; },
+  };
+  const { edition, call } = await boot(t, machine, { platform: "win32" });
+  assert.equal(edition.machines, null);
+  const answer = await call("POST", "/api/systems", office);
+  assert.equal(answer.status, 422);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(await call("POST", `/api/systems/${ID}/connect`), { status: 404, body: { error: "not_found" } });
+  assert.equal(Object.hasOwn((await call("GET", "/api/capabilities")).body.capabilities, "h6Machines"), false);
+});
+
 function fakeElectron() {
   const app = new EventEmitter();
   app.quits = 0;
