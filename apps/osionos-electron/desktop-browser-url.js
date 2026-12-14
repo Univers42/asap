@@ -114,6 +114,13 @@ function isPrivateAddress(hostOrIp) {
   return false;
 }
 
+// The owner's own network: a private literal, or a name under a suffix no public registry hands out,
+// so a page there is judged by where it is rather than by what its name resolves to.
+function isOwnNetworkHost(hostOrIp) {
+  const host = canonicalHost(hostOrIp);
+  return host !== null && (isPrivateAddress(host) || LOCAL_SUFFIX.test(host));
+}
+
 function isSafeSearchUrl(parsed) {
   return parsed !== null && parsed.protocol === "https:" && parsed.hostname !== "" && parsed.username === ""
     && parsed.password === "" && !isPrivateAddress(parsed.hostname);
@@ -135,4 +142,4 @@ function fillSearchTemplate(template, query) {
   return isSafeSearchUrl(filled) && filled.href.length <= MAX_URL ? filled.href : null;
 }
 
-module.exports = { readAddress, normalizeBrowserUrl, isBrowsableUrl, isPrivateAddress, isSearchTemplate, fillSearchTemplate, MAX_URL };
+module.exports = { readAddress, normalizeBrowserUrl, isBrowsableUrl, isPrivateAddress, isOwnNetworkHost, isSearchTemplate, fillSearchTemplate, MAX_URL };

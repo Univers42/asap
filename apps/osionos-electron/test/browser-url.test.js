@@ -91,3 +91,14 @@ describe("search templates", () => {
     assert.equal(urls.fillSearchTemplate("https://e.com/?q={query}", "a".repeat(2048)), null);
   });
 });
+
+describe("isOwnNetworkHost", () => {
+  it("is a private literal or a name no public registry hands out (BM1, BM2)", () => {
+    for (const host of ["192.168.1.1", "[::1]", "localhost", "nas.lan", "printer.local", "box.home.arpa", "git.internal", "NAS.LAN"]) {
+      assert.equal(urls.isOwnNetworkHost(host), true, host);
+    }
+    for (const host of ["example.com", "8.8.8.8", "lan.example.com", "local", "", null]) {
+      assert.equal(urls.isOwnNetworkHost(host), false, String(host));
+    }
+  });
+});
