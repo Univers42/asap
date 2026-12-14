@@ -99,12 +99,12 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
     assert.deepEqual(await sessions.call(id, "1:1", { op: "read", root: ID_A, rel: "..", offset: 0, length: 1 }), { error: "PermissionDenied" });
   });
 
-  it("refuses a rename where edits are off, deletes whatever the folder allows, and the Connector's own picker ops (LF34)", async () => {
+  it("refuses a rename where edits are off, a delete with no Trash wired, and the Connector's own picker ops (LF34, LF56)", async () => {
     const id = sessions.hello("1:1");
     const rename = { op: "rename", root: ID_A, rel: "src", to: "src2", overwrite: false };
     assert.deepEqual(await sessions.call(id, "1:1", rename), { error: "ReadOnly" });
     roots.edits.add(ID_A);
-    assert.deepEqual(await sessions.call(id, "1:1", { op: "delete", root: ID_A, rel: "src", recursive: true }), { error: "ReadOnly" });
+    assert.deepEqual(await sessions.call(id, "1:1", { op: "delete", root: ID_A, rel: "src", recursive: true }), { error: "Io", why: "no-trash" });
     for (const op of ["pick", "addRoot"]) assert.deepEqual(await sessions.call(id, "1:1", { op }), { error: "Unsupported" });
     assert.ok(fs.existsSync(path.join(dir, "src", "a.md")));
   });

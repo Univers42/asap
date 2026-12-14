@@ -2,13 +2,15 @@
 // The wire already refuses `.`, `..` and empty segments, but resolveEntry turns ".", "a/.." and
 // "./" into the root itself, so main checks again here and never trusts the wire alone (LF49).
 // A move and a rename share the per-root queue and the landing rules; they live in hostFsMoves
-// (LF53, LF65-LF67).
+// (LF53, LF65-LF67). A delete shares the queue and goes to the Trash only; it lives in hostFsDeletes
+// (LF56-LF59, MW3).
 import path from "node:path";
 import { isFsRel } from "./.generated/hostfs/fs-wire.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { GateRefusal } from "./hostFsLimits.mjs";
 import { createKeyedQueue, saveLanding } from "./hostFsWrites.mjs";
 import { createMove, createRename } from "./hostFsMoves.mjs";
+import { createDelete } from "./hostFsDeletes.mjs";
 
 const strictlyInside = (real, entry) => {
   const rel = path.relative(real, entry);
@@ -23,7 +25,8 @@ async function folderLanding(real, rel) {
   return landing;
 }
 
-export function createFolderOps({ platform, ops, editable, sensitiveRefusal, enqueue, claimedDirs, isWorkspaceRoot }) {
+// The delete's box side rides along as `trashing`: { describe, inOneBox, confirmDelete, trash }.
+export function createFolderOps({ platform, ops, editable, sensitiveRefusal, enqueue, claimedDirs, isWorkspaceRoot, trashing }) {
   // LF50: structural ops on one root run one at a time, keyed by the root's realpath.
   const oneStructuralOpPerRoot = createKeyedQueue();
 
@@ -52,5 +55,6 @@ export function createFolderOps({ platform, ops, editable, sensitiveRefusal, enq
     inTurn: oneStructuralOpPerRoot, landing: folderLanding,
   };
 
-  return { mkdir, move: createMove(relocation), rename: createRename(relocation) };
+  const remove = createDelete({ ...relocation, ...trashing });
+  return { mkdir, move: createMove(relocation), rename: createRename(relocation), delete: remove };
 }

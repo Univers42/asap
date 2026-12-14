@@ -121,8 +121,8 @@ describe("New folder in a This computer root (LF49-LF52)", { skip: process.platf
     assert.equal(most, 1);
   });
 
-  it("still refuses deletes whatever the folder allows", async () => {
-    assert.deepEqual(await sessions.call(id, "1:1", { op: "delete", root: ID_A, rel: "src", recursive: true }), { error: "ReadOnly" });
+  it("never deletes without a Trash, whatever the folder allows (LF56)", async () => {
+    assert.deepEqual(await sessions.call(id, "1:1", { op: "delete", root: ID_A, rel: "src", recursive: true }), { error: "Io", why: "no-trash" });
     assert.ok(isDir("src"));
   });
 });
