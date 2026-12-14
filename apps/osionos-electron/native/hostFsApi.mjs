@@ -69,6 +69,12 @@ function readCall(message) {
     const shaped = keysAre(fields, ["root", "rel", "toDir"]) && isRoot(fields.root) && fields.rel !== "" && isFsRel(fields.rel) && isFsRel(fields.toDir);
     return shaped ? { op, session, fields } : null;
   }
+  // ADR 0109: the host actions name an entry, never a path; copyPath says which of its two texts.
+  if (op === "reveal" || op === "openTerminal") return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && isFsRel(fields.rel) ? { op, session, fields } : null;
+  if (op === "copyPath") {
+    const shaped = keysAre(fields, ["root", "rel", "relative"]) && isRoot(fields.root) && isFsRel(fields.rel) && typeof fields.relative === "boolean";
+    return shaped ? { op, session, fields } : null;
+  }
   if (op === "events") return keysAre(fields, ["after"]) && isCursor(fields.after) ? { op, session, fields } : null;
   const checked = readFsRequest(JSON.stringify({ id: 1, op, ...fields }));
   if (!checked) return null;

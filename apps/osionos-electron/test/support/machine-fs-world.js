@@ -43,7 +43,8 @@ function fakeRegistry(links) {
 // hung-read tests (machine-fs-sshd.test.js, machine-fs-deadline.test.js). `edits`, `sensitive` and
 // `remove` answer the machine's Allow edits, sensitive-file and delete boxes (`remove` may be a
 // function of the box, for a test that changes the tree while the box is open); each box asked lands in `boxes`.
-async function setup(t, { confirm = true, limits, link: given, clock = createFakeClock(), edits = true, sensitive = true, remove = true } = {}) {
+// `host` is the host actions' deps (ADR 0109).
+async function setup(t, { confirm = true, limits, link: given, clock = createFakeClock(), edits = true, sensitive = true, remove = true, host = null } = {}) {
   const { createFsApi } = await import(path.join(native, "hostFsApi.mjs"));
   const { createFsSessions } = await import(path.join(native, "hostFsSessions.mjs"));
   const { createMachineFs } = await import(path.join(native, "hostFsMachines.mjs"));
@@ -75,7 +76,7 @@ async function setup(t, { confirm = true, limits, link: given, clock = createFak
     confirmSensitive: async (box) => { boxes.push({ kind: "sensitive", ...box }); return sensitive; },
     confirmDelete: async (box) => { boxes.push({ kind: "delete", ...box }); return typeof remove === "function" ? remove(box) : remove; },
   });
-  const sessions = createFsSessions({ roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true, machines });
+  const sessions = createFsSessions({ roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true, machines, host });
   const api = createFsApi({ sessions, frameOf: () => FRAME, log: () => {} });
   const seen = [];
   const answer = async (body) => {

@@ -19,6 +19,7 @@ import { createFolderOps } from "./hostFsFolders.mjs";
 import { createWorkspaceOps } from "./hostFsWorkspaces.mjs";
 import { createEditOps } from "./hostFsEdits.mjs";
 import { refusalOf } from "./hostFsWhy.mjs";
+import { ACTION_OPS, createHostActions } from "./hostFsActions.mjs";
 import { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
 export { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
@@ -38,6 +39,8 @@ export function createFsSessions({
   // The machines' roots (MS19): `({ inOneBox, broadcast, enqueue }) => dispatcher`, null when this
   // build has no machines. The dispatcher answers every op on a machine root and a scoped session.
   machines = null,
+  // The host actions' deps (ADR 0109): `{ copyText, reveal, openTerminal }`, null when none is served.
+  host = null,
   // The app's one box limiter (MS47), shared with the machine boxes; null: this host's own.
   inOneBox: sharedBoxes = null,
   // LF57's box (true: move to the Trash) and the Trash itself (shell.trashItem); null: no-trash.
@@ -72,7 +75,7 @@ export function createFsSessions({
   const broadcast = (message) => { for (const session of sessions.values()) push(session, message); };
   const spaces = createWorkspaceOps({ roots, workspaces, confirmWorkspace, inOneBox, broadcast });
   const { allowEdits, sensitiveRefusal, editable, write } = createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue });
-  const remote = machines?.({ inOneBox, broadcast, enqueue }) ?? null;
+  const remote = machines?.({ inOneBox, broadcast, enqueue, copyText: host?.copyText ?? null }) ?? null;
   const folders = createFolderOps({
     platform, ops, editable, sensitiveRefusal, enqueue,
     claimedDirs: () => roots.claimedDirs(), isWorkspaceRoot: (rootId) => Boolean(workspaces?.forRoot(rootId)),
@@ -133,6 +136,8 @@ export function createFsSessions({
       }
     }
   }
+
+  const actions = createHostActions({ rootOf, ...host });
 
   const PERFORM = {
     roots: async () => ({ roots: spaces.markWorkspaces(await roots.list()) }),
@@ -217,6 +222,7 @@ export function createFsSessions({
     if (request.op === "move") return folders.move(session, request);
     if (request.op === "rename") return folders.rename(session, request);
     if (request.op === "delete") return folders.delete(session, request);
+    if (ACTION_OPS.has(request.op)) return enqueue(session, () => actions[request.op](request));
     if (CONNECTOR_ONLY.has(request.op) || !Object.hasOwn(PERFORM, request.op)) return { error: "Unsupported" };
     return enqueue(session, () => PERFORM[request.op](session, request));
   }
