@@ -1,9 +1,10 @@
-// The files edition's machines (DESIGN §4.4, ruling machines-ssh MS13, MS17, MS35): one link per
-// stored ssh system, made on first use, so a machine nobody looks at dials nothing. It is the only
+// The files edition's machines (DESIGN §4.4, ruling machines-ssh MS13, MS17, MS35, MS49): one link
+// per stored ssh system, made only by the add, a frame's hello, an op or connect. Reading state never
+// makes one: a machine nobody opened reads idle and dials nothing. It is the only
 // owner of a link's files on disk, and the only place a machine is forgotten.
 import { rmSync } from "node:fs";
 import grammar from "../desktop-ssh-grammar.js";
-import { createMachineLink } from "./machineLink.mjs";
+import { createMachineLink, refusedRecord } from "./machineLink.mjs";
 import { pidFile, reapOrphans } from "./machinePids.mjs";
 import { knownHostsPath } from "./sshArgv.mjs";
 
@@ -37,12 +38,17 @@ export async function createMachineRegistry({ systems, dataDir, createLink = cre
     /** The link made before, or null; never makes one (MS20: a file op on a forgotten machine dials nothing). */
     existing: (id) => links.get(id)?.link ?? null,
 
-    /** {state, route, routes, notes?} with route names only (MS35), or null. */
+    /** {state, route, routes, notes?} with route names only (MS35), or null; never makes a link (MS49). */
     face(id) {
-      const link = registry.link(id);
-      if (!link) return null;
-      const { state, route, notes } = link.state();
-      return { state, route, routes: routeNames(links.get(id).machine, state), ...(notes ? { notes } : {}) };
+      const entry = links.get(id);
+      if (!entry) {
+        const machine = machineRecord(id);
+        if (!machine) return null;
+        const state = refusedRecord(machine, dataDir) ? "unsupported" : "idle";
+        return { state, route: null, routes: routeNames(machine, state) };
+      }
+      const { state, route, notes } = entry.link.state();
+      return { state, route, routes: routeNames(entry.machine, state), ...(notes ? { notes } : {}) };
     },
 
     /** Asks the link to retry now (it rate-limits itself, MS16); {state, route} or null. */

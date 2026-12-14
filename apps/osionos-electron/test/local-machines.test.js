@@ -34,9 +34,12 @@ const office = { kind: "ssh", label: "Studio", user: "alice", routes: [{ name: "
 
 const native = (name) => import(pathToFileURL(path.join(__dirname, "..", "native", name)).href);
 
-async function rig(t, machine = {}, script = serveSftp({})) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "local-machines-"));
-  defer(t, () => fs.rmSync(dir, { recursive: true, force: true }));
+// `dir` reopens another rig's data folder: the next launch over the same stored machines.
+async function rig(t, machine = {}, script = serveSftp({}), dir = null) {
+  if (!dir) {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "local-machines-"));
+    defer(t, () => fs.rmSync(dir, { recursive: true, force: true }));
+  }
   const [{ createLocalApi }, { createMachineRegistry }] = await Promise.all([native("localApi.mjs"), native("machineRegistry.mjs")]);
   const databases = createDatabases({ file: path.join(dir, "mounts.json"), safeStorage: null, router: () => ({}), confirm: no });
   const systems = createSystems({ file: path.join(dir, "systems.json"), safeStorage: keychain, confirm: yes, machine: { localUser: () => "alice", confirmRoutes: yes, confirmKey: yes, scanKeys: answered(ED), ...machine } });
@@ -112,6 +115,27 @@ test("POST /api/systems/:id/connect answers {state, route}, 404 for anything but
   for (const other of [address.id, "local", "unsorted", "0f8e4a52-6f1c-4b8e-9d55-2a7c1e9b3d40"]) {
     assert.deepEqual((await call("POST", `/api/systems/${other}/connect`)).status, 404, other);
   }
+});
+
+test("MS49: two stored machines at launch: GET ×3 dials neither and reads both idle; a hello dials that one only", async (t) => {
+  const pins = [ED, EC];
+  const first = await rig(t, { scanKeys: async (input) => answered(pins.shift())(input) });
+  const ids = [];
+  for (const label of ["Studio", "Lab"]) ids.push((await first.call("POST", "/api/systems", { ...office, label })).body.system.id);
+  await first.machines.stopAll();
+  const { call, machines, fake } = await rig(t, {}, serveSftp({}), first.dir);
+  for (let i = 0; i < 3; i += 1) {
+    const rows = ids.map((id) => rowOf(call, id));
+    assert.deepEqual((await Promise.all(rows)).map(({ state, route, routes }) => ({ state, route, routes })), [
+      { state: "idle", route: null, routes: ["Office", "VPN"] }, { state: "idle", route: null, routes: ["Office", "VPN"] },
+    ]);
+  }
+  assert.equal(fake.calls.length, 0);
+  machines.link(ids[0]);
+  await flush();
+  assert.deepEqual(new Set(fake.calls.map((c) => c.args.find((arg) => arg.startsWith("HostKeyAlias=")))), new Set([`HostKeyAlias=asap-${ids[0]}`]));
+  assert.equal((await rowOf(call, ids[1])).state, "idle");
+  assert.deepEqual(await call("POST", `/api/systems/${ids[1]}/connect`), { status: 200, body: { state: "connecting", route: null } });
 });
 
 test("DELETE /api/systems/:id forgets the machine: its link stops, nothing reaches it after, machines/ is empty (MS17)", async (t) => {

@@ -35,7 +35,7 @@ const RETRIED = new Set(["offline", "key-changed"]);
 const SYSTEM_TIMERS = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) };
 const interrupted = () => fsFail("Interrupted");
 
-function refusedRecord(machine, dataDir) {
+export function refusedRecord(machine, dataDir) {
   if (dataDirRefused(dataDir) || !Array.isArray(machine?.ssh?.routes)) return true;
   try {
     const pins = knownHostsPath(dataDir, machine.id);

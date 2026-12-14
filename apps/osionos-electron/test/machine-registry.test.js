@@ -42,7 +42,10 @@ test("reaps orphans before any link, then makes one link per ssh system on first
 });
 
 test("face answers the state, the route's name and every route name in priority order, never a host", async (t) => {
-  const { registry } = await open(t);
+  const { registry, fake } = await open(t);
+  assert.deepEqual(registry.face(ID), { state: "idle", route: null, routes: ["Route r1", "Route r2"] });
+  assert.equal(fake.calls.length, 0);
+  registry.link(ID);
   assert.deepEqual(registry.face(ID), { state: "connecting", route: null, routes: ["Route r1", "Route r2"] });
   await flush();
   const face = registry.face(ID);
