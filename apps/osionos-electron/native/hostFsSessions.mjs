@@ -27,6 +27,8 @@ export { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 // The Connector browses $HOME by relative path; the desktop asks the OS dialog instead (chooseRoot).
 const CONNECTOR_ONLY = new Set(["pick", "addRoot"]);
 
+const readOnlyOn = (platform, listed) => (platform === "win32" ? listed.map((root) => ({ ...root, readOnly: true })) : listed);
+
 export function createFsSessions({
   roots, chooseFolder, confirmEdits = async () => false, confirmSensitive = async () => false, isFocused, isLive,
   // The files edition's workspace registry and the owner's yes to a folder as workspace (ADR 0100).
@@ -140,7 +142,8 @@ export function createFsSessions({
   const actions = createHostActions({ rootOf, ...host });
 
   const PERFORM = {
-    roots: async () => ({ roots: spaces.markWorkspaces(await roots.list()) }),
+    // LF49: every structural write on a Windows folder answers ReadOnly, so the menu offers none.
+    roots: async () => ({ roots: readOnlyOn(platform, spaces.markWorkspaces(await roots.list())) }),
     list: async (_s, { root, rel }) => ops.list(await rootOf(root), rel),
     stat: async (_s, { root, rel }) => ops.stat(await rootOf(root), rel),
     read: async (_s, { root, rel, offset, length }) => ops.read(await rootOf(root), rel, offset, length),
