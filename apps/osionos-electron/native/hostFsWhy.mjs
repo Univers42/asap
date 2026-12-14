@@ -9,6 +9,7 @@ const LOCAL_WHY = Object.freeze({
   git: "PermissionDenied",
   page: "ReadOnly",
   "too-large": "TooLarge",
+  "name-clash": "AlreadyExists",
   // ADR 0109: a path with a control character, a host action on a machine root, a terminal ticket that
   // does not resolve, a window already at its terminal cap.
   "unsafe-name": "PermissionDenied",

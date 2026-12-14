@@ -90,5 +90,5 @@ export function createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, conf
     }
   }
 
-  return { allowEdits, makeReadOnly, sensitiveRefusal, editable, write };
+  return { allowEdits, makeReadOnly, sensitiveRefusal, editable, write, inTurnFile: oneSavePerFile };
 }

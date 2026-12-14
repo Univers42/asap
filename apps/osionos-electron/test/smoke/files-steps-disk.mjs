@@ -17,23 +17,24 @@ import { holdAndLift } from "./machines-steps-hold.mjs";
 import { menuText, typeAtEnd } from "./machines-steps-write.mjs";
 import { chooseItem, closeMenu, focusRow, itemOf, nameInput, openMenu } from "./machines-tree.mjs";
 import { DISK, DISK_ROOT, LINK_TARGET_BODY } from "./files-disk-fixture.mjs";
+import { stepsPaste } from "./files-steps-paste.mjs";
 import { stepsHost } from "./files-steps-host.mjs";
 
-const IFRAME = `document.querySelector('section[aria-label="This computer"] iframe')`;
+export const IFRAME = `document.querySelector('section[aria-label="This computer"] iframe')`;
 const RENAMED_MENU = "renamed-by-menu.txt";
 const RENAMED_F2 = "renamed-by-f2.txt";
-const LINES = {
+export const LINES = {
   noTrash: "This could not be moved to the Trash, so it was not deleted.",
   link: "This is a link, and ASAP does not delete links yet.",
   git: "This is, holds or leads into a .git folder, which ASAP leaves as it is.",
 };
-const NOTICE = `document.querySelector("[role=alert]")?.innerText ?? null`;
+export const NOTICE = `document.querySelector("[role=alert]")?.innerText ?? null`;
 const rowOf = (name) => `${treeRow(name)}?.querySelector("div")`;
 const here = (...parts) => existsSync(join(DISK_ROOT, ...parts));
 const bytes = (file) => { try { return readFileSync(file, "utf8"); } catch { return null; } };
 const listed = (dir) => { try { return readdirSync(dir); } catch { return []; } };
 
-function trashed(name) {
+export function trashed(name) {
   const homeTrash = join(process.env.HOME ?? "/tmp/home", ".local/share/Trash/files");
   const mountTrashes = listed("/tmp").filter((n) => n.startsWith(".Trash-")).map((n) => join("/tmp", n, "files"));
   return [homeTrash, ...mountTrashes].find((dir) => listed(dir).some((n) => n.startsWith(name.replace(/\.txt$/, "")))) ?? null;
@@ -145,6 +146,7 @@ export async function stepsDisk(ctx) {
   await saveWithNoBox(ctx);
   ctx.say("this-computer-renames-ask-no-box", ctx.box.quiet(), ctx.box.quiet() ? "the menu rename, the F2 rename and the save opened no box" : "a window opened during the renames or the save");
   if (!(await holdAndLift(ctx, { frame: ctx.tree, iframe: IFRAME, row: RENAMED_MENU, prefix: "this-computer-" }))) return;
+  await stepsPaste(ctx);
   await deleteToTrash(ctx);
   const linkKept = () => { try { return lstatSync(join(DISK_ROOT, DISK.link)).isSymbolicLink() && bytes(join(DISK_ROOT, DISK.linkTarget)) === LINK_TARGET_BODY; } catch { return false; } };
   await refusedDelete(ctx, "this-computer-symlink-delete-refused", DISK.link, LINES.link, linkKept);

@@ -18,6 +18,7 @@ import { createBoxLimiter } from "./hostFsBoxes.mjs";
 import { createFolderOps } from "./hostFsFolders.mjs";
 import { createWorkspaceOps } from "./hostFsWorkspaces.mjs";
 import { createEditOps } from "./hostFsEdits.mjs";
+import { createTransfers } from "./transferEngine.mjs";
 import { refusalOf } from "./hostFsWhy.mjs";
 import { ACTION_OPS, createHostActions } from "./hostFsActions.mjs";
 import { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
@@ -47,6 +48,9 @@ export function createFsSessions({
   inOneBox: sharedBoxes = null,
   // LF57's box (true: move to the Trash) and the Trash itself (shell.trashItem); null: no-trash.
   confirmDelete = async () => false, trash = null,
+  // W3 (machines-writes MW21-MW32): main's copy box, the transfer journal (null: no paste), the
+  // monotonic clock a clip also expires on, and the free bytes under a folder (null: statfs).
+  confirmTransfer = async () => false, journal = null, monotonic = () => performance.now(), freeBytes = null,
 }) {
   const sessions = new Map();
   const limiter = createLimiter(nodeWide);
@@ -58,6 +62,7 @@ export function createFsSessions({
     session.watches.closeAll();
     session.watchRoots.clear();
     remote?.close(session);
+    transfers.dropSession(session.id);
     wake(session);
   }
 
@@ -76,12 +81,16 @@ export function createFsSessions({
 
   const broadcast = (message) => { for (const session of sessions.values()) push(session, message); };
   const spaces = createWorkspaceOps({ roots, workspaces, confirmWorkspace, inOneBox, broadcast });
-  const { allowEdits, makeReadOnly, sensitiveRefusal, editable, write } = createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue });
+  const { allowEdits, makeReadOnly, sensitiveRefusal, editable, write, inTurnFile } = createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue });
   const remote = machines?.({ inOneBox, broadcast, enqueue, copyText: host?.copyText ?? null }) ?? null;
   const folders = createFolderOps({
     platform, ops, editable, sensitiveRefusal, enqueue,
     claimedDirs: () => roots.claimedDirs(), isWorkspaceRoot: (rootId) => Boolean(workspaces?.forRoot(rootId)),
     trashing: { describe: (rootId) => roots.describe(rootId), inOneBox, confirmDelete, trash },
+  });
+  const transfers = createTransfers({
+    platform, roots, editable, sensitiveRefusal, inOneBox, confirmTransfer, trash, journal, freeBytes, push,
+    move: folders.move, inTurnFile, isWorkspaceRoot: (rootId) => Boolean(workspaces?.forRoot(rootId)), now, monotonic,
   });
 
   function sweep() {
@@ -163,6 +172,7 @@ export function createFsSessions({
     removeRoot: async (_s, { root }) => {
       spaces.detachRoot(root);
       await roots.remove(root);
+      transfers.dropRoot(root);
       endWatchesOf(root);
       broadcast({ op: "roots" });
       return {};
@@ -226,6 +236,7 @@ export function createFsSessions({
     if (request.op === "move") return folders.move(session, request);
     if (request.op === "rename") return folders.rename(session, request);
     if (request.op === "delete") return folders.delete(session, request);
+    if (request.op === "clip" || request.op === "paste" || request.op === "duplicate") return transfers[request.op](session, request);
     if (ACTION_OPS.has(request.op)) return enqueue(session, () => actions[request.op](request));
     if (CONNECTOR_ONLY.has(request.op) || !Object.hasOwn(PERFORM, request.op)) return { error: "Unsupported" };
     return enqueue(session, () => PERFORM[request.op](session, request));

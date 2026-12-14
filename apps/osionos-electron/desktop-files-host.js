@@ -13,6 +13,7 @@ const { pathToFileURL } = require("node:url");
 const { isFilesPage } = require("./desktop-guards");
 const { sealedFiles } = require("./desktop-seal");
 const { askOwner } = require("./desktop-confirms");
+const { transferBox } = require("./desktop-transfer-box");
 
 const FRAME_HEADER = "x-asap-frame";
 const FILES_API = "app://files/api/fs";
@@ -170,6 +171,11 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   const { openHostRoots } = await load("hostRoots.mjs");
   const { createFsSessions } = await load("hostFsSessions.mjs");
   const { createFsApi } = await load("hostFsApi.mjs");
+  const { openJournal } = await load("transferJournal.mjs");
+  // MW29: what a crash left mid-paste is cleaned before any new paste can start.
+  const journal = await openJournal({ file: path.join(userDataDir, "files-edition", "transfers.journal") });
+  const recovered = await journal.recover();
+  if (recovered.removed || recovered.bothKept) log(`files host: transfer recovery removed ${recovered.removed} temp(s), kept both copies of ${recovered.bothKept}`);
   const live = () => { const win = window(); return win && !win.isDestroyed() ? win : null; };
   const mainFrame = () => { const win = live(); return win ? win.webContents.mainFrame : null; };
   const frameOf = (key) => filesFrameKey(key, { fromId: (p, r) => webFrameMain.fromId(p, r), mainFrame: mainFrame() });
@@ -196,6 +202,8 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
     confirmEdits: (root) => askOver(dialog, live(), editsBox(root)),
     confirmSensitive: (file) => askOver(dialog, live(), sensitiveBox(file)),
     confirmDelete: (entry) => askOver(dialog, live(), deleteBox(entry)),
+    confirmTransfer: (box) => askOver(dialog, live(), transferBox(box)),
+    journal,
     trash, host,
     isFocused: () => Boolean(live() && live().isFocused()),
     isLive: (key) => frameOf(key) !== null,

@@ -144,6 +144,23 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
     }
   });
 
+  it("MW21 takes a clip of root, rel and a mode, a paste of root and toDir only, a duplicate of root and rel", async () => {
+    const session = await hello();
+    const bad = [
+      { op: "clip", session, root: ID_A, rel: "a" }, { op: "clip", session, root: ID_A, rel: "a", mode: 1 },
+      { op: "clip", session, root: ID_A, rel: "a/..", mode: "copy" }, { op: "clip", session, root: ID_A, rel: "a", mode: "copy", toDir: "" },
+      { op: "paste", session, root: ID_A }, { op: "paste", session, root: ID_A, toDir: "", rel: "a" },
+      { op: "paste", session, root: ID_A, toDir: "." }, { op: "duplicate", session, root: ID_A, rel: "" },
+      { op: "duplicate", session, root: ID_A, rel: "a", toDir: "" },
+    ];
+    for (const body of bad) assert.equal((await api.handle(post(body))).status, 400, JSON.stringify(body));
+    const good = [
+      { op: "clip", session, root: ID_A, rel: "a", mode: "copy" }, { op: "paste", session, root: ID_A, toDir: "" },
+      { op: "duplicate", session, root: ID_A, rel: "a" },
+    ];
+    for (const body of good) assert.equal((await api.handle(post(body))).status, 200, JSON.stringify(body));
+  });
+
   it("puts no Access-Control-Allow-* header on any answer (LF3)", async () => {
     const session = await hello();
     const answers = await Promise.all([
