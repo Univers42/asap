@@ -8,6 +8,17 @@ import { createMachineLink, refusedRecord } from "./machineLink.mjs";
 import { pidFile, reapOrphans } from "./machinePids.mjs";
 import { knownHostsPath } from "./sshArgv.mjs";
 
+// The error names the file kind, never its path (MS16).
+function removed(file) {
+  try {
+    rmSync(file, { force: true });
+    return true;
+  } catch (error) {
+    console.error("[machines] a machine file could not be removed:", error?.code);
+    return false;
+  }
+}
+
 const routeNames = (record, state) => (state === "unsupported" ? [] : record.ssh.routes.map((route) => route.name));
 
 /**
@@ -18,17 +29,27 @@ export async function createMachineRegistry({ systems, dataDir, createLink = cre
   await reap(dataDir);
   const links = new Map();
   const forgetListeners = new Set();
+  const forgetting = new Set();
   let closed = false;
   const machineRecord = (id) => {
     const record = systems.find(id);
     return record?.kind === "ssh" ? record : null;
   };
 
+  // Every listener runs even after one throws; false when any did.
+  const toldEveryListener = async (id) => {
+    let told = true;
+    for (const listener of forgetListeners) {
+      try { await listener(id); } catch (error) { told = false; console.error("[machines] a forget listener failed:", error?.message); }
+    }
+    return told;
+  };
+
   const registry = {
     /** The machine's link, or null when `id` is no stored ssh system. */
     link(id) {
       if (links.has(id)) return links.get(id).link;
-      const machine = closed ? null : machineRecord(id);
+      const machine = closed || forgetting.has(id) ? null : machineRecord(id);
       if (!machine) return null;
       const link = createLink({ ...linkOptions, machine, dataDir });
       links.set(id, { link, machine });
@@ -61,18 +82,23 @@ export async function createMachineRegistry({ systems, dataDir, createLink = cre
     },
 
     /**
-     * Stops the link, then deletes its known_hosts and pid file, then awaits each listener in
-     * turn. A listener that throws is logged and the rest still run: the machine is gone either way.
+     * Stops the link, deletes its known_hosts and pid file, awaits each listener, then
+     * `removeRecord()`. A step that fails is logged and the rest of its kind still run, but the
+     * record is kept and forget rejects with 500: the record never goes while its files stay, and
+     * a retry redoes every step (F4). No link is made for `id` meanwhile.
      */
-    async forget(id) {
+    async forget(id, removeRecord = () => {}) {
       if (!grammar.validId(id)) return;
-      const entry = links.get(id);
-      links.delete(id);
-      await entry?.link.stop();
-      rmSync(knownHostsPath(dataDir, id), { force: true });
-      rmSync(pidFile(dataDir, id), { force: true });
-      for (const listener of forgetListeners) {
-        try { await listener(id); } catch (error) { console.error("[machines] a forget listener failed:", error?.message); }
+      forgetting.add(id);
+      try {
+        const entry = links.get(id);
+        links.delete(id);
+        await entry?.link.stop();
+        const kept = [knownHostsPath(dataDir, id), pidFile(dataDir, id)].filter((file) => !removed(file));
+        if (kept.length || !(await toldEveryListener(id))) throw Object.assign(new Error("ASAP could not remove this machine's files, so it is still listed; try again."), { status: 500, error: "machine_not_forgotten" });
+        removeRecord();
+      } finally {
+        forgetting.delete(id);
       }
     },
 

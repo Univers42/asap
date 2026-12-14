@@ -151,6 +151,28 @@ test("DELETE /api/systems/:id forgets the machine: its link stops, nothing reach
   assert.equal(await rowOf(call, id), undefined);
 });
 
+test("F4: a DELETE whose known_hosts removal fails keeps the record and answers 500; the retry removes both", async (t) => {
+  const { call, systems, dir } = await rig(t);
+  const { id } = (await call("POST", "/api/systems", office)).body.system;
+  await flush();
+  const pins = path.join(dir, "machines", `${id}.known_hosts`);
+  fs.rmSync(pins);
+  fs.mkdirSync(pins);
+  fs.writeFileSync(path.join(pins, "held"), "");
+  const errors = [];
+  t.mock.method(console, "error", (...args) => errors.push(args.join(" ")));
+  const refused = await call("DELETE", `/api/systems/${id}`);
+  assert.equal(refused.status, 500);
+  assert.equal(refused.body.error, "machine_not_forgotten");
+  assert.equal(systems.find(id)?.id, id, "the record stays while its files do");
+  assert.equal((await rowOf(call, id))?.state, "idle");
+  assert.equal(errors.length > 0, true, "the failed removal is logged");
+  fs.rmSync(pins, { recursive: true });
+  assert.deepEqual(await call("DELETE", `/api/systems/${id}`), { status: 200, body: { ok: true } });
+  assert.equal(systems.find(id), null);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "machines")), []);
+});
+
 test("a route that answers with another key reaches the page as {route, note} only (MS31, MS32, MS33)", async (t) => {
   const note = (route) => ({ route, note: "not-this-machine" });
   const cases = [

@@ -74,7 +74,7 @@ test("MS44: a record pinning three lines is invalid: unsupported, no route, no s
   assert.equal(fs.existsSync(path.join(dataDir, "machines", `${ID}.known_hosts`)), false);
 });
 
-test("forget stops the link, removes its known_hosts and pid file, then tells every listener (MS17)", async (t) => {
+test("forget stops the link, removes its known_hosts and pid file, tells every listener, then removes the record (MS17, F4)", async (t) => {
   const { registry, fake, dataDir, records } = await open(t);
   registry.link(ID);
   await flush();
@@ -82,16 +82,20 @@ test("forget stops the link, removes its known_hosts and pid file, then tells ev
   const pids = path.join(dataDir, "machines", `${ID}.pids`);
   assert.equal(fs.existsSync(pins), true);
   const heard = [];
-  registry.onForget(() => { throw new Error("a listener that fails"); });
+  const failing = registry.onForget(() => { throw new Error("a listener that fails"); });
   registry.onForget((id) => heard.push([id, fs.existsSync(pins), fs.existsSync(pids)]));
   const quiet = registry.onForget(() => heard.push("unsubscribed"));
   quiet();
-  records.length = 0;
   const errors = [];
   t.mock.method(console, "error", (...args) => errors.push(args.join(" ")));
-  await registry.forget(ID);
+  const removeRecord = () => { records.length = 0; };
+  await assert.rejects(registry.forget(ID, removeRecord), { status: 500, error: "machine_not_forgotten" });
   assert.deepEqual(heard, [[ID, false, false]]);
   assert.equal(errors.length, 1);
+  assert.equal(records.length, 1, "a listener that failed keeps the record, so a retry redoes it");
+  failing();
+  await registry.forget(ID, removeRecord);
+  assert.equal(records.length, 0);
   assert.equal(fake.children().every((child) => child.exitCode !== null || child.signalCode !== null), true);
   assert.deepEqual(fs.readdirSync(path.join(dataDir, "machines")), []);
   assert.equal(registry.link(ID), null);

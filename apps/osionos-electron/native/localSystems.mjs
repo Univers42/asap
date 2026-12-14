@@ -63,8 +63,9 @@ export function systemRoutes({ systems, databases, machines = null, readBody }) 
         const stored = id !== LOCAL_SYSTEM.id ? systems.find(id) : null;
         const group = stored ? groups().find((g) => g.system.id === id) : null;
         if (group && countOf(group) > 0) return inUse(countOf(group));
-        systems.remove(id);
-        if (stored?.kind === "ssh") await machines?.forget(id);
+        // A machine's record goes last, inside forget: a failed cleanup keeps it, so it is never orphaned (F4).
+        if (stored?.kind === "ssh" && machines) await machines.forget(id, () => systems.remove(id));
+        else systems.remove(id);
         return json(200, { ok: true });
       } catch (e) { return failed(e); }
     },
