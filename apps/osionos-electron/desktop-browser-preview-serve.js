@@ -11,6 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { Readable } = require("node:stream");
+const { typeOf, REFUSAL } = require("./desktop-browser-types");
 
 const MAX_BYTES = 512 * 1024 * 1024;
 const SANDBOX = "sandbox allow-scripts allow-forms";
@@ -18,28 +19,15 @@ const ASSET_URL = /^asap-preview:\/\/(p[a-z2-7]{26})(\/[^?#]*)?(?:[?#].*)?$/su;
 const RAW_REFUSED = /%2f|%5c|\\/iu;
 const OPEN_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0);
 
-const TYPES = Object.freeze({
-  ".html": "text/html", ".htm": "text/html", ".css": "text/css", ".js": "text/javascript",
-  ".mjs": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png",
-  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
-  ".avif": "image/avif", ".ico": "image/x-icon", ".txt": "text/plain", ".pdf": "application/pdf",
-  ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf",
-  ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".wav": "audio/wav",
-  ".ogg": "audio/ogg", ".xml": "application/xml", ".wasm": "application/wasm", ".map": "application/json",
-});
-
-const typeOf = (file) => TYPES[path.extname(file).toLowerCase()] || "application/octet-stream";
-
-// LP2: a PDF must reach the built-in viewer, which a sandboxed (opaque) response cannot load;
-// everything else, error answers included, is sandboxed to an opaque origin (LP1).
+// BF5 BF23: the Content-Type and the LP1 sandbox come from the type table's row and nowhere else.
 function headersFor(type, length) {
-  const headers = { "content-type": type, "x-content-type-options": "nosniff", "cache-control": "no-store" };
-  if (type !== "application/pdf") headers["content-security-policy"] = SANDBOX;
+  const headers = { "content-type": type.contentType, "x-content-type-options": "nosniff", "cache-control": "no-store" };
+  if (type.sandbox) headers["content-security-policy"] = SANDBOX;
   if (length !== undefined) headers["content-length"] = String(length);
   return headers;
 }
 
-const refuse = (status) => new Response(status === 404 ? "Not found" : String(status), { status, headers: headersFor("text/plain") });
+const refuse = (status) => new Response(status === 404 ? "Not found" : String(status), { status, headers: headersFor(REFUSAL) });
 
 // LP4 step 3: decode once, segment by segment; an encoded separator, a backslash, NUL or a dot-dot
 // segment refuses the whole request rather than being normalised.
