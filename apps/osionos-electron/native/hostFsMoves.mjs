@@ -1,11 +1,15 @@
-// Move inside one "This computer" root (ruling 2026-12-13 disk file tabs, amendment E, LF65-LF67).
-// A wire op of its own, so the refused `rename` stays literal (LF53): main builds the target as
-// toDir/basename(rel) and the frame cannot choose a name; toDir "" is the top, the one place "" is
-// taken (LF65). Both ends pass LF49-LF51, LF54 and LF55; a folder is walked first (LF66); the move is
-// the Connector's fs-ops rename, so a failure is a refusal and never a copy plus delete (LF10, LF67).
+// Move and rename inside one "This computer" root (ruling 2026-12-13 disk file tabs, amendments D-E).
+// Two wire ops that share every check: a move builds the target as toDir/basename(rel), so the frame
+// cannot choose a name, and toDir "" is the top, the one place "" is taken (LF65); a rename keeps the
+// folder and changes only the name (LF53). Both ends pass LF49-LF51, LF54 and LF55; a folder is walked
+// first (LF66); either is the Connector's fs-ops rename, so a failure is a refusal and never a copy
+// plus delete (LF10, LF67). A taken name answers AlreadyExists and is never replaced (LF53).
 // Caveat: the occupant check compares realpaths by prefix, so a link inside the folder that points at
-// another root is moved as a link, not refused; and a same-user program can change the tree between
-// the checks and the rename (the same gap LF53 names), which the rename itself does not re-check.
+// another root is moved as a link, not refused. And the no-replace rule is a check then a move: Node
+// has no RENAME_NOREPLACE, and link+unlink serves files only, fails on exFAT and SMB and adds an
+// unlink, so "the check-then-move gap is a named residual (only a same-user program can hit it)"
+// (LF53): a name created in that gap is replaced. On a case-insensitive disk (macOS default) a
+// case-only rename finds itself taken and answers AlreadyExists.
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { isFsRel } from "./.generated/hostfs/fs-wire.mjs";
@@ -52,20 +56,48 @@ async function checkEnds({ real, request, landing, claimed, pages, walk }, targe
   return { targetRel: relOf(real, target), folder, into: relOf(real, path.dirname(target)) };
 }
 
+// A rename's landing: the same folder under the new name (LF53), past the landing rules (LF49).
+async function besideItself({ real, entry, request, landing }) {
+  await landing(real, request.to);
+  return path.join(path.dirname(entry), path.posix.basename(request.to));
+}
+
+// The rename's own refusals before any disk read: no replace, no other folder (LF53), and a `.git`
+// named at either end, with the contract's why (LF51). Both ends must be wire rels before their folders
+// are compared, so "a/", "a/." and "a/.." are refused as LF49 says, not read as another folder.
+function renameRefusal({ rel, to, overwrite }) {
+  if (overwrite) throw fsFail("Unsupported");
+  if (touchesGit(rel) || touchesGit(to)) throw refusedFor("git");
+  if (!isFsRel(rel) || !isFsRel(to)) throw fsFail("PermissionDenied");
+  if (path.posix.dirname(to) !== path.posix.dirname(rel)) throw fsFail("Unsupported");
+}
+
+const MOVE = {
+  targetOf: intoToDir,
+  refuseFirst: () => {},
+  boxOf: ({ targetRel, into }) => ({ to: targetRel, into }),
+};
+const RENAME = {
+  targetOf: besideItself,
+  refuseFirst: renameRefusal,
+  boxOf: ({ targetRel }) => ({ to: targetRel, newName: path.posix.basename(targetRel) }),
+};
+
 // deps: the folder ops' own (platform, ops, editable, sensitiveRefusal, enqueue), the LF50 queue
 // `inTurn`, the LF49 `landing`, and the fresh LF51/LF54 reads `claimedDirs` and `isWorkspaceRoot`.
-// `targetOf` names where the entry lands; the rest is the same for every op that relocates an entry.
-function createRelocation({ platform, ops, editable, sensitiveRefusal, enqueue, inTurn, landing, claimedDirs, isWorkspaceRoot }, targetOf) {
+// `kind` names where the entry lands, what is refused before the disk, and what LF55's box shows.
+function createRelocation({ platform, ops, editable, sensitiveRefusal, enqueue, inTurn, landing, claimedDirs, isWorkspaceRoot }, kind) {
   return async function relocate(session, request) {
     const { root, rel } = request;
     const checked = (real, walk) =>
-      checkEnds({ real, request, landing, claimed: claimedDirs, pages: isWorkspaceRoot(root), walk }, targetOf);
+      checkEnds({ real, request, landing, claimed: claimedDirs, pages: isWorkspaceRoot(root), walk }, kind.targetOf);
     try {
       // LF49: Windows splits on `\` too, which the wire's segment rule does not see.
       if (platform === "win32") return { error: "ReadOnly" };
       const real = await editable(root);
-      const { targetRel, folder, into } = await checked(real, false);
-      const refused = await sensitiveRefusal(session, root, rel, { folder, to: targetRel, into });
+      kind.refuseFirst(request);
+      const ends = await checked(real, false);
+      const refused = await sensitiveRefusal(session, root, rel, { folder: ends.folder, ...kind.boxOf(ends) });
       if (refused) return { error: refused };
       return await enqueue(session, () => inTurn(`root:${real}`, async () => {
         // LF49: the owner's yes and the tree are read again at commit; the walk runs only here (LF66).
@@ -81,4 +113,5 @@ function createRelocation({ platform, ops, editable, sensitiveRefusal, enqueue, 
   };
 }
 
-export const createMove = (deps) => createRelocation(deps, intoToDir);
+export const createMove = (deps) => createRelocation(deps, MOVE);
+export const createRename = (deps) => createRelocation(deps, RENAME);

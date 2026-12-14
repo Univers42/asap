@@ -4,9 +4,9 @@
 // reach the page by label only (LF25), the folder dialog is focus-bound and rate-capped across
 // every frame (LF11), a removed root stops answering everywhere (LF17), every queue is capped
 // (LF19, LF21). The ops themselves are the Connector's (fs-ops, fs-save), copied byte-identical
-// (LF10). The writes served are a file save, a new folder and a move inside one root, into a folder
-// whose owner allowed edits in main's own box, past the rules in hostFsWrites (LF32-LF37),
-// hostFsFolders (LF49-LF52) and hostFsMoves (LF65-LF67); renames and deletes stay refused.
+// (LF10). The writes served are a file save, a new folder, and a move or a rename inside one root,
+// into a folder whose owner allowed edits in main's own box, past the rules in hostFsWrites
+// (LF32-LF37), hostFsFolders (LF49-LF52) and hostFsMoves (LF53, LF65-LF67); deletes stay refused.
 import { randomBytes } from "node:crypto";
 import * as fsOps from "./.generated/hostfs/fs-ops.mjs";
 import { createStagedSaves, save as fsSave } from "./.generated/hostfs/fs-save.mjs";
@@ -22,9 +22,9 @@ import { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
 export { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
-// Ruled to ship only after LF38(d) is green and U4 is measured (amendment D). That gate is met for
-// `move`, served on its own (LF65); `rename` stays refused so LF53 holds literally.
-const REFUSED_WRITES = new Set(["rename", "delete"]);
+// Ruled to ship only after LF38(d) is green and U4 is measured (amendment D). `move` and `rename` are
+// served; a package carries them only once its app pin holds the U4 fix (W1, MW1).
+const REFUSED_WRITES = new Set(["delete"]);
 // The Connector browses $HOME by relative path; the desktop asks the OS dialog instead (chooseRoot).
 const CONNECTOR_ONLY = new Set(["pick", "addRoot"]);
 
@@ -215,6 +215,7 @@ export function createFsSessions({
     if (request.op === "write") return write(session, request);
     if (request.op === "mkdir") return folders.mkdir(session, request);
     if (request.op === "move") return folders.move(session, request);
+    if (request.op === "rename") return folders.rename(session, request);
     if (CONNECTOR_ONLY.has(request.op) || !Object.hasOwn(PERFORM, request.op)) return { error: "Unsupported" };
     return enqueue(session, () => PERFORM[request.op](session, request));
   }

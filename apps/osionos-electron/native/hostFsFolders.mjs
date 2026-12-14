@@ -1,14 +1,14 @@
 // New folder in a "This computer" root (ruling 2026-12-13 disk file tabs, amendment D, LF49-LF52).
 // The wire already refuses `.`, `..` and empty segments, but resolveEntry turns ".", "a/.." and
 // "./" into the root itself, so main checks again here and never trusts the wire alone (LF49).
-// A move shares the per-root queue and the landing rules; it lives in hostFsMoves (LF65-LF67).
-// Renames and deletes are not served (LF53).
+// A move and a rename share the per-root queue and the landing rules; they live in hostFsMoves
+// (LF53, LF65-LF67).
 import path from "node:path";
 import { isFsRel } from "./.generated/hostfs/fs-wire.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { GateRefusal } from "./hostFsLimits.mjs";
 import { createKeyedQueue, saveLanding } from "./hostFsWrites.mjs";
-import { createMove } from "./hostFsMoves.mjs";
+import { createMove, createRename } from "./hostFsMoves.mjs";
 
 const strictlyInside = (real, entry) => {
   const rel = path.relative(real, entry);
@@ -47,10 +47,10 @@ export function createFolderOps({ platform, ops, editable, sensitiveRefusal, enq
     }
   }
 
-  const move = createMove({
+  const relocation = {
     platform, ops, editable, sensitiveRefusal, enqueue, claimedDirs, isWorkspaceRoot,
     inTurn: oneStructuralOpPerRoot, landing: folderLanding,
-  });
+  };
 
-  return { mkdir, move };
+  return { mkdir, move: createMove(relocation), rename: createRename(relocation) };
 }

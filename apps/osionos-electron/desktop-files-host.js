@@ -64,7 +64,13 @@ const moveBox = ({ label, name, into }) => ({
   message: into === "" ? `Move “${name}” to the top of “${label}”?` : `Move “${name}” into “${into}” in “${label}”?`,
   detail: "Tools on this computer read the files in these folders and can run what they say.",
 });
-const sensitiveBox = ({ label, name, folder = false, into }) => (into !== undefined ? moveBox({ label, name, into }) : folder ? {
+// LF55: a rename names the entry and its new name in the same folder (LF53), so it never reads as a move.
+const renameBox = ({ label, name, newName }) => ({
+  buttons: ["Cancel", "Rename"],
+  message: `Rename “${name}” to “${newName}” in “${label}”?`,
+  detail: "Tools on this computer read the files in these folders and can run what they say.",
+});
+const sensitiveBox = ({ label, name, folder = false, into, newName }) => (newName !== undefined ? renameBox({ label, name, newName }) : into !== undefined ? moveBox({ label, name, into }) : folder ? {
   buttons: ["Cancel", "Create folder"],
   message: `Create the folder “${name}” in “${label}”?`,
   detail: "Tools on this computer read the files in this folder and can run what they say.",

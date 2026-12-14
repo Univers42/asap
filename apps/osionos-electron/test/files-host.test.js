@@ -157,6 +157,13 @@ describe("the boxes that guard a save are main's own (ADR 0099 LF32, LF37)", () 
     assert.match(sensitiveBox({ label: "~/site", name: ".husky", folder: true, into: "" }).message, /Move “\.husky” to the top of “~\/site”\?/);
   });
 
+  it("LF55 names a rename tools run by its old and new name, never as a move, Cancel first", () => {
+    const box = sensitiveBox({ label: "~/site", name: "hooks", folder: true, newName: ".husky" });
+    assert.deepEqual(box.buttons, ["Cancel", "Rename"]);
+    assert.match(box.message, /Rename “hooks” to “\.husky” in “~\/site”\?/);
+    assert.match(sensitiveBox({ label: "~/site", name: ".github/workflows/ci.yml", newName: "ci2.yml" }).message, /Rename “\.github\/workflows\/ci\.yml” to “ci2\.yml”/);
+  });
+
   it("LF52 names a new folder tools run as a folder to create, Cancel first", () => {
     const box = sensitiveBox({ label: "~/site", name: ".husky", folder: true });
     assert.deepEqual(box.buttons, ["Cancel", "Create folder"]);

@@ -1,8 +1,8 @@
 "use strict";
 // New folder in a "This computer" root (ruling 2026-12-13 disk file tabs, amendment D): only once
 // the owner allowed edits, read fresh at commit (LF49); never the root itself nor a `.git` (LF49,
-// LF51); create-only and non-recursive, asking before a folder that tools run (LF52). Renames and
-// deletes stay refused until their own ship gates (LF38(d), U4).
+// LF51); create-only and non-recursive, asking before a folder that tools run (LF52). Deletes stay
+// refused until their own ship gates (LF38(d), U4, U7, U8); renames are host-fs-renames.test.js.
 const { describe, it, beforeEach, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -121,10 +121,8 @@ describe("New folder in a This computer root (LF49-LF52)", { skip: process.platf
     assert.equal(most, 1);
   });
 
-  it("still refuses renames and deletes whatever the folder allows", async () => {
-    for (const op of ["rename", "delete"]) {
-      assert.deepEqual(await sessions.call(id, "1:1", { op, root: ID_A, rel: "src" }), { error: "ReadOnly" });
-    }
+  it("still refuses deletes whatever the folder allows", async () => {
+    assert.deepEqual(await sessions.call(id, "1:1", { op: "delete", root: ID_A, rel: "src", recursive: true }), { error: "ReadOnly" });
     assert.ok(isDir("src"));
   });
 });
