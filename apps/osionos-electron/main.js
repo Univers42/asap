@@ -43,7 +43,7 @@ const BAAS_TARGET = baasTargetOf(process.env.OSIONOS_BAAS_URL, bakedBaasUrl());
 // registered before the app is ready. webSecurity depends on the edition (see EDITION).
 // standard + secure apply to every host, so app://terminal (ADR 0039) is its own secure origin.
 protocol.registerSchemesAsPrivileged([
-  { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }, { scheme: "asap-preview", privileges: { standard: true, secure: true } },
 ]);
 
 // Chromium GPU: rasterize on the GPU even if the driver is on the blocklist
@@ -257,7 +257,7 @@ app.whenReady().then(async () => {
     // Keep Finder’s Desktop shortcut available when ASAP loses focus.
     if (filesEdition.databases) shortcuts.set("CommandOrControl+Shift+D", () => openMounts());
     // A host that fails to start leaves app://files a 404; the workspace itself still opens.
-    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, workspaces: filesEdition.workspaces, registry: filesEdition.machines, systems: filesEdition.systems, inOneBox: filesEdition.inOneBox, trash: (p) => shell.trashItem(p), safeStorage, host: hostActionsFor({ clipboard, shell, terminalView, tickets: ptyTickets, windowId: () => mainWindow && mainWindow.id }), session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
+    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, workspaces: filesEdition.workspaces, registry: filesEdition.machines, systems: filesEdition.systems, inOneBox: filesEdition.inOneBox, trash: (p) => shell.trashItem(p), safeStorage, host: hostActionsFor({ clipboard, shell, terminalView, tickets: ptyTickets, windowId: () => mainWindow && mainWindow.id, preview: webTab && webTab.mintPreview }), session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
   }
   protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi, filesApi: filesHost && filesHost.handle, terminalTopLevel: TERMINAL_VIEW }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.

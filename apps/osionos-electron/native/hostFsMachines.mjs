@@ -153,6 +153,7 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
       if (request.op === "pageOf") return { error: "NotFound" };
       // ADR 0109 WB8: no machine path reaches a local clipboard, file manager or shell.
       if (request.op === "copyPath" && request.relative === true) return enqueue(session, async () => copyRelative(copyText, request.rel), direct);
+      if (request.op === "preview") return refusalOf(refusedFor("machine-root"));
       if (ACTION_OPS.has(request.op)) return refusalOf(refusedFor("machine"));
       return { error: "ReadOnly" };
     }

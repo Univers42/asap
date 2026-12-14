@@ -37,9 +37,9 @@ describe("startWebTab", () => {
     });
   }
 
-  it("registers the five channels behind the sender check (C12)", async () => {
+  it("registers the six channels behind the sender check (C12)", async () => {
     const s = started({}, () => false);
-    assert.deepEqual(Object.keys(s.handles), ["browser:open", "browser:search"]);
+    assert.deepEqual(Object.keys(s.handles), ["browser:open", "browser:search", "browser:preview"]);
     assert.deepEqual(Object.keys(s.ons).sort(), ["browser:act", "browser:close", "browser:place"]);
     assert.deepEqual(await s.handles["browser:open"]({}, "t1", "example.com"), { ok: false, reason: "off" });
     assert.equal(s.made.length, 0);

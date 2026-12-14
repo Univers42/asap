@@ -223,7 +223,7 @@ describe("registerBrowserIpc", () => {
 
   it("registers the contract's five channels", () => {
     const { handles, ons } = wired(true);
-    assert.deepEqual(Object.keys(handles), ["browser:open", "browser:search"]);
+    assert.deepEqual(Object.keys(handles), ["browser:open", "browser:search", "browser:preview"]);
     assert.deepEqual(Object.keys(ons).sort(), ["browser:act", "browser:close", "browser:place"]);
   });
 

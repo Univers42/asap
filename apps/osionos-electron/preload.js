@@ -72,6 +72,7 @@ const relayTo = (channel) => (listener) => {
 const browserApi = () => ({
   open: (tabId, text) => ipcRenderer.invoke("browser:open", tabId, text),
   search: (tabId, template, query) => ipcRenderer.invoke("browser:search", tabId, template, query),
+  openPreview: (tabId, url) => ipcRenderer.invoke("browser:preview", tabId, url),
   place: (tabId, rect) => ipcRenderer.send("browser:place", tabId, rect),
   act: (tabId, action) => ipcRenderer.send("browser:act", tabId, action),
   close: (tabId) => ipcRenderer.send("browser:close", tabId),

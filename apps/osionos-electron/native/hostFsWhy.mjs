@@ -16,6 +16,10 @@ const LOCAL_WHY = Object.freeze({
   machine: "Unsupported",
   ticket: "PermissionDenied",
   "terminal-full": "NoSpace",
+  // ADR 0112: a preview of another type or of a folder, on a machine root, in a build with no web tab.
+  "not-previewable": "Unsupported",
+  "machine-root": "Unsupported",
+  "no-web-tab": "Unsupported",
 });
 
 /** The refusal for `why`, with the code the contract pairs it with; an unknown why is a bug here. */
