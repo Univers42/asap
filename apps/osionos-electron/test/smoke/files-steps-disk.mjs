@@ -13,6 +13,7 @@ import { CANCEL, YES_SECOND } from "./machines-boxes.mjs";
 import { rows } from "./machines-steps-folder.mjs";
 import { chooseItem, closeMenu, focusRow, itemOf, nameInput, openMenu } from "./machines-tree.mjs";
 import { DISK, DISK_ROOT, LINK_TARGET_BODY } from "./files-disk-fixture.mjs";
+import { stepsHost } from "./files-steps-host.mjs";
 
 const IFRAME = `document.querySelector('section[aria-label="This computer"] iframe')`;
 const RENAMED_MENU = "renamed-by-menu.txt";
@@ -129,4 +130,5 @@ export async function stepsDisk(ctx) {
   const linkKept = () => { try { return lstatSync(join(DISK_ROOT, DISK.link)).isSymbolicLink() && bytes(join(DISK_ROOT, DISK.linkTarget)) === LINK_TARGET_BODY; } catch { return false; } };
   await refusedDelete(ctx, "this-computer-symlink-delete-refused", DISK.link, LINES.link, linkKept);
   await refusedDelete(ctx, "this-computer-git-folder-delete-refused", DISK.git, LINES.git, () => here(DISK.git, ".git", "HEAD"));
+  await stepsHost(ctx);
 }
