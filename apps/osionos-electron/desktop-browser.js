@@ -1,0 +1,219 @@
+"use strict";
+// The web tab's views (ADR 0109): main alone makes, loads, places and closes them; the app's page
+// names a tab by id and gets back its state. Nothing exists until the first open (WM1). The
+// electron pieces are passed in, so the unit tests run where electron is not installed.
+
+const { readAddress, isBrowsableUrl } = require("./desktop-browser-url");
+const { openPartition } = require("./desktop-browser-partition");
+const { guardView } = require("./desktop-browser-view");
+const { viewBounds } = require("./desktop-view-bounds");
+const { HARDENED_EDITIONS } = require("./desktop-guards");
+
+// Caveat (WM2): each live view is a renderer process; 3 is the ceiling WM5's 250 MB per simple
+// page allows, not a measure of a heavy page. A fourth closes the least recently shown, which
+// loses its scroll and anything typed (the app shows its "Load <host>" placeholder, BD14).
+const MAX_LIVE = 3;
+// Caveat (WM3): a view hidden this long is closed with the same loss; a page the owner left
+// playing audio in the background stops too.
+const IDLE_MS = 5 * 60 * 1000;
+// Caveat: below this a page is unreadable, so a panel squeezed smaller hides the view instead.
+const MIN_SIZE = { width: 200, height: 120 };
+const TAB_ID = /^[A-Za-z0-9_.:-]{1,128}$/u;
+const OFF = { ok: false, reason: "off" };
+
+const isTabId = (tabId) => typeof tabId === "string" && TAB_ID.test(tabId);
+const liveContents = (tab) => (tab && tab.view && !tab.view.webContents.isDestroyed() ? tab.view.webContents : null);
+
+/** BD6: off with a remote profile, off under no-sandbox, on only in the hardened editions. */
+function webTabFor(edition, { remote, noSandbox }) {
+  return HARDENED_EDITIONS.has(edition) && !remote && !noSandbox;
+}
+
+// BD3: the one place a URL reaches a view, and it is checked here whatever the caller checked.
+function load(tab, url) {
+  const wc = liveContents(tab);
+  if (!wc || !isBrowsableUrl(url)) return false;
+  tab.chainUrl = url;
+  tab.url = url;
+  // The rejection repeats what did-fail-load already reported to the page (or an abort that a
+  // newer load caused), so it is not reported twice.
+  wc.loadURL(url).catch(() => {});
+  return true;
+}
+
+function stateOf(tab) {
+  const wc = liveContents(tab);
+  const history = wc && wc.navigationHistory;
+  return {
+    tabId: tab.id, url: tab.url, title: tab.title,
+    canGoBack: Boolean(history && history.canGoBack()), canGoForward: Boolean(history && history.canGoForward()),
+    loading: tab.loading, live: Boolean(wc), problem: tab.problem,
+  };
+}
+
+function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date.now, timers = globalThis, resolveHost = null, platform = process.platform }) {
+  const tabs = new Map();
+  let partition = null;
+  let browserSession = null;
+  const win = () => {
+    const w = mainWindow();
+    return w && !w.isDestroyed() ? w : null;
+  };
+  const toPage = (channel, payload) => {
+    const w = win();
+    if (w && !w.webContents.isDestroyed()) w.webContents.send(channel, payload);
+  };
+  const report = (tab, patch) => {
+    Object.assign(tab, patch);
+    if ("url" in patch) tab.chainUrl = patch.url;
+    toPage("browser:state", stateOf(tab));
+  };
+  const tabOf = (contents) => [...tabs.values()].find((tab) => liveContents(tab) === contents);
+
+  const ensurePartition = () => {
+    partition = partition || openPartition({
+      session,
+      resolveHost,
+      onProblem: (contents, problem) => { const tab = tabOf(contents); if (tab) report(tab, { problem }); },
+    }).then((ses) => { browserSession = ses; return ses; }, (error) => { partition = null; throw error; });
+    return partition;
+  };
+
+  const stopIdle = (tab) => {
+    if (tab.idle) timers.clearTimeout(tab.idle);
+    tab.idle = null;
+  };
+  const startIdle = (tab) => {
+    stopIdle(tab);
+    tab.idle = timers.setTimeout(() => retire(tab), IDLE_MS);
+  };
+
+  // The view goes; the tab stays, so the app can show its placeholder and open it again.
+  function retire(tab, { quiet = false } = {}) {
+    stopIdle(tab);
+    const view = tab.view;
+    if (!view) return;
+    tab.view = null;
+    tab.shown = false;
+    const w = win();
+    if (w) w.contentView.removeChildView(view);
+    if (!view.webContents.isDestroyed()) view.webContents.close();
+    if (!quiet) report(tab, { loading: false });
+  }
+
+  function hide(tab) {
+    if (!tab.view) return;
+    const wasShown = tab.shown;
+    tab.shown = false;
+    tab.view.setVisible(false);
+    const w = win();
+    if (w && tab.view.webContents.isFocused()) w.webContents.focus();
+    if (wasShown) startIdle(tab);
+  }
+
+  function makeRoom(except) {
+    const live = [...tabs.values()].filter((tab) => tab !== except && tab.view);
+    if (live.length < MAX_LIVE) return;
+    live.sort((a, b) => a.lastShown - b.lastShown);
+    retire(live[0]);
+  }
+
+  function build(tab, w, ses) {
+    makeRoom(tab);
+    const Ctor = View || require("electron").WebContentsView;
+    tab.view = new Ctor({ webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, webviewTag: false } });
+    tab.lastShown = now();
+    guardView(tab.view.webContents, {
+      chainUrl: () => tab.chainUrl,
+      load: (url) => load(tab, url),
+      report: (patch) => report(tab, patch),
+      isShown: () => tab.shown,
+      mainContents: () => w.webContents,
+      onChord: (chord) => toPage("browser:chord", { tabId: tab.id, chord }),
+      onCrash: () => hide(tab),
+      platform,
+    });
+    tab.view.setVisible(false);
+    w.contentView.addChildView(tab.view);
+    startIdle(tab);
+  }
+
+  async function open(tabId, text) {
+    if (!isTabId(tabId)) return OFF;
+    const address = readAddress(text);
+    if (!address.url) return { ok: false, reason: address.reason };
+    let ses;
+    try {
+      ses = await ensurePartition();
+    } catch {
+      return OFF;
+    }
+    const w = win();
+    if (!w) return OFF;
+    const tab = tabs.get(tabId) || { id: tabId, view: null, url: "", chainUrl: "", title: "", loading: false, problem: null, shown: false, lastShown: 0, idle: null };
+    tabs.set(tabId, tab);
+    if (!tab.view) build(tab, w, ses);
+    return load(tab, address.url) ? { ok: true, url: address.url } : OFF;
+  }
+
+  function place(tabId, rect) {
+    const tab = tabs.get(tabId);
+    const w = win();
+    if (!tab || !tab.view || !w) return;
+    const bounds = rect === null ? null : viewBounds(rect, w.webContents.getZoomFactor(), w.getContentBounds(), MIN_SIZE);
+    if (!bounds) { hide(tab); return; }
+    stopIdle(tab);
+    tab.view.setBounds(bounds);
+    tab.view.setVisible(true);
+    tab.shown = true;
+    tab.lastShown = now();
+  }
+
+  function act(tabId, action) {
+    const tab = tabs.get(tabId);
+    const wc = liveContents(tab);
+    if (!wc) return;
+    const history = wc.navigationHistory;
+    if (action === "back" && history.canGoBack()) history.goBack();
+    else if (action === "forward" && history.canGoForward()) history.goForward();
+    else if (action === "reload") wc.reload();
+    else if (action === "stop") wc.stop();
+    else if (action === "external" && isBrowsableUrl(tab.url)) shell.openExternal(tab.url);
+    else if (action === "focus" && tab.shown && win() && win().isFocused()) wc.focus();
+  }
+
+  function close(tabId) {
+    const tab = tabs.get(tabId);
+    if (!tab) return;
+    retire(tab, { quiet: true });
+    tabs.delete(tabId);
+  }
+
+  const hideAll = () => { for (const tab of tabs.values()) hide(tab); };
+
+  // BD13: a reload of the app's page, its crash or the window's close leaves no view over it.
+  function attach(w) {
+    w.webContents.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) hideAll(); });
+    w.webContents.on("render-process-gone", hideAll);
+    w.on("closed", () => {
+      for (const tab of tabs.values()) retire(tab, { quiet: true });
+      tabs.clear();
+    });
+  }
+
+  // Caveat: the views are told apart by their session; a webContents made in the browser
+  // partition by anything else would count as a web tab too, and nothing else makes one.
+  const ownsContents = (contents) => browserSession !== null && Boolean(contents) && contents.session === browserSession;
+
+  return { open, place, act, close, attach, ownsContents };
+}
+
+/** The contract of 2026-12-14; allowed(event) is the C12 check (main window top frame, app page). */
+function registerBrowserIpc(ipcMain, tabs, allowed) {
+  ipcMain.handle("browser:open", async (event, tabId, text) => (allowed(event) ? tabs.open(tabId, text) : OFF));
+  ipcMain.on("browser:place", (event, tabId, rect) => { if (allowed(event)) tabs.place(tabId, rect); });
+  ipcMain.on("browser:act", (event, tabId, action) => { if (allowed(event)) tabs.act(tabId, action); });
+  ipcMain.on("browser:close", (event, tabId) => { if (allowed(event)) tabs.close(tabId); });
+}
+
+module.exports = { createBrowserTabs, registerBrowserIpc, webTabFor, MAX_LIVE, IDLE_MS };
