@@ -58,6 +58,17 @@ async function rig(t, machine = {}, script = serveSftp({}), dir = null) {
   return { api, call, dir, systems, machines, fake, clock };
 }
 
+// A files frame's hello{machine}, through the real fs API and the real machines dispatcher (MS49).
+async function helloFrom(registry, systems, machine) {
+  const [{ createFsApi }, { createFsSessions }, { createMachineFs }] = await Promise.all([native("hostFsApi.mjs"), native("hostFsSessions.mjs"), native("hostFsMachines.mjs")]);
+  const roots = { list: async () => [], resolve: async () => null, access: async () => null };
+  const store = { find: () => null, list: () => [], has: () => false };
+  const sessions = createFsSessions({ roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true, machines: createMachineFs({ registry, systems, store, confirmShow: no }) });
+  const request = new Request("app://files/api/fs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "hello", machine }) });
+  Object.defineProperty(request, "initiatorOrigin", { value: "app://files" });
+  return createFsApi({ sessions, frameOf: () => "7:3", log: () => {} }).handle(request);
+}
+
 const rowOf = async (call, id) => (await call("GET", "/api/systems")).body.systems.find((row) => row.id === id);
 
 test("POST /api/systems adds a machine: 201 with id, label and kind only", async (t) => {
@@ -123,7 +134,7 @@ test("MS49: two stored machines at launch: GET ×3 dials neither and reads both 
   const ids = [];
   for (const label of ["Studio", "Lab"]) ids.push((await first.call("POST", "/api/systems", { ...office, label })).body.system.id);
   await first.machines.stopAll();
-  const { call, machines, fake } = await rig(t, {}, serveSftp({}), first.dir);
+  const { call, machines, systems, fake } = await rig(t, {}, serveSftp({}), first.dir);
   for (let i = 0; i < 3; i += 1) {
     const rows = ids.map((id) => rowOf(call, id));
     assert.deepEqual((await Promise.all(rows)).map(({ state, route, routes }) => ({ state, route, routes })), [
@@ -131,7 +142,7 @@ test("MS49: two stored machines at launch: GET ×3 dials neither and reads both 
     ]);
   }
   assert.equal(fake.calls.length, 0);
-  machines.link(ids[0]);
+  assert.equal((await helloFrom(machines, systems, ids[0])).status, 200);
   await flush();
   assert.deepEqual(new Set(fake.calls.map((c) => c.args.find((arg) => arg.startsWith("HostKeyAlias=")))), new Set([`HostKeyAlias=asap-${ids[0]}`]));
   assert.equal((await rowOf(call, ids[1])).state, "idle");
