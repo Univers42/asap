@@ -3,9 +3,13 @@
 // server swapping a folder for a link between our REALPATH and our OPEN (F1) is that no folder on
 // the way can be changed by anyone but us or root. Each check answers, never throws: a server that
 // cannot be asked is a folder that stays read-only.
+import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { tempName } from "./remoteNames.mjs";
 
 const SHARED_PATH = Object.freeze({ error: "PermissionDenied", why: "shared-path" });
+
+/** A wire error that carries the contract's `why` (WRITES-CONTRACT), so the answer can name the reason. */
+export const refused = (error, why) => Object.assign(fsFail(error), { why });
 const WRITABLE_BY_OTHERS = 0o022;
 const STICKY = 0o1000;
 
