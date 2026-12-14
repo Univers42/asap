@@ -115,3 +115,16 @@ test("dropWhere ends the matching watches of every socket with the last rescan a
   assert.equal(clock.pending(), 1);
   assert.deepEqual(sent, [{ op: "rescan", watch: gone[0] }, { op: "rescan", watch: gone[1] }]);
 });
+
+test("MW20: our own temp coming and going in a watched folder announces nothing; a user's look-alike does", async () => {
+  const { createPollHub, POLL_LIMITS } = await load();
+  const { clock, folder, relist, options } = setup();
+  const sent = [];
+  const watch = createPollHub(options).forSocket((message) => sent.push(message)).add({ machine: "m1", relist, first: await relist() });
+  folder.entries.push(entry(`.osionos-${"c3".repeat(16)}.tmp`));
+  await clock.advance(POLL_LIMITS.intervalMs * 2);
+  assert.deepEqual(sent, []);
+  folder.entries.push(entry(".notes.osionos-x.tmp"));
+  await clock.advance(POLL_LIMITS.intervalMs * 2);
+  assert.deepEqual(sent, [{ op: "changed", watch, names: [".notes.osionos-x.tmp"] }]);
+});

@@ -6,7 +6,7 @@ const path = require("node:path");
 
 const load = () => import(path.join(__dirname, "..", "native", "remoteFsOps.mjs"));
 
-const { HOME, ROOT, TREE, file, fakeClient } = require("./support/fake-remote-client.js");
+const { HOME, ROOT, TREE, dir, file, fakeClient } = require("./support/fake-remote-client.js");
 
 test("list answers fs-ops' shape, sorted, with symlinks kinded only when they stay inside (MS21)", async () => {
   const { list } = await load();
@@ -91,4 +91,16 @@ test("addable refuses a folder whose label would pass 80 characters (MS57)", asy
   for (const rel of ["long", "d".repeat(79)]) {
     await assert.rejects(addable(fakeClient(tree), rel), (error) => error.wireCode === "PermissionDenied", rel.length);
   }
+});
+
+test("MW20: a listing hides only our own temp grammar; a user's look-alike stays shown", async () => {
+  const { list } = await load();
+  const ours = `.osionos-${"a1".repeat(16)}.tmp`;
+  const tree = {
+    "/home": dir, [HOME]: dir, [ROOT]: dir,
+    [`${ROOT}/${ours}`]: file(""), [`${ROOT}/.osionos-${"b2".repeat(16)}.part`]: file(""),
+    [`${ROOT}/.notes.osionos-x.tmp`]: file("mine"), [`${ROOT}/.osionos-${"A1".repeat(16)}.tmp`]: file("mine"),
+  };
+  assert.deepEqual((await list(fakeClient(tree), ROOT, { rel: "" })).entries.map((shown) => shown.name),
+    [".notes.osionos-x.tmp", `.osionos-${"A1".repeat(16)}.tmp`]);
 });

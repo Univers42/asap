@@ -8,6 +8,7 @@ import { posix } from "node:path";
 import { FS_LIMITS, isFsRel } from "./.generated/hostfs/fs-wire.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { isLabel } from "./machineRoots.mjs";
+import { isOurTemp } from "./remoteNames.mjs";
 
 // Caveat: past 64 symlinks in one listing the rest show as "symlink" (not opened in the Explorer)
 // even when they point inside; it bounds one listing to 64 extra round trips. Under-reports only.
@@ -57,6 +58,8 @@ async function entriesOf(client, { root, dir, max, keep }) {
   const entries = [];
   let truncated = listed.truncated;
   for (const entry of listed.entries) {
+    // A save's or create's own temp is never shown (MW20); the grammar is ours alone.
+    if (isOurTemp(entry.name)) continue;
     const isLink = entry.kind === "symlink" && links > 0;
     if (isLink) links -= 1;
     const kind = isLink ? await linkKind(client, root, `${dir}/${entry.name}`) : entry.kind;

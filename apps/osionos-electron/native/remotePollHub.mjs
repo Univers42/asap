@@ -8,6 +8,7 @@
 // rewrite within one second) is never announced, and a change shows up to 5 s late. The cost is
 // one READDIR round trip per watched folder per 5 s per session, up to 32 per machine.
 import { WATCH_LIMITS } from "./.generated/hostfs/fs-watch.mjs";
+import { isOurTemp } from "./remoteNames.mjs";
 
 export const POLL_LIMITS = Object.freeze({ intervalMs: 5000, perMachine: 32, maxNames: WATCH_LIMITS.maxNames });
 // The folder itself is gone: the same last rescan fs-watch sends when the kernel drops a watch.
@@ -16,7 +17,8 @@ const GONE = new Set(["NotFound", "NotADirectory", "PermissionDenied"]);
 // two kinds never share an id; a session making four billion local watches would collide.
 const FIRST_ID = 2 ** 32;
 
-const snapshotOf = (listing) => new Map(listing.entries.map((entry) => [entry.name, `${entry.kind}:${entry.size}:${entry.mtimeMs}`]));
+// Our own temps (MW20) never reach a page as a change; a save is announced by its file alone.
+const snapshotOf = (listing) => new Map(listing.entries.filter((entry) => !isOurTemp(entry.name)).map((entry) => [entry.name, `${entry.kind}:${entry.size}:${entry.mtimeMs}`]));
 
 function changedNames(before, after) {
   const names = [];
