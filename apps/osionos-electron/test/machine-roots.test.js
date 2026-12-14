@@ -98,3 +98,48 @@ test("a local root's new id skips one a machine folder holds, and the local ids 
   assert.equal(added.id, "dddddddddddddddd");
   assert.deepEqual(await roots.ids(), ["dddddddddddddddd"]);
 });
+
+// A sealed-files double that counts reads and can refuse the next one, as a keychain that says no.
+function counted(files) {
+  const spy = { reads: 0, refuseNext: false };
+  spy.files = {
+    ...files,
+    read: (file) => {
+      spy.reads += 1;
+      if (spy.refuseNext) { spy.refuseNext = false; throw new Error("keychain said no"); }
+      return files.read(file);
+    },
+  };
+  return spy;
+}
+
+test("the folder list is read and unsealed once for N ops, and this store's writes keep it current (P1)", async (t) => {
+  const spy = counted(sealedFiles(null));
+  const { store } = await open(t, { files: spy.files });
+  const one = await store.add({ machine: A, path: "/srv/1", label: "1" });
+  const two = await store.add({ machine: A, path: "/srv/2", label: "2" });
+  for (let index = 0; index < 50; index += 1) {
+    assert.equal(store.has(one.id), true);
+    assert.equal(store.find(two.id).path, "/srv/2");
+    assert.equal(store.list(A).length, 2);
+  }
+  store.remove(one.id);
+  assert.deepEqual(store.list(A), [two]);
+  assert.equal(store.removeAllOf(A).length, 1);
+  assert.deepEqual(store.list(A), []);
+  assert.equal(spy.reads, 1);
+});
+
+test("a refused read is not kept: the next op reads the file again (P1)", async (t) => {
+  const { store: writer, file } = await open(t);
+  const added = await writer.add({ machine: A, path: "/srv/1", label: "1" });
+  const { openMachineRoots } = await import("../native/machineRoots.mjs");
+  const spy = counted(sealedFiles(null));
+  const reader = openMachineRoots({ file, files: spy.files });
+  spy.refuseNext = true;
+  assert.deepEqual(reader.list(A), []);
+  assert.deepEqual(reader.list(A), [added]);
+  reader.find(added.id).path = "/elsewhere";
+  assert.equal(reader.find(added.id).path, "/srv/1", "a caller cannot change the kept copy");
+  assert.equal(spy.reads, 2);
+});

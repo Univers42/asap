@@ -17,18 +17,33 @@ const isRecord = (value) => value && ROOT_ID.test(value.id) && typeof value.mach
 export function openMachineRoots({ file, files, isTaken = async () => false, newId = () => randomBytes(8).toString("hex") }) {
   // null when the file cannot be trusted: a damaged or locked file is shown as empty and never
   // overwritten, so the owner's list survives a keychain that said no once.
-  function load() {
-    let read;
-    try { read = files.read(file); } catch { return null; }
-    if (read === null) return [];
+  function read() {
+    let sealed;
+    try { sealed = files.read(file); } catch { return null; }
+    if (sealed === null) return [];
     try {
-      const parsed = JSON.parse(read.text);
+      const parsed = JSON.parse(sealed.text);
       return parsed?.version === VERSION && Array.isArray(parsed.roots) ? parsed.roots.filter(isRecord) : null;
     } catch { return null; }
   }
 
+  // Every file op asks find(); unsealing the file each time cost a keychain read per op (P1).
+  // Caveat: only this store's own writes replace the kept list (a failed write drops it, and an
+  // untrusted read is never kept). A change made to the file by another process (the owner
+  // restoring a backup, a second app run on the same profile) is not seen until relaunch, and this
+  // store's next write overwrites it with the kept list plus its own change.
+  let kept = null;
+  function load() {
+    kept ??= read();
+    return kept;
+  }
+
   const loaded = () => load() ?? [];
-  const save = (roots) => files.write(file, JSON.stringify({ version: VERSION, roots }));
+  function save(roots) {
+    kept = null;
+    files.write(file, JSON.stringify({ version: VERSION, roots }));
+    kept = roots;
+  }
   const shown = (record) => ({ id: record.id, label: record.label });
 
   async function freshId(own) {
@@ -69,7 +84,7 @@ export function openMachineRoots({ file, files, isTaken = async () => false, new
 
   return {
     has: (id) => loaded().some((record) => record.id === id),
-    find: (id) => loaded().find((record) => record.id === id) ?? null,
+    find: (id) => { const record = loaded().find((held) => held.id === id); return record ? { ...record } : null; },
     list: (machine) => loaded().filter((record) => record.machine === machine).map(shown),
     add,
     remove: (id) => drop((record) => record.id === id).length > 0,
