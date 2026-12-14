@@ -13,6 +13,7 @@ const { pathToFileURL } = require("node:url");
 const { isFilesPage } = require("./desktop-guards");
 const { sealedFiles } = require("./desktop-seal");
 const { askOwner } = require("./desktop-confirms");
+const { transferBox } = require("./desktop-transfer-box");
 
 const FRAME_HEADER = "x-asap-frame";
 const FILES_API = "app://files/api/fs";
@@ -129,10 +130,20 @@ const deleteBox = ({ label, name, folder = false, count = 0 }) => ({
 });
 
 // MS22: the folder is named as the page shows it, never by its remote path; the machine by its label.
-const showBox = ({ label, machine }) => ({
+// MW36/MW37: a shown folder takes edits unless its server cannot write it safely.
+const showBox = ({ label, machine, readOnly = false }) => ({
   buttons: ["Cancel", "Show"],
   message: `Show “${label}” of “${machine}” in the Explorer?`,
-  detail: "ASAP will be able to read files in that folder on that machine. Nothing there changes until you allow edits.",
+  detail: readOnly
+    ? "ASAP will be able to read files in that folder on that machine. That machine cannot change them safely, so it is shown read-only."
+    : "ASAP will be able to read and change files in that folder on that machine. Make read-only from its menu.",
+});
+
+// MW36: macOS shows `message` in the picker; a chosen folder takes edits at once.
+const folderPicker = Object.freeze({
+  title: "Show a folder in the Explorer",
+  message: "ASAP will be able to read and change files in the folder you choose. Make read-only from its menu.",
+  properties: ["openDirectory"],
 });
 
 // The machines' side of the Explorer (MS18, MS19): only with the files edition's machine registry.
@@ -160,13 +171,18 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   const { openHostRoots } = await load("hostRoots.mjs");
   const { createFsSessions } = await load("hostFsSessions.mjs");
   const { createFsApi } = await load("hostFsApi.mjs");
+  const { openJournal } = await load("transferJournal.mjs");
+  // MW29: what a crash left mid-paste is cleaned before any new paste can start.
+  const journal = await openJournal({ file: path.join(userDataDir, "files-edition", "transfers.journal") });
+  const recovered = await journal.recover();
+  if (recovered.removed || recovered.bothKept) log(`files host: transfer recovery removed ${recovered.removed} temp(s), kept both copies of ${recovered.bothKept}`);
   const live = () => { const win = window(); return win && !win.isDestroyed() ? win : null; };
   const mainFrame = () => { const win = live(); return win ? win.webContents.mainFrame : null; };
   const frameOf = (key) => filesFrameKey(key, { fromId: (p, r) => webFrameMain.fromId(p, r), mainFrame: mainFrame() });
   const chooseFolder = async () => {
     const win = live();
     if (!win) return null;
-    const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, { ...folderPicker, properties: [...folderPicker.properties] });
     return canceled || filePaths.length === 0 ? null : filePaths[0];
   };
   let roots = null;
@@ -186,6 +202,8 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
     confirmEdits: (root) => askOver(dialog, live(), editsBox(root)),
     confirmSensitive: (file) => askOver(dialog, live(), sensitiveBox(file)),
     confirmDelete: (entry) => askOver(dialog, live(), deleteBox(entry)),
+    confirmTransfer: (box) => askOver(dialog, live(), transferBox(box)),
+    journal,
     trash, host,
     isFocused: () => Boolean(live() && live().isFocused()),
     isLive: (key) => frameOf(key) !== null,
@@ -207,4 +225,4 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   };
 }
 
-module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, machineEditsBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, startFilesHost };
+module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, machineEditsBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, folderPicker, startFilesHost };

@@ -86,3 +86,25 @@ onto a pane was allowed only if a packaged measurement passed, and it did not.
   and no synthetic drag.
 - What this does not do: move between two roots, drag to or from the Finder, rename, delete.
   Recorded in `.out-of-scope/asap-local-cross-root-and-os-file-drag.md`.
+
+## Amendment: edits on by default (2026-12-14)
+
+Ruling: `research/rulings/machines-writes.md`, Amendment 1 (MW35–MW44); it amends LF32–LF34 of
+`research/rulings/disk-file-tabs.md`. Owner ask: "we want allow edits by default".
+
+- **Default (MW35).** A folder from this computer or from a machine is editable unless its record
+  says `readOnly: true`. The old `allowEdits` field is ignored on read and never written, so every
+  folder granted before this release becomes editable. The wire still carries `allowEdits`
+  (= `!readOnly`); callers are unchanged.
+- **Grant text (MW36).** The machine box and the local folder picker say the folder will be read
+  **and changed**, and that it can be made read-only from its menu.
+- **Machine grant (MW37).** The fresh server-read-only / MW6 / MW13 proof runs at grant. A refusal
+  still adds the folder, read-only, with its reason.
+- **Make read-only (MW38).** A new op in main, no box (it only turns safety on), checked again at
+  commit (LF34), so a save staged before it is refused.
+- **Allow edits… (MW39).** Only lifts `readOnly: true`, through main's box as before.
+- **Menu (MW40).** "Make read-only" when edits are on, "Allow edits…" only when they are off.
+- **Unchanged (MW41).** The arm gate, CAS, the delete box, never-replace, `.git` and link refusals,
+  removal, and the commit re-read.
+- What this does not do: no toast and no undo for a stray save; editor undo then another save
+  restores the bytes (MW42).

@@ -64,7 +64,7 @@ async function ownerSaysYes({ describe, inOneBox, confirmDelete }, rootId, { rel
 }
 
 // LF56, MW3: a rejection, or an entry still there once the Trash answered, is no-trash.
-async function intoTrash(trash, entry) {
+export async function intoTrash(trash, entry) {
   try {
     await trash(entry);
   } catch {

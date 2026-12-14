@@ -43,7 +43,9 @@ reads no private key, asks for no password and opens no port. Give one address p
 the machine (Wi-Fi, LAN, VPN, tailnet) in the order to try them; ASAP shows the machine's key
 fingerprint in its own box before anything is saved, and uses the first route that answers.
 
-- Folders on a machine open read-only in this release: you can browse and open files, not save.
+- Folders you add, on this computer or on a machine, are editable from the start: a save, rename
+  or move needs no Allow edits box. Folders added before this release become editable too.
+  Choose **Make read-only** from a folder's menu to stop changes; **Allow edits…** turns them back on.
 - The machine must accept your SSH key already (`~/.ssh/authorized_keys` on it). Password and
   passphrase prompts, jump hosts and editing a machine's routes after adding it are not supported.
 - Not on Windows yet.

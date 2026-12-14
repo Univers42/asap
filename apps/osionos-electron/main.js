@@ -17,6 +17,7 @@ const { ptyEnabledFor, terminalViewFor, createPtyBroker } = require("./desktop-p
 const { createTerminalView } = require("./desktop-terminal-view");
 const { createPtyTickets } = require("./desktop-pty-tickets");
 const { hostActionsFor } = require("./desktop-host-actions");
+const { startWebTab } = require("./desktop-browser");
 const { createAppHandler } = require("./desktop-app-protocol");
 const { createAppShortcuts } = require("./desktop-app-shortcuts");
 const { wireWindowKeys } = require("./desktop-keys");
@@ -102,6 +103,7 @@ const openMounts = (fill) => (mountsWindow ??= createMountsWindow({
 // the main window alone (C12).
 const MACHINE_WINDOW = { width: 1400, height: 900, frame: true, autoHideMenuBar: true, backgroundColor: "#ffffff" };
 app.on("web-contents-created", (_e, contents) => {
+  if (webTab && webTab.ownsContents(contents)) return;
   const openThrottle = createExternalOpenThrottle();
   const remote = isRemoteContents(contents);
   const isMachinePage = (url) => !remote && contents.opener != null && isMachineWindowUrl(url);
@@ -133,10 +135,9 @@ registerWindowIpc(ipcMain, { allowed: appTopFrame, current: () => mainWindow, wo
 
 // The local terminal (devil verdict 2026-10-31): FULL in the app's panel (C2); FILES in a view on
 // app://terminal laid over that panel (ADR 0097), so the app's page never holds a pty: it can only
-// place, show or hide the view. Shells live in a utilityProcess started on the first create
-// (C6); create and kill are re-checked by the broker against the one webContents allowed to drive
-// them (C5, T4). Each pty's I/O runs on its own MessageChannelMain, page to host, never through
-// main (ADR 0039).
+// place, show or hide the view. Shells live in a utilityProcess started on the first create (C6);
+// create and kill are re-checked by the broker against the one webContents allowed to drive them
+// (C5, T4). Each pty's I/O runs on its own MessageChannelMain, page to host, not main (ADR 0039).
 const PTY_ENABLED = ptyEnabledFor(EDITION);
 const TERMINAL_VIEW = terminalViewFor(EDITION) && !PROFILE.origin;
 const terminalView = TERMINAL_VIEW ? createTerminalView({ endShells: (id) => ptyBroker.killOwnedBy(id), mainWindow: () => mainWindow, allowed: appTopFrame }) : null;
@@ -154,6 +155,7 @@ if (terminalView) {
   ipcMain.on("terminal:show", terminalView.showFromApp);
   ipcMain.handle("terminal:clipboard-read", (event) => terminalView.readClipboard(event, () => clipboard.readText()));
 }
+const webTab = startWebTab({ edition: EDITION, remote: Boolean(PROFILE.origin), noSandbox: app.commandLine.hasSwitch("no-sandbox"), ipcMain, allowed: appTopFrame, mainWindow: () => mainWindow, session, shell, app });
 function startPtyHost() {
   const child = utilityProcess.fork(path.join(__dirname, "pty-host.js"), [], { serviceName: "osionos-terminal" });
   child.on("message", (message) => ptyBroker.onHostMessage(message));
@@ -187,7 +189,7 @@ function createWindow() {
       // navigation/window-open guards (web-contents-created) keep foreign pages out
       // of this window, and authz stays in the auth-gateway + Postgres RLS.
       webSecurity: webSecurityFor(EDITION),
-      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : [])],
+      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(webTab ? ["--osionos-web-tab"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : [])],
     },
   });
   mainWindow = win;
@@ -275,11 +277,10 @@ app.whenReady().then(async () => {
   if (process.env.ASAP_OPEN_DATABASES === "1" && filesEdition?.databases) {
     mainWindow.once("show", () => openMounts());
   }
-  // OS-level recovery works with a dead renderer while an ASAP window has focus.
+  // OS-level recovery works with a dead renderer; it reloads the main window, never a focused web tab view (SB13).
   // Remote profiles return above with their own reload target.
   shortcuts.set("CommandOrControl+Shift+R", () => {
-    const w = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
-    if (w) w.loadURL(appHome());
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.loadURL(appHome());
   });
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

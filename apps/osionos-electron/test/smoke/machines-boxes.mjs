@@ -5,6 +5,8 @@
 // Caveat: a box is found by "a new visible window", polled every 200 ms for 10 s; a host slower to
 // draw it reads FAIL (no box), never a pass. Which button the keys land on is judged by the
 // outcome the caller reads afterwards (an HTTP answer, a section), not by reading the box itself.
+// A window under 60 px tall is a hover tooltip, not a box (Chromium draws a frame's title, e.g.
+// "File on this computer", as its own 153x26 window): a box drawn that short would be missed.
 import { execFileSync } from "node:child_process";
 import { sleep } from "./smoke-cdp.mjs";
 
@@ -12,16 +14,20 @@ export const xdotool = (...args) => {
   try { return execFileSync("xdotool", args, { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
 };
 const visible = () => new Set(xdotool("search", "--onlyvisible", "--name", "").split("\n").filter(Boolean));
+const heightOf = (id) => Number(/Geometry: \d+x(\d+)/.exec(xdotool("getwindowgeometry", id))?.[1] ?? 0);
+const TOOLTIP_MAX_HEIGHT = 60;
 
 // Main refuses a box while one is up or after three in 10 s (hostFsBoxes.mjs createBoxLimiter).
 const BOX_SPACING_MS = 3600;
+
+const newWindows = (known) => [...visible()].filter((id) => !known.has(id) && heightOf(id) >= TOOLTIP_MAX_HEIGHT);
 
 export function boxes() {
   let known = visible();
   let lastBox = 0;
   const awaitBox = async () => {
     for (let waited = 0; waited <= 10_000; waited += 200) {
-      const fresh = [...visible()].filter((id) => !known.has(id));
+      const fresh = newWindows(known);
       if (fresh.length) { lastBox = Date.now(); return fresh.at(-1); }
       await sleep(200);
     }
@@ -32,6 +38,9 @@ export function boxes() {
     settle() { known = visible(); },
     // Waits until the last box is far enough back for main to draw the next one.
     async pace() { while (Date.now() - lastBox < BOX_SPACING_MS) await sleep(200); },
+    // Waits out main's box cap (3 boxes per 10 s, native/hostFsLimits.mjs picks/pickWindowMs): an add
+    // asks twice, so one right after another add's boxes is refused 429.
+    async rested() { while (Date.now() - lastBox < 10_500) await sleep(200); },
     // Answer the next box: `keys` are xdotool key names ("Tab", "Return"); `drawn` runs once the
     // box is up, before the keys. Returns the box's window name, or null when no box opened.
     async answer(keys, drawn) {
@@ -46,6 +55,10 @@ export function boxes() {
       return name || "(no name)";
     },
     async open() { return Boolean(await awaitBox()); },
+    // True when no window opened since settle(): a step that must ask nothing reads it at once.
+    quiet() { return newWindows(known).length === 0; },
+    // Whether a box is up right now, without waiting for one.
+    isUp() { return [...visible()].some((id) => !known.has(id)); },
   };
 }
 

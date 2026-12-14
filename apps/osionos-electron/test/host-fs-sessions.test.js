@@ -101,6 +101,7 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
 
   it("refuses a rename where edits are off, a delete with no Trash wired, and the Connector's own picker ops (LF34, LF56)", async () => {
     const id = sessions.hello("1:1");
+    roots.edits.delete(ID_A);
     const rename = { op: "rename", root: ID_A, rel: "src", to: "src2", overwrite: false };
     assert.deepEqual(await sessions.call(id, "1:1", rename), { error: "ReadOnly" });
     roots.edits.add(ID_A);
@@ -231,8 +232,9 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
       expect: sha("# hello"), create: false, overwrite: true, ...extra,
     });
 
-    it("answers ReadOnly in a folder whose edits were never allowed, and changes nothing (LF34)", async () => {
+    it("answers ReadOnly in a folder made read-only, and changes nothing (LF34, MW35)", async () => {
       const id = sessions.hello("1:1");
+      roots.edits.delete(ID_A);
       assert.deepEqual(await sessions.call(id, "1:1", save("# mine")), { error: "ReadOnly" });
       assert.equal(fs.readFileSync(file(), "utf8"), "# hello");
     });
@@ -318,10 +320,11 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
       assert.deepEqual(await sessions.call(other, "1:2", envrc("export A=3", "export A=2")), { error: "Interrupted" });
     });
 
-    it("turns a folder's edits on only by the owner's yes in main's box (LF32)", async () => {
+    it("turns a read-only folder's edits on only by the owner's yes in main's box (LF32, MW39)", async () => {
       const asked = [];
       let answer = false;
       sessions = open({ confirmEdits: async (what) => { asked.push(what); return answer; } });
+      roots.edits.delete(ID_A);
       const id = sessions.hello("1:1");
       assert.deepEqual(await sessions.call(id, "1:1", { op: "allowEdits", root: ID_B }), { error: "PermissionDenied" });
       assert.deepEqual(await sessions.call(id, "1:1", { op: "allowEdits", root: ID_A }), { ok: true, allowEdits: false });
@@ -336,6 +339,7 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
 
     it("counts the edits box in the same 3 per 10 s as the folder picker, and needs focus (LF29)", async () => {
       sessions = open({ confirmEdits: async () => false });
+      roots.edits.delete(ID_A);
       const id = sessions.hello("1:1");
       focused = false;
       assert.deepEqual(await sessions.call(id, "1:1", { op: "allowEdits", root: ID_A }), { error: "Interrupted" });

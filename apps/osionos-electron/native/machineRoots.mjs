@@ -1,8 +1,9 @@
 // The folders of a machine the Explorer shows (ruling machines-ssh MS18, MS23). One file,
 // files-edition/machine-folders.json, sealed like systems.json and written whole through a temp
 // file, so a crash leaves the old list. A record keeps the remote realpath for main and a label for
-// the page; the page never sees the path. A record starts read-only; setAllowEdits stores the
-// owner's yes from main's own box (ruling machines-writes MW18), and a write reads it back at commit.
+// the page; the page never sees the path. A record takes edits unless it holds readOnly: true
+// (ruling machines-writes MW35): added so when the server refuses writes (MW37, with its why), or set
+// by Make read-only. setAllowEdits stores the owner's choice (MW18); a write reads it back at commit.
 import { randomBytes } from "node:crypto";
 import { MAX_ROOTS } from "./.generated/hostfs/fs-roots.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
@@ -17,6 +18,10 @@ const ROOT_ID = /^[a-f0-9]{16}$/;
 // owner adds a shallower folder instead.
 const LABEL_MAX = 80;
 export const isLabel = (label) => typeof label === "string" && label !== "" && label.length <= LABEL_MAX && !label.startsWith("/") && !mounts.hasHiddenCharacter(label);
+// MW35: the legacy allowEdits field is dropped on read, so no save writes it again.
+const current = ({ id, machine, path, label, readOnly, why }) => (readOnly === true
+  ? { id, machine, path, label, readOnly: true, ...(typeof why === "string" ? { why } : {}) }
+  : { id, machine, path, label });
 const isRecord = (value) => value && ROOT_ID.test(value.id) && typeof value.machine === "string" && typeof value.path === "string" && isLabel(value.label);
 
 export function openMachineRoots({ file, files, isTaken = async () => false, newId = () => randomBytes(8).toString("hex") }) {
@@ -28,7 +33,7 @@ export function openMachineRoots({ file, files, isTaken = async () => false, new
     if (sealed === null) return [];
     try {
       const parsed = JSON.parse(sealed.text);
-      return parsed?.version === VERSION && Array.isArray(parsed.roots) ? parsed.roots.filter(isRecord) : null;
+      return parsed?.version === VERSION && Array.isArray(parsed.roots) ? parsed.roots.filter(isRecord).map(current) : null;
     } catch { return null; }
   }
 
@@ -63,7 +68,7 @@ export function openMachineRoots({ file, files, isTaken = async () => false, new
   let chain = Promise.resolve();
   const serial = (task) => { const next = chain.then(task, task); chain = next.catch(() => {}); return next; };
 
-  const add = ({ machine, path, label }) => serial(async () => {
+  const add = ({ machine, path, label, readOnly, why }) => serial(async () => {
     if (!isLabel(label) || typeof machine !== "string" || typeof path !== "string") throw fsFail("Io");
     const before = load();
     if (before === null) throw fsFail("Io");
@@ -74,7 +79,7 @@ export function openMachineRoots({ file, files, isTaken = async () => false, new
     const roots = load();
     if (roots === null) throw fsFail("Io");
     if (roots.filter((record) => record.machine === machine).length >= MAX_ROOTS) throw fsFail("NoSpace");
-    save([...roots, { id, machine, path, label, allowEdits: false }]);
+    save([...roots, current({ id, machine, path, label, readOnly, why })]);
     return { id, label };
   });
 
@@ -83,7 +88,7 @@ export function openMachineRoots({ file, files, isTaken = async () => false, new
     const roots = load();
     if (roots === null) throw fsFail("Io");
     if (!roots.some((record) => record.id === id)) return false;
-    save(roots.map((record) => (record.id === id ? { ...record, allowEdits: allowed === true } : record)));
+    save(roots.map((record) => (record.id === id ? current({ ...record, readOnly: allowed !== true, why: undefined }) : record)));
     return true;
   });
 

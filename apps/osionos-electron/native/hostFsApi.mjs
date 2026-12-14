@@ -62,13 +62,20 @@ function readCall(message) {
   if (op === "hello") return readHello(message);
   if (typeof session !== "string" || !SESSION.test(session)) return null;
   if (op === "chooseRoot") return keysAre(fields, []) ? { op, session, fields } : null;
-  if (op === "allowEdits" || op === "asWorkspace") return keysAre(fields, ["root"]) && isRoot(fields.root) ? { op, session, fields } : null;
+  if (op === "allowEdits" || op === "makeReadOnly" || op === "asWorkspace") return keysAre(fields, ["root"]) && isRoot(fields.root) ? { op, session, fields } : null;
   if (op === "pageOf") return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && isRel(fields.rel) ? { op, session, fields } : null;
   // LF65: a move names what moves and the folder it goes into, never a new name; "" is the top.
   if (op === "move") {
     const shaped = keysAre(fields, ["root", "rel", "toDir"]) && isRoot(fields.root) && fields.rel !== "" && isFsRel(fields.rel) && isFsRel(fields.toDir);
     return shaped ? { op, session, fields } : null;
   }
+  // MW21: a clip names one entry and a mode; a paste names only where to, never what it pastes.
+  if (op === "clip" || op === "duplicate") {
+    const keys = op === "clip" ? ["root", "rel", "mode"] : ["root", "rel"];
+    const shaped = keysAre(fields, keys) && isRoot(fields.root) && fields.rel !== "" && isFsRel(fields.rel) && (op === "duplicate" || typeof fields.mode === "string");
+    return shaped ? { op, session, fields } : null;
+  }
+  if (op === "paste") return keysAre(fields, ["root", "toDir"]) && isRoot(fields.root) && isFsRel(fields.toDir) ? { op, session, fields } : null;
   // ADR 0109: the host actions name an entry, never a path; copyPath says which of its two texts.
   if (op === "reveal" || op === "openTerminal") return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && isFsRel(fields.rel) ? { op, session, fields } : null;
   if (op === "copyPath") {

@@ -46,7 +46,7 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-api-")));
     fs.writeFileSync(path.join(dir, "a.md"), "# a");
     performed = [];
-    const roots = { list: async () => [{ id: ID_A, label: "~/a", missing: false, allowEdits: false }], resolve: async (id) => (id === ID_A ? dir : null), access: async (id) => (id === ID_A ? { real: dir, allowEdits: false } : null), add: async () => null, remove: async () => true };
+    const roots = { list: async () => [{ id: ID_A, label: "~/a", missing: false, allowEdits: false }], resolve: async (id) => (id === ID_A ? dir : null), access: async (id) => (id === ID_A ? { real: dir, allowEdits: false } : null), add: async () => null, remove: async () => true, describe: async (id) => (id === ID_A ? { label: "~/a", path: dir, allowEdits: false } : null), makeReadOnly: async () => {} };
     sessions = createFsSessions({ roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true });
     const call = sessions.call;
     // Records an op only once the sessions served it, not when a refusal reached them.
@@ -113,6 +113,16 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
     assert.deepEqual(performed, []);
   });
 
+  it("takes Make read-only with exactly a root, and nothing else (MW38)", async () => {
+    const session = await hello();
+    assert.equal((await api.handle(post({ op: "makeReadOnly", session, root: ID_A, rel: "" }))).status, 400);
+    assert.equal((await api.handle(post({ op: "makeReadOnly", session, root: "x" }))).status, 400);
+    assert.deepEqual(performed, []);
+    const response = await api.handle(post({ op: "makeReadOnly", session, root: ID_A }));
+    assert.deepEqual(await response.json(), { ok: true, allowEdits: false });
+    assert.deepEqual(performed, ["makeReadOnly"]);
+  });
+
   it("answers a new folder ReadOnly when its shape is right", async () => {
     const session = await hello();
     const response = await api.handle(post({ op: "mkdir", session, root: ID_A, rel: "new" }));
@@ -132,6 +142,23 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
       const response = await api.handle(post({ op: "move", session, root: ID_A, rel: "a", toDir }));
       assert.deepEqual(await response.json(), { error: "ReadOnly" }, toDir);
     }
+  });
+
+  it("MW21 takes a clip of root, rel and a mode, a paste of root and toDir only, a duplicate of root and rel", async () => {
+    const session = await hello();
+    const bad = [
+      { op: "clip", session, root: ID_A, rel: "a" }, { op: "clip", session, root: ID_A, rel: "a", mode: 1 },
+      { op: "clip", session, root: ID_A, rel: "a/..", mode: "copy" }, { op: "clip", session, root: ID_A, rel: "a", mode: "copy", toDir: "" },
+      { op: "paste", session, root: ID_A }, { op: "paste", session, root: ID_A, toDir: "", rel: "a" },
+      { op: "paste", session, root: ID_A, toDir: "." }, { op: "duplicate", session, root: ID_A, rel: "" },
+      { op: "duplicate", session, root: ID_A, rel: "a", toDir: "" },
+    ];
+    for (const body of bad) assert.equal((await api.handle(post(body))).status, 400, JSON.stringify(body));
+    const good = [
+      { op: "clip", session, root: ID_A, rel: "a", mode: "copy" }, { op: "paste", session, root: ID_A, toDir: "" },
+      { op: "duplicate", session, root: ID_A, rel: "a" },
+    ];
+    for (const body of good) assert.equal((await api.handle(post(body))).status, 200, JSON.stringify(body));
   });
 
   it("puts no Access-Control-Allow-* header on any answer (LF3)", async () => {

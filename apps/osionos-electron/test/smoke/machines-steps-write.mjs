@@ -1,14 +1,15 @@
 // Write steps of the machines smoke on machine R's folder (MW, phase 2): the right-click menu at
-// the pointer, Allow edits… through main's box, a save that lands on R's disk keeping the file's
-// mode, New file / New folder from the menus, and an F2 rename that the open tab follows.
+// the pointer offering every write on arrival (MW35), a stray keystroke saved then undone back to
+// the original bytes (MW42), a save that lands on R's disk keeping the file's mode, New file / New
+// folder from the menus and an F2 rename that the open tab follows, none of them asking a box.
 // Caveat: disk effects are read from R's own folder (fx.root, the same filesystem as the sshd), in
 // bounded polls of 8 s; a slower link reads FAIL, never a pass. Main disarms the frames while a
 // box has the focus, so every gesture after a box starts with a press in the tree (focusRow).
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { until } from "./machines-page.mjs";
 import { FILES_PAGE, paneIframe, tabTitles, treeRow } from "./machines-frames.mjs";
-import { YES_SECOND } from "./machines-boxes.mjs";
 import { TEXT_BODY, TEXT_MODE, TEXT_NAME, UNICODE_NAME } from "./machines-fixture.mjs";
 import { rows } from "./machines-steps-folder.mjs";
 import { areaPoint, chooseItem, closeMenu, focusRow, itemOf, nameInput, openMenu } from "./machines-tree.mjs";
@@ -18,46 +19,55 @@ export const RENAMED = "notes-renamed.txt";
 export const MADE_FILE = "made-by-asap.txt";
 export const MADE_DIR = "made-folder";
 export const ANCHOR = "deep";
-const READ_ONLY = "Edits are off for this folder. Choose Allow edits… to turn them on.";
 
 const bytes = (file) => { try { return readFileSync(file, "utf8"); } catch { return null; } };
 export const onDisk = (ctx, ...parts) => existsSync(join(ctx.fx.root, ...parts));
-const rowOf = (name) => `${treeRow(name)}?.querySelector("div")`;
-const menuText = (menu) => JSON.stringify(menu?.items.map((i) => `${i.label}${i.disabled ? " (held)" : ""}`));
+export const rowOf = (name) => `${treeRow(name)}?.querySelector("div")`;
+export const menuText = (menu) => JSON.stringify(menu?.items.map((i) => `${i.label}${i.disabled ? " (held)" : ""}`));
 
-// The menu on a file row, before edits are allowed: at the pointer, inside, Rename/Delete held.
+// The menu on a file row of a folder just shown: at the pointer, inside, every write offered (MW35).
 async function menuOnRow(ctx) {
   const { p, say, tree, treeIframe } = ctx;
   const opened = await openMenu(ctx, tree, treeIframe, rowOf(TEXT_NAME));
   const menu = opened?.menu;
   say("row-menu-opens-at-the-pointer", Boolean(opened?.atPointer && opened.inside), opened ? `menu at ${Math.round(menu.left)},${Math.round(menu.top)} ${Math.round(menu.width)}x${Math.round(menu.height)} in ${menu.w}x${menu.h}, at pointer ${opened.atPointer}, inside ${opened.inside}` : "no menu after a right-click");
-  const held = ["Rename", "Delete"].every((label) => itemOf(menu, label)?.disabled);
-  say("row-menu-holds-writes-while-read-only", held && menu?.reason === READ_ONLY && Boolean(itemOf(menu, "Allow edits…")), `items ${menuText(menu)}, reason ${JSON.stringify(menu?.reason)}`);
+  const open = ["Rename", "Delete"].every((label) => itemOf(menu, label) && !itemOf(menu, label).disabled);
+  say("row-menu-offers-writes-on-arrival", open && !menu?.reason && Boolean(itemOf(menu, "Make read-only")) && !itemOf(menu, "Allow edits…"), `items ${menuText(menu)}, reason ${JSON.stringify(menu?.reason)}`);
   await p.shot("menu-on-machine-row");
+  await closeMenu(ctx, tree);
   return Boolean(menu);
 }
 
-async function allowEdits(ctx) {
-  const { p, box, say, info, tree, treeIframe } = ctx;
+const sha256 = (file) => { try { return createHash("sha256").update(readFileSync(file)).digest("hex"); } catch { return null; } };
+export const typeAtEnd = async ({ p, c, fr, filePane }, text) => {
+  await fr.press(filePane, paneIframe, `document.querySelector(".monaco-editor .view-lines")`);
+  await p.key("End", "End", 2);
+  await c.send("Input.insertText", { text });
+};
+
+// MW42: a stray keystroke saved, then the editor's undo saved again, gives back the original bytes.
+async function strayUndone(ctx) {
+  const { p, fx, box, say, filePane } = ctx;
+  if (!filePane) return say("stray-save-undone-to-the-original-bytes", false, "no file pane from step e");
+  const file = join(fx.root, TEXT_NAME);
+  const before = sha256(file);
   box.settle();
-  await box.pace();
-  const chosen = await chooseItem(ctx, tree, treeIframe, "Allow edits…");
-  const name = await box.answer(YES_SECOND, () => p.screen("allow-edits-box"));
-  info("allow-edits-box", `chosen ${Boolean(chosen)}, box ${JSON.stringify(name)}`);
-  const again = await until(() => openMenu(ctx, tree, treeIframe, rowOf(TEXT_NAME)), (o) => o && !itemOf(o.menu, "Allow edits…"), 8000);
-  const menu = again?.menu;
-  say("allow-edits-turns-writes-on", Boolean(name && menu && !itemOf(menu, "Allow edits…") && itemOf(menu, "Rename") && !itemOf(menu, "Rename").disabled), `box ${name ? "answered" : "never opened"}, menu after ${menuText(menu)}`);
-  await closeMenu(ctx, tree);
+  await typeAtEnd(ctx, "x");
+  await p.key("s", "KeyS", 2);
+  const stray = await until(() => Promise.resolve(bytes(file)), (b) => b === `${TEXT_BODY}x`, 8000);
+  await p.key("z", "KeyZ", 2);
+  await p.key("s", "KeyS", 2);
+  const back = await until(() => Promise.resolve(bytes(file)), (b) => b === TEXT_BODY, 8000);
+  const after = sha256(file);
+  say("stray-save-undone-to-the-original-bytes", stray === `${TEXT_BODY}x` && back === TEXT_BODY && before !== null && after === before && box.quiet(), `stray save landed ${stray === `${TEXT_BODY}x`}, sha256 before ${before}, after ${after}, box opened ${!box.quiet()}`);
 }
 
 // A save from the open tab: the bytes on R's disk change and the file keeps mode 0640.
 async function save(ctx) {
-  const { p, c, fr, fx, say, filePane } = ctx;
+  const { p, fr, fx, say, filePane } = ctx;
   if (!filePane) return say("save-lands-on-the-machine", false, "no file pane from step e");
   const file = join(fx.root, TEXT_NAME);
-  await fr.press(filePane, paneIframe, `document.querySelector(".monaco-editor .view-lines")`);
-  await p.key("End", "End", 2);
-  await c.send("Input.insertText", { text: EDIT });
+  await typeAtEnd(ctx, EDIT);
   await p.key("s", "KeyS", 2);
   const want = TEXT_BODY + EDIT;
   const got = await until(() => Promise.resolve(bytes(file)), (b) => b === want, 8000);
@@ -119,8 +129,10 @@ async function renameF2(ctx) {
 export async function stepsWrite(ctx) {
   if (!ctx.tree) return ctx.say("write-steps", false, "no folder tree from step d");
   if (!(await menuOnRow(ctx))) return;
-  await allowEdits(ctx);
+  await strayUndone(ctx);
+  ctx.box.settle();
   await save(ctx);
   await creates(ctx);
   await renameF2(ctx);
+  ctx.say("writes-ask-no-box", ctx.box.quiet(), ctx.box.quiet() ? "save, New file, New folder and F2 rename opened no box" : "a window opened during the writes");
 }
