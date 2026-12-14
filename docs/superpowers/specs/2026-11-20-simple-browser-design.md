@@ -281,6 +281,7 @@ One seam between `apps/osionos-electron` and the app. Conditions cited are ADR 0
 | Member | Direction | Meaning |
 | --- | --- | --- |
 | `open(tabId, text)` | page → main, `invoke` | Creates the tab's view if needed and loads `text` through main's check. `text` is what the owner typed or a built search URL. Resolves `{ ok: true, url }` or `{ ok: false, reason }` with `reason` one of `"not-an-address"`, `"refused-scheme"`, `"too-long"`, `"off"`. Never throws for bad input. |
+| `search(tabId, template, query)` | page → main, `invoke` | A web search. Main checks the template against the search template rules below, fills it with the query and loads the result, so the check does not rest on the page (BD7). Resolves like `open`, with the extra reason `"refused-template"`. |
 | `place(tabId, rect \| null)` | page → main, `send` | Where the tab's placeholder is, in CSS pixels of the viewport, or `null` to hide. Same meaning as `placeTerminal`. No reply. |
 | `act(tabId, action)` | page → main, `send` | `action` is `"back"`, `"forward"`, `"reload"`, `"stop"`, `"external"` (open the current URL in the system browser) or `"focus"` (give the view the keyboard; honoured only while the main window is focused and the view is shown). |
 | `close(tabId)` | page → main, `send` | Closes the view and its `webContents`. Closing an unknown tab is a no-op. |
