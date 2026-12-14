@@ -188,3 +188,50 @@ it("a missing router binary rejects with code 127 and leaves no process behind (
   assert.deepEqual(children().filter((p) => !before.includes(p)), []);
   fs.rmSync(dir, { recursive: true });
 });
+
+it("stop() sends SIGKILL after stopGraceMs when SIGTERM is ignored, clears timer on early exit, and killNow() skips stopped children", async () => {
+  const { EventEmitter } = require("node:events");
+  const fs = require("node:fs");
+  const http = require("node:http");
+  const os = require("node:os");
+  const { createRouterChild } = await childModule();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "router-stop-grace-"));
+  const binary = path.join(dir, "fake-router");
+  const runCase = async (ignoreTerm) => {
+    const signals = [];
+    let health = null;
+    const spawnProcess = (_cmd, _args, options) => {
+      const fake = Object.assign(new EventEmitter(), {
+        exitCode: null,
+        signalCode: null,
+        kill(sig) {
+          signals.push(sig);
+          if (sig === "SIGKILL" || !ignoreTerm) {
+            fake.signalCode = sig;
+            setImmediate(() => fake.emit("exit", null, sig));
+          }
+        },
+      });
+      health = http.createServer((_q, r) => r.end("ok"));
+      health.listen(Number(options.env.DATA_PLANE_ROUTER_PORT), "127.0.0.1");
+      return fake;
+    };
+    const router = createRouterChild({ binary, dataDir: path.join(dir, String(ignoreTerm)), readyTimeoutMs: 2000, stopGraceMs: 20, spawnProcess });
+    router.killNow();
+    try {
+      await router.setMounts([{ id: "m", engine: "sqlite", dsn: "x" }]);
+      await router.stop();
+      await new Promise((r) => setTimeout(r, 50));
+      router.killNow();
+    } finally {
+      if (health) { health.closeAllConnections(); health.close(); }
+    }
+    return signals;
+  };
+  try {
+    assert.deepEqual(await runCase(true), ["SIGTERM", "SIGKILL"]);
+    assert.deepEqual(await runCase(false), ["SIGTERM"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -72,9 +72,10 @@ export const routerMounts = (mounts) => JSON.stringify(Object.fromEntries(mounts
 // acceptsUnverifiedSqlServer(mounts): whether this start skips SQL Server certificate checks
 // (desktop-mounts.js trustsLocalSqlServerCertificate); decided again on every start.
 // spawnProcess and platform exist for the tests of the start command (ND12).
-export function createRouterChild({ binary, dataDir, key = randomBytes(32).toString("hex"), readyTimeoutMs = 15000, acceptsUnverifiedSqlServer = () => false, spawnProcess = spawn, platform = process.platform }) {
+export function createRouterChild({ binary, dataDir, key = randomBytes(32).toString("hex"), readyTimeoutMs = 15000, stopGraceMs = 3000, acceptsUnverifiedSqlServer = () => false, spawnProcess = spawn, platform = process.platform }) {
   const [command, args] = routerCommand(binary, platform);
   let child = null;
+  let live = null;
   let url = null;
   let port = null;
   let reviving = null;
@@ -95,13 +96,27 @@ export function createRouterChild({ binary, dataDir, key = randomBytes(32).toStr
     });
   }
 
+  // WHY: a router blocked in macOS's TCC open() prompt ignores SIGTERM, leaving an orphan process
+  // after quit; SQLite survives SIGKILL by its rollback or WAL journal.
+  // Caveat: a write the router was in the middle of is rolled back by SQLite on the next open, not finished.
   async function stop() {
     await reviving;
     const running = child;
     child = null;
     url = null;
     if (!running || running.exitCode !== null || running.signalCode) return;
-    await new Promise((resolve) => { running.once("exit", resolve); running.kill("SIGTERM"); });
+    await new Promise((resolve) => {
+      let timer = null;
+      const done = () => { clearTimeout(timer); resolve(); };
+      running.once("exit", done);
+      timer = setTimeout(() => { running.kill("SIGKILL"); }, stopGraceMs);
+      running.kill("SIGTERM");
+    });
+  }
+
+  function killNow() {
+    if (!live || live.exitCode !== null || live.signalCode) return;
+    try { live.kill("SIGKILL"); } catch { /* already gone */ }
   }
 
   async function start(mounts) {
@@ -126,8 +141,12 @@ export function createRouterChild({ binary, dataDir, key = randomBytes(32).toStr
         NANO_MOUNTS: routerMounts(mounts), RUST_LOG: "warn" }) });
     } finally { closeSync(log); }
     let failed = null;
+    live = spawned;
     spawned.once("error", (e) => { failed = e.message; });
-    spawned.once("exit", (code, signal) => { failed ??= `exited (${signal ?? `code ${code}`})`; });
+    spawned.once("exit", (code, signal) => {
+      if (live === spawned) live = null;
+      failed ??= `exited (${signal ?? `code ${code}`})`;
+    });
     const origin = `http://${LOOPBACK}:${port}`;
     for (const deadline = Date.now() + readyTimeoutMs; Date.now() < deadline; await sleep(200)) {
       if (failed) break;
@@ -156,5 +175,6 @@ export function createRouterChild({ binary, dataDir, key = randomBytes(32).toStr
       return r.ok ? { ok: true, tables: (body.tables ?? []).length } : { ok: false, message: String(body.message ?? `status ${r.status}`) };
     },
     stop,
+    killNow,
   };
 }
