@@ -99,7 +99,7 @@ test("a folder that went away gets one last rescan and its watch ends; a refused
   assert.equal(clock.pending(), 0);
 });
 
-test("dropWhere ends the matching watches of every socket, without a message", async () => {
+test("dropWhere ends the matching watches of every socket with the last rescan a gone folder gets (F12)", async () => {
   const { createPollHub } = await load();
   const { clock, relist, options } = setup();
   const hub = createPollHub(options);
@@ -113,5 +113,5 @@ test("dropWhere ends the matching watches of every socket, without a message", a
   assert.equal(a.has(gone[0]) || b.has(gone[1]), false);
   assert.equal(a.has(kept), true);
   assert.equal(clock.pending(), 1);
-  assert.deepEqual(sent, []);
+  assert.deepEqual(sent, [{ op: "rescan", watch: gone[0] }, { op: "rescan", watch: gone[1] }]);
 });

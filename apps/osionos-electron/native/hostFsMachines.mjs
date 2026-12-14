@@ -54,8 +54,13 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
   const isMissing = (machine, id) => !isUp(machine) || Boolean(checks.get(machine)?.failed.has(id));
 
   return function machinesFor({ inOneBox, broadcast, enqueue }) {
+    // A dropped machine root's id answers NotFound and never falls through to this computer's
+    // folders (F12). Caveat: kept in memory for this run only, so after a relaunch the id is just
+    // unknown again; a local root later drawn with the same id (chance 2^-64) would answer NotFound.
+    const goneRoots = new Set();
+
     registry.onForget(async (machine) => {
-      store.removeAllOf(machine);
+      for (const record of store.removeAllOf(machine)) goneRoots.add(record.id);
       hub.dropWhere((watch) => watch.machine === machine);
       checks.delete(machine);
       broadcast({ op: "roots" });
@@ -114,6 +119,7 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
       if (SERVED.has(request.op)) return served(session, record, request);
       if (request.op === "removeRoot") {
         store.remove(record.id);
+        goneRoots.add(record.id);
         hub.dropWhere((held) => held.root === record.id);
         broadcast({ op: "roots" });
         return { ok: true };
@@ -132,7 +138,9 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
         session.remote.remove(request.watch);
         return { ok: true };
       }
-      const record = typeof request.root === "string" ? store.find(request.root) : null;
+      if (typeof request.root !== "string") return null;
+      if (goneRoots.has(request.root)) return { error: "NotFound" };
+      const record = store.find(request.root);
       return record ? onRoot(session, record, request) : null;
     }
 

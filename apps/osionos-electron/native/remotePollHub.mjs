@@ -1,7 +1,8 @@
 // A machine folder's watch (ruling machines-ssh MS24). SFTP v3 has no change notification, so a
 // watch re-lists its folder every 5 s through the link's run() and announces what differs with
 // fs-watch's messages: `changed` with the names, or one `rescan` past 64 names. A watch polls only
-// while its socket holds it; unwatch, a closed session or a dropped root stops it at once.
+// while its socket holds it; unwatch, a closed session or a dropped root stops it at once, and a
+// dropped root or machine sends that watch the last rescan a gone folder gets (F12).
 //
 // Caveat: a change that keeps the name, the kind, the size and the mtime second (a same-length
 // rewrite within one second) is never announced, and a change shows up to 5 s late. The cost is
@@ -77,7 +78,9 @@ export function createPollHub({ schedule = setTimeout, cancel = clearTimeout, li
     const handle = {
       add, remove: drop, has: (id) => watches.has(id),
       closeAll: () => { for (const id of [...watches.keys()]) drop(id); sockets.delete(handle); },
-      dropWhere: (match) => { for (const [id, watch] of [...watches]) if (match(watch)) drop(id); },
+      dropWhere: (match) => {
+        for (const [id, watch] of [...watches]) if (match(watch) && drop(id)) send({ op: "rescan", watch: id });
+      },
     };
     sockets.add(handle);
     return handle;

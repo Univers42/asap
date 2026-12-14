@@ -10,6 +10,8 @@ const { ROOT, file, fakeClient } = require("./support/fake-remote-client.js");
 const { MACHINE, LOCAL_ID, setup, addNotes } = require("./support/machine-fs-world.js");
 
 const ADDRESS = "1b6c2f1e-4a7d-4c3b-9f21-6d8e5a4b3c2d";
+// An event without the session sequence number every push carries.
+const unsequenced = (events) => events.map(({ seq: _seq, ...event }) => event);
 const LEAK = /zz-probe-user|\/home\/|\/etc|\/srv|\/var|build-host|10\.0\.0\.7/;
 
 describe("a machine session's Explorer (MS18, MS22, MS26)", { skip: process.platform === "win32" && "Windows is off this round (LF23)" }, () => {
@@ -109,13 +111,15 @@ describe("one kind per root (MS19)", { skip: process.platform === "win32" && "Wi
     assert.deepEqual(world.resolved, []);
   });
 
-  it("removes a machine root from any session and tells every session", async () => {
+  it("removes a machine root from any session, tells every session, and a watcher gets its last rescan (F12)", async () => {
+    const { watch } = (await world.answer({ op: "watch", session, root, rel: "" })).body;
     world.events(plain);
     world.events(session);
     assert.deepEqual((await world.answer({ op: "removeRoot", session: plain, root })).body, { ok: true });
     assert.deepEqual((await world.answer({ op: "roots", session })).body, { ok: true, roots: [] });
     assert.deepEqual(world.events(plain).map((event) => event.op), ["roots"]);
-    assert.deepEqual(world.events(session).map((event) => event.op), ["roots"]);
+    assert.deepEqual(unsequenced(world.events(session)), [{ op: "rescan", watch }, { op: "roots" }]);
+    assert.deepEqual((await world.answer({ op: "list", session: plain, root, rel: "" })).body, { error: "NotFound" });
     assert.deepEqual(world.resolved, []);
   });
 });
@@ -138,20 +142,27 @@ describe("a link that is not up refuses without a run (MS20)", { skip: process.p
     });
   }
 
-  it("drops a forgotten machine's folders and watches, and tells every session", async (t) => {
+  it("drops a forgotten machine's folders and watches, tells every session, and answers NotFound without this computer's folders (F12)", async (t) => {
     const world = await setup(t);
     const session = await world.hello(MACHINE);
+    const plain = await world.hello();
     const root = await addNotes(world, session);
-    assert.ok((await world.answer({ op: "watch", session, root, rel: "" })).body.watch);
+    const { watch } = (await world.answer({ op: "watch", session, root, rel: "" })).body;
+    assert.ok(watch);
     world.events(session);
     await world.registry.forget(MACHINE);
     world.link.runs = 0;
     assert.equal(world.clock.pending(), 0);
     assert.deepEqual(world.store.list(MACHINE), []);
     assert.deepEqual((await world.answer({ op: "roots", session })).body, { ok: true, roots: [] });
-    assert.deepEqual((await world.answer({ op: "list", session, root, rel: "" })).body, { error: "PermissionDenied" });
+    for (const who of [session, plain]) {
+      for (const body of [{ op: "list", rel: "" }, { op: "read", rel: "a.md", offset: 0, length: 1 }, { op: "watch", rel: "" }]) {
+        assert.deepEqual((await world.answer({ session: who, root, ...body })).body, { error: "NotFound" }, body.op);
+      }
+    }
     assert.deepEqual((await world.answer({ op: "pick", session, rel: "", hidden: false })).body, { error: "Interrupted" });
-    assert.ok(world.events(session).some((event) => event.op === "roots"));
+    assert.deepEqual(unsequenced(world.events(session)), [{ op: "rescan", watch }, { op: "roots" }]);
+    assert.deepEqual(world.resolved, []);
     assert.equal(world.link.runs, 0);
   });
 });
