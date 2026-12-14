@@ -41,6 +41,10 @@ Memory, measured 2026-12-14 on Linux (same Electron, `/mnt/storage/dlesieur/scra
 
 A page costs 110 to 230 MB, hiding a view frees nothing, closing it frees all but about 50 MB.
 
+The built modules, run in real Electron 44.8.0 against live sites on 2026-12-14 (`/mnt/storage/dlesieur/scratch/browser-spike/real/`, `linux.json`, `mac.json`): 23 of 23 checks pass on Linux, 22 of 23 on macOS. Memory with the real modules: Linux 402 MB → 505 MB with one simple page → 428 MB after closing, 4 processes before and after; macOS 366 → 473 → 433 MB.
+
+The macOS failure is a leftover process, not a view. A page that calls `navigator.mediaDevices.enumerateDevices()` or `getUserMedia` makes Chromium start its "Audio Service" (38 MB) and "Video Capture" (52 MB) helpers although the permission is refused, and on macOS they are still running 45 s after every web tab is closed. Without such a call the process list returns to what it was. A forced `Permissions-Policy: camera=(), microphone=()` response header does not stop them starting (measured). On Linux they do not stay.
+
 Not measured: Windows (no machine here; BM4).
 
 ## Decision
@@ -102,7 +106,7 @@ From the owner's memory limit (2026-12-14: the app must not become a browser tha
 - **WM1 (P+S)**: with no web tab open there is no browser view, no browser partition and no extra process. Nothing of the web tab is created at start.
 - **WM2 (P)**: at most 3 live views (this tightens BD17's 6). A fourth turns the least recently shown into the BD14 placeholder.
 - **WM3 (P)**: a view hidden for 5 minutes is closed and its tab becomes the BD14 placeholder. Caveat: that page loses its scroll position and anything typed into it.
-- **WM4 (P)**: closing a web tab closes its view's `webContents`; closing the last one leaves no browser process.
+- **WM4 (P)**: closing a web tab closes its view's `webContents`; closing the last one leaves no web page process. Known leftover, measured: on macOS the media helpers above (90 MB together) stay once a page has asked for the device list. Ending them from main would also cut the app's own sound or camera if it started using them meanwhile, so they are left alone; the fact that would change this is a way to tell whose use started the helper.
 - **WM5 (S+M)**: the packaged smoke records the app's total resident memory with no web tab, with one simple page open and after closing it. One simple page adds less than 250 MB; after closing, the total is within 100 MB of the start.
 - **WM6 (P)**: the partition has the spell checker off, so no dictionary is fetched or held.
 
