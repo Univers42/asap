@@ -13,6 +13,7 @@ import { treeRow } from "./machines-frames.mjs";
 import { chooseItem, closeMenu, openMenu } from "./machines-tree.mjs";
 import { cdp } from "./smoke-cdp.mjs";
 import { clipboardText } from "./files-clipboard.mjs";
+import { stepsMenus } from "./files-steps-menus.mjs";
 import { evaluator, terminalTarget, typeLine } from "./terminal-view-check.mjs";
 import { DISK, DISK_ROOT } from "./files-disk-fixture.mjs";
 
@@ -84,6 +85,7 @@ export async function stepsHost(ctx) {
   await menuOffersHostItems(ctx);
   await copyPathIsAbsolute(ctx);
   const term = await terminalOpensInFolder(ctx);
+  await stepsMenus(ctx, term);
   if (!term) return;
   try { await ticketsOpenNothingTwice(ctx, term); } finally { term.close(); }
 }
