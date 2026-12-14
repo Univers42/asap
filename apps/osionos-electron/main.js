@@ -131,8 +131,8 @@ app.on("web-contents-created", (_e, contents) => {
 // WHY: win:* registered once here so a second window cannot double-register; the C12 sender check stops framed pages driving the window.
 const workAreaOf = (w) => screen.getDisplayMatching(w.getBounds()).workArea;
 const appTopFrame = (event) => senderAllowed(event, mainWindow && mainWindow.webContents);
-registerWindowIpc(ipcMain, { allowed: appTopFrame, current: () => mainWindow, workAreaOf });
-
+const glass = require("./desktop-window-glass").createWindowGlass({ platform: process.platform, fs: require("node:fs"), userData: app.getPath("userData") });
+registerWindowIpc(ipcMain, { allowed: appTopFrame, current: () => mainWindow, workAreaOf, glass });
 // The local terminal (devil verdict 2026-10-31): FULL in the app's panel (C2); FILES in a view on
 // app://terminal laid over that panel (ADR 0097), so the app's page never holds a pty: it can only
 // place, show or hide the view. Shells live in a utilityProcess started on the first create
@@ -189,7 +189,7 @@ function createWindow() {
       // navigation/window-open guards (web-contents-created) keep foreign pages out
       // of this window, and authz stays in the auth-gateway + Postgres RLS.
       webSecurity: webSecurityFor(EDITION),
-      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(webTab ? ["--osionos-web-tab"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : [])],
+      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(webTab ? ["--osionos-web-tab"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : []), ...(glass.supported ? ["--osionos-window-glass"] : [])],
     },
   });
   mainWindow = win;
@@ -201,7 +201,7 @@ function createWindow() {
   win.webContents.on("destroyed", endShells);
   // A destroyed BrowserWindow throws on .webContents; the win:* handlers read it on every message.
   win.on("closed", () => { if (mainWindow === win) mainWindow = null; });
-
+  glass.restore(win);
   reportMaximized(win, workAreaOf, (maximized) => win.webContents.send("win:maximized", maximized));
   reportFullScreen(win, (fullScreen) => win.webContents.send("win:fullscreen", fullScreen));
   win.once("ready-to-show", () => win.show());

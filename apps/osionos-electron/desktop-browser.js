@@ -24,6 +24,9 @@ const IDLE_MS = 5 * 60 * 1000;
 const MIN_SIZE = { width: 200, height: 120 };
 const TAB_ID = /^[A-Za-z0-9_.:-]{1,128}$/u;
 const OFF = { ok: false, reason: "off" };
+// WHY (G2-22): a page with no background of its own draws on the view's. Over a see-through main
+// window that must stay the web's white, never the desktop behind the window.
+const PAGE_BACKGROUND = "#ffffff";
 
 const isTabId = (tabId) => typeof tabId === "string" && TAB_ID.test(tabId);
 const liveContents = (tab) => (tab && tab.view && !tab.view.webContents.isDestroyed() ? tab.view.webContents : null);
@@ -172,6 +175,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
       onCrash: () => hide(tab),
       platform,
     });
+    tab.view.setBackgroundColor(PAGE_BACKGROUND);
     tab.view.setVisible(false);
     w.contentView.addChildView(tab.view);
     startIdle(tab);

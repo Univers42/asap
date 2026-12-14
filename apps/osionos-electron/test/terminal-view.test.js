@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { senderAllowed } = require("../desktop-guards");
 const { createTerminalView, toViewBounds, KEY_HOLD_MS } = require("../desktop-terminal-view");
+const { OPAQUE_BACKGROUND } = require("../desktop-window-glass");
 
 const root = path.join(__dirname, "..");
 const source = (file) => fs.readFileSync(path.join(root, file), "utf8");
@@ -47,6 +48,7 @@ function setup({ focused = true } = {}) {
     constructor(options) { this.options = options; this.visible = true; this.bounds = null; this.webContents = fakeContents(8, "app://terminal/index.html"); views.push(this); }
     setBounds(b) { this.bounds = b; }
     setVisible(v) { this.visible = v; }
+    setBackgroundColor(c) { this.background = c; }
   }
   const app = fakeContents(1, "app://osionos/index.html");
   const winListeners = {};
@@ -68,6 +70,13 @@ function setup({ focused = true } = {}) {
 const RECT = { x: 0, y: 500, width: 1280, height: 300 };
 
 describe("the files edition's terminal view", () => {
+  it("G2-22: the view paints its own opaque background, so a see-through main window does not show through it", () => {
+    const s = setup();
+    s.terminal.placeFromApp(event(s.app), RECT);
+    assert.equal(s.view().background, OPAQUE_BACKGROUND);
+    assert.match(s.view().background, /^#[0-9a-f]{6}$/i, "six hex digits: no alpha channel");
+  });
+
   it("TP2: a sandboxed WebContentsView with the terminal preload, on app://terminal only, opening nothing", () => {
     const s = setup();
     s.terminal.placeFromApp(event(s.app), RECT);

@@ -71,6 +71,7 @@ function fakeViewClass() {
       made.push(this);
     }
     setVisible(visible) { this.visible = visible; }
+    setBackgroundColor(color) { this.background = color; }
     setBounds(bounds) { this.bounds = bounds; }
   }
   return { View, made };

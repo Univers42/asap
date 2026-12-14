@@ -5,6 +5,7 @@
 // terminal:open, carrying a cwd ticket (ADR 0109 WB13).
 const path = require("node:path");
 const { viewBounds } = require("./desktop-view-bounds");
+const { OPAQUE_BACKGROUND } = require("./desktop-window-glass");
 
 // WHY (ADR 0097 TP7, from ADR 0096 TO4): a hostile script in the app's page could put a command on
 // the clipboard, wait for the owner to hold Ctrl or Cmd, and show or move the terminal under the
@@ -64,6 +65,8 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
     wc.on("focus", () => {
       if (!visible && win.webContents && !win.webContents.isDestroyed()) win.webContents.focus();
     });
+    // WHY (G2-22): over a see-through main window, a view without its own colour shows the desktop.
+    view.setBackgroundColor(OPAQUE_BACKGROUND);
     view.setVisible(false);
     win.contentView.addChildView(view);
     wc.loadURL("app://terminal/index.html");
