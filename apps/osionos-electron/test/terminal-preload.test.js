@@ -43,4 +43,9 @@ describe("terminal-preload (WB14)", () => {
     p.emit("terminal:open", { ticket: "late" });
     assert.deepEqual(heard, ["early", "late"]);
   });
+  it("readClipboard asks main for the clipboard and nothing else", async () => {
+    const p = load("app://terminal");
+    await p.exposed.osionosTerminal.readClipboard("ignored");
+    assert.deepEqual(p.invoked, [["terminal:clipboard-read"]]);
+  });
 });

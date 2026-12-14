@@ -2,8 +2,7 @@
 // WB11): a file row's right-click menu offers them; Copy Path puts the file's absolute path on the
 // clipboard; Open in Integrated Terminal starts a shell whose `pwd` is the file's folder; and a
 // forged ticket, or a real one used a second time, opens no shell.
-// Caveat: the clipboard is read back by the app page itself (navigator.clipboard under CDP focus
-// emulation), not by another X client, so a write only Chromium could see would pass. The replay
+// Caveat: the clipboard is read back as files-clipboard.mjs says. The replay
 // check takes over the terminal page's ticket listener for the rest of the run: an Open in
 // Integrated Terminal after it reaches the smoke, not the page. It runs last for that reason.
 // An expired ticket (30 s) is checked by test/desktop-pty-tickets.test.js, not here.
@@ -13,6 +12,8 @@ import { until } from "./machines-page.mjs";
 import { treeRow } from "./machines-frames.mjs";
 import { chooseItem, closeMenu, openMenu } from "./machines-tree.mjs";
 import { cdp } from "./smoke-cdp.mjs";
+import { clipboardText } from "./files-clipboard.mjs";
+import { stepsMenus } from "./files-steps-menus.mjs";
 import { evaluator, terminalTarget, typeLine } from "./terminal-view-check.mjs";
 import { DISK, DISK_ROOT } from "./files-disk-fixture.mjs";
 
@@ -38,16 +39,6 @@ async function menuOffersHostItems(ctx) {
   await ctx.p.shot("this-computer-row-menu-host-items");
   ctx.say("this-computer-menu-offers-host-items", opened !== null && missing.length === 0, `items ${JSON.stringify(labels)}${missing.length ? `, missing ${JSON.stringify(missing)}` : ""}`);
   await closeMenu(ctx, ctx.tree);
-}
-
-async function clipboardText(c) {
-  await c.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-  try {
-    const answer = await c.send("Runtime.evaluate", { awaitPromise: true, returnByValue: true, userGesture: true, expression: `navigator.clipboard.readText().catch((e) => "refused: " + e.message)` });
-    return answer.result?.result?.value ?? null;
-  } finally {
-    await c.send("Emulation.setFocusEmulationEnabled", { enabled: false });
-  }
 }
 
 async function copyPathIsAbsolute(ctx) {
@@ -94,6 +85,7 @@ export async function stepsHost(ctx) {
   await menuOffersHostItems(ctx);
   await copyPathIsAbsolute(ctx);
   const term = await terminalOpensInFolder(ctx);
+  await stepsMenus(ctx, term);
   if (!term) return;
   try { await ticketsOpenNothingTwice(ctx, term); } finally { term.close(); }
 }

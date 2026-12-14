@@ -41,4 +41,14 @@ describe("host actions on a machine root (ADR 0109 WB8)", { skip: process.platfo
     assert.deepEqual(unsafe.body, { error: "PermissionDenied", why: "unsafe-name" });
     assert.deepEqual(machine.copied, ["sub/a.md", "."]);
   });
+
+  // A machine file's tab frame is an unscoped page (DESKTOP_FILES_PAGE), so its tab menu's
+  // relative copy reaches main from a local session.
+  it("copies a relative path of a machine root asked from a local session", async (t) => {
+    const machine = await world(t);
+    const root = await addNotes(machine, await machine.hello(MACHINE));
+    const local = await machine.hello();
+    assert.deepEqual((await machine.answer({ op: "copyPath", session: local, root, rel: "sub/a.md", relative: true })).body, { ok: true });
+    assert.deepEqual(machine.copied, ["sub/a.md"]);
+  });
 });

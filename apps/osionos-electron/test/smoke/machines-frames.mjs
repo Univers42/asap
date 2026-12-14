@@ -64,9 +64,11 @@ export function frames(p) {
   return { live, find, evaluate, pointIn, at, press, rightPress, events, close };
 }
 
-// The page's iframe of one machine's folders, and the widest files frame outside the sidebar (a tab).
+// The page's iframe of one machine's folders, and the widest files frame of a shown tab outside the
+// sidebar. A kept tab stays mounted under content-visibility: hidden with its old box, so a frame is
+// only a target while its slot carries data-tab-visible.
 export const machineIframe = (id) => `document.querySelector(${JSON.stringify(`iframe[src="${FILES_PAGE}?machine=${id}"]`)})`;
-export const paneIframe = `[...document.querySelectorAll("iframe")].filter((f) => f.src.startsWith(${JSON.stringify(FILES_PAGE)}) && !f.closest("aside") && !f.closest("section")).sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width)[0]`;
+export const paneIframe = `[...document.querySelectorAll("iframe")].filter((f) => f.src.startsWith(${JSON.stringify(FILES_PAGE)}) && !f.closest("aside") && !f.closest("section") && f.closest("[data-tab-visible]")).sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width)[0]`;
 // In the page: the titles of the workspace tabs (TabButton carries data-tab-id and the title).
 export const tabTitles = `[...document.querySelectorAll("[data-tab-id]")].map((t) => t.getAttribute("title")).filter(Boolean)`;
 // Inside a frame: a tree row or a picker option by its name, and a button by its text.
