@@ -27,6 +27,7 @@ const session = { verify: (h) => h === "Bearer t" };
 // Every host, user, key and path the rig holds, the fingerprint prefix, ssh's own words, and the
 // keys that would carry one.
 const LEAK = /10\.0\.0|nas\.local|alice|AAAA|SHA256|known_hosts|\/|denied|Host key verification|"host"|"user"|"hostKeys"/i;
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const yes = async () => true;
 const no = async () => false;
 const answered = (...lines) => async ({ routes }) => routes.map(({ name }) => ({ name, result: "keys", keys: lines }));
@@ -52,7 +53,8 @@ async function rig(t, machine = {}, script = serveSftp({}), dir = null) {
   const call = async (method, p, body) => {
     const res = await api(new Request(`app://osionos${p}`, { method, headers: { authorization: "Bearer t", "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }));
     const text = await res.text();
-    assert.doesNotMatch(text, LEAK, `${method} ${p} leaked a host, user, key or path: ${text}`);
+    // Random ids are blanked first: LEAK is case-insensitive, so an id such as "…caaaa1" read as "AAAA" (a key).
+    assert.doesNotMatch(text.replace(UUID, "<id>"), LEAK, `${method} ${p} leaked a host, user, key or path: ${text}`);
     return { status: res.status, body: JSON.parse(text) };
   };
   return { api, call, dir, systems, machines, fake, clock };

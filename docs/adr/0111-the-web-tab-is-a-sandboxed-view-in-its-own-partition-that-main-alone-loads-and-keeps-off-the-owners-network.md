@@ -1,6 +1,7 @@
 # 0111. The web tab is a sandboxed view in its own partition, loaded by main alone, and a public page in it cannot reach the owner's machine or network
 
 - Status: accepted (2026-12-14). devil: PROCEED-WITH-CONDITIONS SB1–SB27 (2026-11-20, `DRAFT-simple-browser-ruling.md`) and BD1–BD17 (2026-12-14, the delta). Adds BM1–BM4 from the spike.
+- Amended by 0112 (2026-12-14): BD2, BD3, BD4 (the partition now has one handler, `asap-preview`, still no `app` handler), BD14, BM1, WM1 and the subframe rule, for local .html/.pdf previews.
 - Date: 2026-12-14
 - Deciders: devil (ruling); owner of apps/osionos-electron and of the osionos launcher (live with it).
 - Design: `docs/superpowers/specs/2026-11-20-simple-browser-design.md`, section "Delta 2026-12-14".
