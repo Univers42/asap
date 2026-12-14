@@ -5,21 +5,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { openPartition, PARTITION } = require("../desktop-browser-partition");
-
-function fakeSession(proxy = "DIRECT") {
-  const ses = {
-    handlers: {}, events: {}, proxies: [], spell: true,
-    setPermissionRequestHandler: (fn) => { ses.handlers.request = fn; },
-    setPermissionCheckHandler: (fn) => { ses.handlers.check = fn; },
-    setDevicePermissionHandler: (fn) => { ses.handlers.device = fn; },
-    setSpellCheckerEnabled: (on) => { ses.spell = on; },
-    on: (name, fn) => { ses.events[name] = fn; },
-    resolveProxy: async () => proxy,
-    setProxy: async (config) => { ses.proxies.push(config); },
-    webRequest: { onBeforeRequest: (fn) => { ses.handlers.beforeRequest = fn; } },
-  };
-  return ses;
-}
+const { fakeSession } = require("./support/fake-browser");
 
 async function open({ proxy, resolveHost = async () => ({ endpoints: [] }), problems = [] } = {}) {
   const ses = fakeSession(proxy);
