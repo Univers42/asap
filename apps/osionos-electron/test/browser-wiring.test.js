@@ -66,15 +66,17 @@ describe("web tab wiring", () => {
     assert.equal(runPreload({ argv: ["--osionos-web-tab"], origin: "http://127.0.0.1:4000" }).api.browser, undefined);
   });
 
-  it("contract: open invokes, place/act/close send, on the browser channels", async () => {
+  it("contract: open and search invoke, place/act/close send, on the browser channels", async () => {
     const { api, calls } = runPreload({ argv: ["--osionos-web-tab"], origin: "app://osionos" });
-    assert.deepEqual(Object.keys(api.browser).sort(), ["act", "close", "onChord", "onState", "open", "place"]);
+    assert.deepEqual(Object.keys(api.browser).sort(), ["act", "close", "onChord", "onState", "open", "place", "search"]);
     await api.browser.open("t1", "example.com");
+    await api.browser.search("t1", "https://s.example/?q={query}", "x");
     api.browser.place("t1", { x: 1, y: 2, width: 300, height: 200 });
     api.browser.act("t1", "back");
     api.browser.close("t1");
     assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
       ["invoke", "browser:open", "t1", "example.com"],
+      ["invoke", "browser:search", "t1", "https://s.example/?q={query}", "x"],
       ["send", "browser:place", "t1", { x: 1, y: 2, width: 300, height: 200 }],
       ["send", "browser:act", "t1", "back"],
       ["send", "browser:close", "t1"],

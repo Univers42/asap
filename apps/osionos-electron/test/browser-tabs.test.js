@@ -212,6 +212,7 @@ describe("registerBrowserIpc", () => {
     const ipcMain = { handle: (name, fn) => { handles[name] = fn; }, on: (name, fn) => { ons[name] = fn; } };
     const tabs = {
       open: async (...args) => { calls.push(["open", ...args]); return { ok: true, url: "https://example.com/" }; },
+      search: async (...args) => { calls.push(["search", ...args]); return { ok: true, url: "https://s.example/?q=x" }; },
       place: (...args) => calls.push(["place", ...args]),
       act: (...args) => calls.push(["act", ...args]),
       close: (...args) => calls.push(["close", ...args]),
@@ -220,24 +221,26 @@ describe("registerBrowserIpc", () => {
     return { handles, ons, calls };
   }
 
-  it("registers the contract's four channels", () => {
+  it("registers the contract's five channels", () => {
     const { handles, ons } = wired(true);
-    assert.deepEqual(Object.keys(handles), ["browser:open"]);
+    assert.deepEqual(Object.keys(handles), ["browser:open", "browser:search"]);
     assert.deepEqual(Object.keys(ons).sort(), ["browser:act", "browser:close", "browser:place"]);
   });
 
   it("forwards an allowed sender", async () => {
     const { handles, ons, calls } = wired(true);
     assert.deepEqual(await handles["browser:open"]({}, "t1", "example.com"), { ok: true, url: "https://example.com/" });
+    assert.deepEqual(await handles["browser:search"]({}, "t1", "https://s.example/?q={query}", "x"), { ok: true, url: "https://s.example/?q=x" });
     ons["browser:place"]({}, "t1", RECT);
     ons["browser:act"]({}, "t1", "back");
     ons["browser:close"]({}, "t1");
-    assert.deepEqual(calls, [["open", "t1", "example.com"], ["place", "t1", RECT], ["act", "t1", "back"], ["close", "t1"]]);
+    assert.deepEqual(calls, [["open", "t1", "example.com"], ["search", "t1", "https://s.example/?q={query}", "x"], ["place", "t1", RECT], ["act", "t1", "back"], ["close", "t1"]]);
   });
 
   it("refuses every channel to any other sender", async () => {
     const { handles, ons, calls } = wired(false);
     assert.deepEqual(await handles["browser:open"]({}, "t1", "example.com"), { ok: false, reason: "off" });
+    assert.deepEqual(await handles["browser:search"]({}, "t1", "https://s.example/?q={query}", "x"), { ok: false, reason: "off" });
     ons["browser:place"]({}, "t1", RECT);
     ons["browser:act"]({}, "t1", "back");
     ons["browser:close"]({}, "t1");

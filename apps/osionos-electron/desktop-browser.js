@@ -3,7 +3,7 @@
 // names a tab by id and gets back its state. Nothing exists until the first open (WM1). The
 // electron pieces are passed in, so the unit tests run where electron is not installed.
 
-const { readAddress, isBrowsableUrl } = require("./desktop-browser-url");
+const { readAddress, isBrowsableUrl, fillSearchTemplate } = require("./desktop-browser-url");
 const { openPartition } = require("./desktop-browser-partition");
 const { guardView } = require("./desktop-browser-view");
 const { viewBounds } = require("./desktop-view-bounds");
@@ -138,10 +138,8 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     startIdle(tab);
   }
 
-  async function open(tabId, text) {
-    if (!isTabId(tabId)) return OFF;
-    const address = readAddress(text);
-    if (!address.url) return { ok: false, reason: address.reason };
+  // open and search share everything past their own check: one partition, one view, one load.
+  async function openUrl(tabId, url) {
     let ses;
     try {
       ses = await ensurePartition();
@@ -153,7 +151,21 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     const tab = tabs.get(tabId) || { id: tabId, view: null, url: "", chainUrl: "", title: "", loading: false, problem: null, shown: false, lastShown: 0, idle: null };
     tabs.set(tabId, tab);
     if (!tab.view) build(tab, w, ses);
-    return load(tab, address.url) ? { ok: true, url: address.url } : OFF;
+    return load(tab, url) ? { ok: true, url } : OFF;
+  }
+
+  async function open(tabId, text) {
+    if (!isTabId(tabId)) return OFF;
+    const address = readAddress(text);
+    return address.url ? openUrl(tabId, address.url) : { ok: false, reason: address.reason };
+  }
+
+  // The page hands over the template and the query, never a filled URL, so a compromised page
+  // cannot use the search path to reach what open would refuse (BD7).
+  async function search(tabId, template, query) {
+    if (!isTabId(tabId)) return OFF;
+    const url = fillSearchTemplate(template, query);
+    return url && isBrowsableUrl(url) ? openUrl(tabId, url) : { ok: false, reason: "refused-template" };
   }
 
   function place(tabId, rect) {
@@ -205,12 +217,13 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   // partition by anything else would count as a web tab too, and nothing else makes one.
   const ownsContents = (contents) => browserSession !== null && Boolean(contents) && contents.session === browserSession;
 
-  return { open, place, act, close, attach, ownsContents };
+  return { open, search, place, act, close, attach, ownsContents };
 }
 
 /** The contract of 2026-12-14; allowed(event) is the C12 check (main window top frame, app page). */
 function registerBrowserIpc(ipcMain, tabs, allowed) {
   ipcMain.handle("browser:open", async (event, tabId, text) => (allowed(event) ? tabs.open(tabId, text) : OFF));
+  ipcMain.handle("browser:search", async (event, tabId, template, query) => (allowed(event) ? tabs.search(tabId, template, query) : OFF));
   ipcMain.on("browser:place", (event, tabId, rect) => { if (allowed(event)) tabs.place(tabId, rect); });
   ipcMain.on("browser:act", (event, tabId, action) => { if (allowed(event)) tabs.act(tabId, action); });
   ipcMain.on("browser:close", (event, tabId) => { if (allowed(event)) tabs.close(tabId); });
