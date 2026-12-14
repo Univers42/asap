@@ -78,7 +78,7 @@ async function rootsOf(fr, frame) {
 // opened again after it.
 const openSections = (but) => `[...document.querySelectorAll('button[aria-expanded="true"][aria-controls]')].filter((b) => !b.title.startsWith(${JSON.stringify(but)})).map((b) => b.title)`;
 const sectionToggle = (title) => `document.querySelector('button[aria-controls][title=' + ${JSON.stringify(JSON.stringify(title))} + ']')`;
-async function toggleSections(p, titles) {
+export async function toggleSections(p, titles) {
   for (const title of titles) await p.press(sectionToggle(title));
 }
 

@@ -4,7 +4,7 @@
 // Order: add (a–c), a folder and a file (d–f), the writes, deletes and the arm gate on it
 // (machines-steps-write/-hold/-delete/-arm), the decline (i) while only machine 1 is linked so
 // no other link's reconnect is mistaken for an ssh it started, roaming and needs-key (g, h), the
-// dark shots, a browse-only machine read-only with its why (MW37), forget and the
+// dark shots, copy and cut between Studio and Roam (machines-steps-clip), a browse-only machine read-only with its why (MW37), forget and the
 // totals (j, k). Verdicts: PASS|FAIL|INFO <check> — <evidence>.
 // Caveat: the page is awaited for 30 s after boot; a slower host reads FAIL at step a.
 import { writeFileSync } from "node:fs";
@@ -21,6 +21,7 @@ import { stepsHold, stepsViewer } from "./machines-steps-hold.mjs";
 import { stepsDelete } from "./machines-steps-delete.mjs";
 import { stepsArm } from "./machines-steps-arm.mjs";
 import { stepsRoam } from "./machines-steps-roam.mjs";
+import { stepsClip } from "./machines-steps-clip.mjs";
 import { stepsDecline, stepsForget } from "./machines-steps-forget.mjs";
 
 const OUT = "/out";
@@ -51,6 +52,7 @@ try {
   await stepsArm(ctx);
   await stepsDecline(ctx);
   await stepsRoam(ctx);
+  await stepsClip(ctx);
   await stepsViewer(ctx);
   tail = await stepsForget(ctx);
 } catch (error) {

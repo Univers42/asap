@@ -17,7 +17,7 @@ export const rows = `[...document.querySelectorAll("[role=treeitem]")].map((n) =
 export const flat = (text) => (text ?? "").replace(/\u00a0/g, " ").trim();
 
 // d. The folder browser of the machine's frame: browse, pick, accept the third box.
-export async function pickFolder(ctx, studio = ctx.studio, label = "Studio") {
+export async function pickFolder(ctx, studio = ctx.studio, label = "Studio", folder = FOLDER) {
   const { p, fr, box, say, info } = ctx;
   const url = `${FILES_PAGE}?machine=${studio}`;
   const iframe = machineIframe(studio);
@@ -26,8 +26,8 @@ export async function pickFolder(ctx, studio = ctx.studio, label = "Studio") {
   const bodyNow = frame ? null : (await fr.find((u) => u === url, "true", 1000).then((f) => f && fr.evaluate(f, "document.body.innerText")));
   say("machine-frame-served-with-its-id", Boolean(frame), frame ? `${url} answers with the folder browser` : `pressed ${pressed}, frame ${bodyNow === null ? "absent" : JSON.stringify(flat(bodyNow))}`);
   if (!frame) return null;
-  const listed = await until(() => fr.evaluate(frame, `[...document.querySelectorAll("[role=option]")].map((n) => n.textContent.trim())`), (l) => l?.includes(FOLDER), 10_000);
-  say("folder-browser-lists-the-home", listed?.includes(FOLDER), `options ${JSON.stringify(listed)}`);
+  const listed = await until(() => fr.evaluate(frame, `[...document.querySelectorAll("[role=option]")].map((n) => n.textContent.trim())`), (l) => l?.includes(folder), 10_000);
+  say("folder-browser-lists-the-home", listed?.includes(folder), `options ${JSON.stringify(listed)}`);
   // MS22: a machine's main refuses hidden folders, so its browser must not offer the toggle. One that
   // does is ticked once to show what a person then gets, and unticked again.
   const hidden = `document.querySelector('input[name="show-hidden-folders"]')`;
@@ -37,15 +37,15 @@ export async function pickFolder(ctx, studio = ctx.studio, label = "Studio") {
     await fr.press(frame, iframe, hidden);
     after = await until(() => fr.evaluate(frame, `document.querySelector('[role=listbox] [role=alert]')?.innerText ?? null`), Boolean, 5000);
     await fr.press(frame, iframe, hidden);
-    await until(() => fr.evaluate(frame, `Boolean(${option(FOLDER)})`), Boolean, 5000);
+    await until(() => fr.evaluate(frame, `Boolean(${option(folder)})`), Boolean, 5000);
   }
   say("no-hidden-folders-toggle-for-a-machine", !offered, offered ? `the toggle is offered; ticking it shows ${JSON.stringify(after)}` : "the browser offers no hidden-folders toggle for a machine");
-  await fr.press(frame, iframe, option(FOLDER), 2);
+  await fr.press(frame, iframe, option(folder), 2);
   const inside = await until(() => fr.evaluate(frame, `Boolean(${button("Open this folder")})`), Boolean, 5000);
   box.settle();
   await fr.press(frame, iframe, button("Open this folder"));
   const third = await box.answer(YES_SECOND);
-  info("third-box", `entered ${FOLDER}: ${inside}, box ${JSON.stringify(third)}`);
+  info("third-box", `entered ${folder}: ${inside}, box ${JSON.stringify(third)}`);
   return frame;
 }
 
