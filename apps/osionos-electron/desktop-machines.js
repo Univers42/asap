@@ -117,4 +117,4 @@ function createMachineAdd({ records, save, machine = {} }) {
   };
 }
 
-module.exports = { DECLINED, refuse, machineSsh, createMachineAdd };
+module.exports = { DECLINED, MAX_MACHINES, refuse, machineSsh, createMachineAdd };

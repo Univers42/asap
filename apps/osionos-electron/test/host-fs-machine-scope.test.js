@@ -89,6 +89,17 @@ describe("hello names the session's machine (MS26)", { skip: process.platform ==
     assert.deepEqual(asked, [other]);
   });
 
+  it("counts machine tree frames under their own cap, so 16 of them leave all 16 pane frames free (F16)", () => {
+    const sessions = createFsSessions({ roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true, machines });
+    for (let frame = 1; frame <= 16; frame += 1) assert.match(sessions.hello(`3:${frame}`, MACHINE), /^[0-9a-f]{32}$/);
+    assert.throws(() => sessions.hello("3:17", MACHINE), { status: 429 });
+    for (let frame = 1; frame <= 16; frame += 1) assert.match(sessions.hello(`2:${frame}`), /^[0-9a-f]{32}$/);
+    assert.throws(() => sessions.hello("2:17"), { status: 429 });
+    for (let count = 1; count < 4; count += 1) assert.ok(sessions.hello("3:1", MACHINE) && sessions.hello("2:1"));
+    assert.throws(() => sessions.hello("3:1", MACHINE), { status: 429 });
+    assert.equal(asked.length, 16 + 3);
+  });
+
   it("answers the bad shape for a machine where machines are off", async () => {
     assert.deepEqual(await answer(open(), { op: "hello", machine: MACHINE }), { status: 400, body: { error: "shape" } });
   });

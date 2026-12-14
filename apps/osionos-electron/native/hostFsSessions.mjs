@@ -89,8 +89,13 @@ export function createFsSessions({
   function hello(frameKey, machine = null) {
     sweep();
     const held = new Map();
-    for (const session of sessions.values()) held.set(session.frameKey, (held.get(session.frameKey) ?? 0) + 1);
-    if (!held.has(frameKey) && held.size >= limits.maxFrames) throw new GateRefusal(429);
+    const sameKind = new Set();
+    for (const session of sessions.values()) {
+      held.set(session.frameKey, (held.get(session.frameKey) ?? 0) + 1);
+      if ((session.scope === null) === (machine === null)) sameKind.add(session.frameKey);
+    }
+    const frameCap = machine === null ? limits.maxFrames : limits.maxMachineFrames;
+    if (!sameKind.has(frameKey) && sameKind.size >= frameCap) throw new GateRefusal(429);
     if ((held.get(frameKey) ?? 0) >= limits.perFrame || sessions.size >= limits.maxSessions) throw new GateRefusal(429);
     // After the caps: the scope check makes the machine's link, so a hello the caps refuse dials nothing.
     if (machine !== null && !remote?.scope(machine)) return null;
