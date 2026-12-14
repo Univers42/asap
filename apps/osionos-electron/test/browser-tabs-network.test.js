@@ -59,3 +59,30 @@ describe("the owner-opened private name", () => {
     assert.deepEqual([hop.prevented, back.prevented], [false, true]);
   });
 });
+
+describe("the address the tab reports", () => {
+  it("is the committed page's, never a pending or stopped one", async () => {
+    const w = world();
+    await w.tabs.open("t1", "https://example.com/");
+    const wc = w.made[0].webContents;
+    wc.commits = false;
+    await w.tabs.open("t1", "https://pending.example/");
+    assert.equal(w.states().at(-1).url, "https://example.com/");
+    wc.emit("did-stop-loading");
+    assert.equal(w.states().at(-1).url, "https://example.com/");
+    w.opened.length = 0;
+    w.tabs.act("t1", "external");
+    assert.deepEqual(w.opened, ["https://example.com/"]);
+  });
+
+  it("is the committed page's on a refused download", async () => {
+    const w = world();
+    await w.tabs.open("t1", "https://example.com/");
+    const wc = w.made[0].webContents;
+    wc.commits = false;
+    await w.tabs.open("t1", "https://files.example/setup.exe");
+    w.ses.events["will-download"](fakeEvent(), {}, wc);
+    const last = w.states().at(-1);
+    assert.deepEqual([last.url, last.problem], ["https://example.com/", { kind: "blocked", detail: "download" }]);
+  });
+});

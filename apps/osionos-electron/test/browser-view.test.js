@@ -225,7 +225,7 @@ describe("guardView", () => {
       { loading: true, problem: null },
       { url: "https://example.com/next" },
       { title: "Next" },
-      { loading: false },
+      { loading: false, url: "https://example.com/next" },
     ]);
   });
 });

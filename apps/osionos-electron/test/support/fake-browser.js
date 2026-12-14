@@ -28,7 +28,13 @@ function fakeContents(session = null) {
   Object.assign(wc, {
     session, loads: [], sent: [], closed: false, focused: false, reloads: 0, stops: 0, openHandler: null, url: "", title: "",
     navigationHistory: history,
-    loadURL(url) { wc.loads.push(url); return Promise.resolve(); },
+    // A load commits at once unless a test sets commits to false to hold it pending.
+    commits: true,
+    loadURL(url) {
+      wc.loads.push(url);
+      if (wc.commits) { wc.url = url; wc.emit("did-navigate", {}, url); }
+      return Promise.resolve();
+    },
     setWindowOpenHandler(fn) { wc.openHandler = fn; },
     isDestroyed: () => wc.closed,
     close() { wc.closed = true; },

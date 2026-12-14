@@ -35,8 +35,9 @@ function webTabFor(edition, { remote, noSandbox }) {
 function load(tab, url) {
   const wc = liveContents(tab);
   if (!wc || !isBrowsableUrl(url)) return false;
+  // Only the chain moves now: the reported url follows the committed page (did-navigate), so a
+  // load that is still pending, stopped or refused never shows as the tab's address.
   tab.chainUrl = url;
-  tab.url = url;
   // The rejection repeats what did-fail-load already reported to the page (or an abort that a
   // newer load caused), so it is not reported twice.
   wc.loadURL(url).catch(() => {});
@@ -81,7 +82,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     partition = partition || openPartition({
       session,
       network,
-      onProblem: (contents, problem) => { const tab = tabOf(contents); if (tab) report(tab, { problem }); },
+      onProblem: (contents, problem) => { const tab = tabOf(contents); if (tab) report(tab, { problem, url: contents.getURL() }); },
     }).then((ses) => { browserSession = ses; return ses; }, (error) => { partition = null; throw error; });
     return partition;
   };

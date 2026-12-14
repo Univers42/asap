@@ -100,7 +100,7 @@ function guardKeyboard(wc, { isShown, mainContents, onChord, platform }) {
 
 function trackState(wc, { report, onCrash }) {
   wc.on("did-start-loading", () => report({ loading: true, problem: null }));
-  wc.on("did-stop-loading", () => report({ loading: false }));
+  wc.on("did-stop-loading", () => report({ loading: false, url: wc.getURL() }));
   wc.on("did-navigate", () => report({ url: wc.getURL() }));
   wc.on("did-navigate-in-page", (_event, _url, isMainFrame) => { if (isMainFrame) report({ url: wc.getURL() }); });
   wc.on("page-title-updated", () => report({ title: wc.getTitle() }));
