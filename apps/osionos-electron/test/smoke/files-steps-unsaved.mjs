@@ -64,6 +64,9 @@ export async function stepsUnsaved(ctx) {
   await ctx.p.key("z", "KeyZ", 2);
   const clean = await until(() => ctx.p.evaluate(`!${markedTab}`), Boolean, 5000);
   // An armed editor saves the undone text too, 1.2 s later.
+  const undoneAt = Date.now();
   await until(async () => bytes() === before, Boolean, 4000);
-  ctx.say("unsaved-edit-undone", Boolean(clean) && bytes() === before, `tab ${clean ? "clean" : "still unsaved"} after undo, disk ${bytes() === before ? "unchanged" : "changed"}`);
+  const after = bytes();
+  const diskSays = after === before ? `unchanged in ${Date.now() - undoneAt} ms` : after === `${before}x` ? "still holds the edit" : `changed to ${JSON.stringify(after?.slice(-40))}`;
+  ctx.say("unsaved-edit-undone", Boolean(clean) && after === before, `tab ${clean ? "clean" : "still unsaved"} after undo, disk ${diskSays}`);
 }
