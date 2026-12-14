@@ -19,7 +19,7 @@ const PERMISSION_BITS = 0o777;
 
 // Caveat: statvfs is a hint (F12): quota and reserved blocks make it over-report, and a server
 // without the extension or failing it is not asked again; the per-WRITE status stays the real test.
-async function freeOrNull(client, dir) {
+export async function freeOrNull(client, dir) {
   try {
     return await client.freeBytes(dir);
   } catch {

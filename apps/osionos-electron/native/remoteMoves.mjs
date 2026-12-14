@@ -69,7 +69,7 @@ export const walkOf = (plan) => (plan.kind === "dir" ? createWalk(plan.from) : n
 
 // STATUS 4 says nothing on its own (F6): the LSTATs after it tell a name taken meanwhile from an
 // entry gone meanwhile; anything else is reported as the server's failure.
-async function renamed(client, { from, to }) {
+export async function renamed(client, { from, to }) {
   try {
     await client.rename(from, to);
   } catch (error) {

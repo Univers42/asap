@@ -7,12 +7,15 @@
 import * as remoteFsOps from "./remoteFsOps.mjs";
 import { createPollHub } from "./remotePollHub.mjs";
 import { createMachineEdits } from "./remoteEdits.mjs";
+import { createMachineEnds } from "./remoteTransferEnd.mjs";
 import { isLabel } from "./machineRoots.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { ACTION_OPS, copyRelative } from "./hostFsActions.mjs";
 import { refusalOf, refusedFor } from "./hostFsWhy.mjs";
 
 const SERVED = new Set(["list", "stat", "read", "watch"]);
+// Copy, cut and paste reach a machine root through the window's transfers (MW21-MW32), not here.
+const TRANSFERS = new Set(["clip", "paste", "duplicate"]);
 const EDITS = new Set(["allowEdits", "makeReadOnly", "write", "mkdir", "rename", "move", "delete"]);
 // "connecting" goes on to run(), whose client() waits up to 5 s for the sweep; any other state is
 // refused here, so a key-changed, offline or forgotten machine is never dialled by a file op.
@@ -139,6 +142,7 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
     function onRoot(session, record, request) {
       if (SERVED.has(request.op)) return served(session, record, request);
       if (EDITS.has(request.op)) return edits[request.op](session, record, request);
+      if (TRANSFERS.has(request.op)) return null;
       if (request.op === "removeRoot") {
         store.remove(record.id);
         goneRoots.add(record.id);
@@ -179,6 +183,7 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
       open(session, push) { session.remote = hub.forSocket(push); },
       close(session) { session.remote?.closeAll(); },
       route,
+      ends: createMachineEnds({ store, edits }),
     };
   };
 }

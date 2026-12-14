@@ -167,7 +167,18 @@ export function createMachineEdits(deps) {
     }
   }
 
+  // A transfer's machine end (transferAcross): `linked` runs `work(client, uid)` as an edit does,
+  // `reading` runs `work(client)` on a folder that may be read-only.
+  const linked = (record, work) => gate(record.machine, async (client) => {
+    if (!granted(record)) throw fsFail("ReadOnly");
+    return work(client, await trust.prepared(record, client));
+  }, record);
+  const reading = (record, work) => gate(record.machine, work, record);
+
   const entries = createEntryEdits({ granted, committed, sensitiveRefusal });
   const deletes = createDeleteEdits({ granted, committed, machineOf, inOneBox, confirmDelete: deps.confirmDelete });
-  return { allowEdits, makeReadOnly, grantRefusal, write, mkdir, ...entries, ...deletes, forget: trust.forget };
+  return {
+    allowEdits, makeReadOnly, grantRefusal, write, mkdir, ...entries, ...deletes, forget: trust.forget,
+    linked, reading, granted, machineOf, sensitiveRefusal,
+  };
 }

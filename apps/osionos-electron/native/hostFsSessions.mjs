@@ -90,7 +90,8 @@ export function createFsSessions({
   });
   const transfers = createTransfers({
     platform, roots, editable, sensitiveRefusal, inOneBox, confirmTransfer, trash, journal, freeBytes, push,
-    move: folders.move, inTurnFile, isWorkspaceRoot: (rootId) => Boolean(workspaces?.forRoot(rootId)), now, monotonic,
+    move: async (session, request) => (await remote?.route(session, request)) ?? folders.move(session, request),
+    machines: remote?.ends ?? null, inTurnFile, isWorkspaceRoot: (rootId) => Boolean(workspaces?.forRoot(rootId)), now, monotonic,
   });
 
   function sweep() {
