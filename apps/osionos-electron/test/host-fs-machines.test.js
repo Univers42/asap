@@ -95,14 +95,14 @@ describe("one kind per root (MS19)", { skip: process.platform === "win32" && "Wi
     world.link.runs = 0;
   });
 
-  it("serves a machine root from an unscoped session without asking the local roots", async () => {
-    assert.deepEqual((await world.answer({ op: "stat", session: plain, root, rel: "a.md" })).body, { ok: true, kind: "file", size: 11, mtimeMs: 1700000000000 });
+  it("serves a machine root from its own session without asking the local roots", async () => {
+    assert.deepEqual((await world.answer({ op: "stat", session, root, rel: "a.md" })).body, { ok: true, kind: "file", size: 11, mtimeMs: 1700000000000 });
     assert.equal(world.link.runs, 1);
     assert.deepEqual(world.resolved, []);
   });
 
-  it("serves a local root from a machine session without the link", async () => {
-    const listed = await world.answer({ op: "list", session, root: LOCAL_ID, rel: "" });
+  it("serves a local root from an unscoped session without the link", async () => {
+    const listed = await world.answer({ op: "list", session: plain, root: LOCAL_ID, rel: "" });
     assert.deepEqual(listed.body.entries.map((entry) => entry.name), ["here.md"]);
     assert.equal(world.link.runs, 0);
     assert.deepEqual(world.resolved, [LOCAL_ID]);
@@ -115,18 +115,18 @@ describe("one kind per root (MS19)", { skip: process.platform === "win32" && "Wi
       { op: "move", rel: "a.md", toDir: "sub" }, { op: "asWorkspace" },
     ];
     for (const change of changes) {
-      assert.deepEqual((await world.answer({ session: plain, root, ...change })).body, { error: "ReadOnly" }, change.op);
+      assert.deepEqual((await world.answer({ session, root, ...change })).body, { error: "ReadOnly" }, change.op);
     }
-    assert.deepEqual((await world.answer({ op: "pageOf", session: plain, root, rel: "a.md" })).body, { error: "NotFound" });
+    assert.deepEqual((await world.answer({ op: "pageOf", session, root, rel: "a.md" })).body, { error: "NotFound" });
     assert.equal(world.link.runs, 0);
     assert.deepEqual(world.resolved, []);
   });
 
-  it("removes a machine root from any session, tells every session, and a watcher gets its last rescan (F12)", async () => {
+  it("removes a machine root from its own session, tells every session, and a watcher gets its last rescan (F12)", async () => {
     const { watch } = (await world.answer({ op: "watch", session, root, rel: "" })).body;
     world.events(plain);
     world.events(session);
-    assert.deepEqual((await world.answer({ op: "removeRoot", session: plain, root })).body, { ok: true });
+    assert.deepEqual((await world.answer({ op: "removeRoot", session, root })).body, { ok: true });
     assert.deepEqual((await world.answer({ op: "roots", session })).body, { ok: true, roots: [] });
     assert.deepEqual(world.events(plain).map((event) => event.op), ["roots"]);
     assert.deepEqual(unsequenced(world.events(session)), [{ op: "rescan", watch }, { op: "roots" }]);

@@ -30,7 +30,9 @@ test("MS9: while two machine READs hang, a local list answers at once; the reads
   const reads = [0, 1].map(() => w.answer({ op: "read", session, root: id, rel: "a.txt", offset: 0, length: 5 }));
   await flush();
   assert.equal(hung, 2, "both reads are waiting on READ itself");
-  const local = await withinASecond(w.answer({ op: "list", session, root: LOCAL_ID, rel: "" }));
+  // MW71: only an unscoped session names a local root, so the list comes from this computer's frame.
+  const plain = await w.hello();
+  const local = await withinASecond(w.answer({ op: "list", session: plain, root: LOCAL_ID, rel: "" }));
   assert.deepEqual(local.body.entries?.map((entry) => entry.name), ["here.md"]);
   await clock.advance(9999);
   assert.deepEqual(fake.calls[0].child.signals, []);
