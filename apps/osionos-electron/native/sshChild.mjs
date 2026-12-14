@@ -44,16 +44,25 @@ export function sshEnv(parent = process.env) {
   return childEnv(agent === undefined ? {} : { SSH_AUTH_SOCK: agent }, parent);
 }
 
-// Caveat: OpenSSH's English text, matched as probed on 9.6. A reworded or translated message
-// falls through to offline: the link retries instead of naming the refusal, and the pins still
-// refuse the host because StrictHostKeyChecking, not this table, enforces them.
+// MS51: each pattern is the whole line ssh writes, so a phrase quoted inside another line names
+// nothing, and the last matching line decides, because ssh writes its own verdict after whatever
+// banner the server sent.
+// Caveat: OpenSSH's English text, matched as captured on 9.6 (test/fixtures/ssh-stderr.js). A
+// reworded or translated message falls through to offline: the link retries instead of naming the
+// refusal, and the pins still refuse the host because StrictHostKeyChecking, not this table,
+// enforces them. A banner from the pinned key's holder can still forge a line after which ssh
+// writes nothing that matches (a sign-in that then works): that party already owns the link.
 const STDERR_STATES = [
-  [/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed|no matching host key type found/, "key-changed"],
-  [/Permission denied \(/, "needs-key"],
-  [/subsystem request failed/, "no-sftp"],
+  [/^Unable to negotiate with \S+ port \d+: no matching host key type found\./, "key-changed"],
+  [/^@\s+WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\s+@$/, "key-changed"],
+  [/^Host key verification failed\.$/, "key-changed"],
+  [/^\S+@\S+: Permission denied \(/, "needs-key"],
+  [/^subsystem request failed on channel \d+$/, "no-sftp"],
 ];
+const lineState = (line) => STDERR_STATES.find(([pattern]) => pattern.test(line))?.[1];
 export function classifyStderr(text) {
-  return STDERR_STATES.find(([pattern]) => pattern.test(text))?.[1] ?? "offline";
+  const states = text.split(/\r?\n/).map(lineState).filter(Boolean);
+  return states.at(-1) ?? "offline";
 }
 
 export function collectStderr(stream) {
