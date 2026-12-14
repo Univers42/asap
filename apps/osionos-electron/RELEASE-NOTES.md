@@ -37,4 +37,15 @@ in the system keychain. Checked on 2026-12-11 with a 5 400-row dataset per engin
   Server `date` column shows as unsupported; a MongoDB document whose `_id` is a number can be
   read but not edited.
 
+Reach another computer's folders from the Explorer with **Add a machine**, below "This computer"
+(macOS and Linux). ASAP uses the `ssh` already on your computer and the keys it already has: it
+reads no private key, asks for no password and opens no port. Give one address per way of reaching
+the machine (Wi-Fi, LAN, VPN, tailnet) in the order to try them; ASAP shows the machine's key
+fingerprint in its own box before anything is saved, and uses the first route that answers.
+
+- Folders on a machine open read-only in this release: you can browse and open files, not save.
+- The machine must accept your SSH key already (`~/.ssh/authorized_keys` on it). Password and
+  passphrase prompts, jump hosts and editing a machine's routes after adding it are not supported.
+- Not on Windows yet.
+
 Not in this release: Intel Macs, sharing, signing in to an online workspace, and AI.
