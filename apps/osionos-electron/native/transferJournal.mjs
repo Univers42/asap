@@ -77,6 +77,8 @@ export async function openJournal({ file }) {
       const report = { removed: 0, bothKept: 0 };
       for (const line of last.values()) {
         // A machine's temp is a path on that machine; the same path here is someone else's file.
+        // Caveat: machine temps are never removed (MW29's ready-link recovery is not built), so an
+        // interrupted paste leaves its `.osionos-<hex>.part` file on the machine until removed by hand.
         if (line.phase === "writing" && !line.machine) report.removed += await removeIfOurs(line.temp);
         if (line.phase === "deleting") report.bothKept += 1;
       }

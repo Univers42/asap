@@ -59,7 +59,8 @@ describe("paste across this computer and a machine", () => {
   it("deletes a machine cut source permanently once its copy is placed, and says so in the box", async (t) => {
     const at = await machinePasteWorld(t, made);
     fs.mkdirSync(at.onMachine("folder/inner"), { recursive: true });
-    // umask 0002 here: a group-writable folder is rightly refused as shared-path (MW6).
+    // Caveat: this fixture sets its folders to 0755 because umask 0002 here makes them group-writable,
+    // which is rightly refused as shared-path (MW6); the test does not cover a 0775 tree.
     for (const dir of ["folder", "folder/inner"]) fs.chmodSync(at.onMachine(dir), 0o755);
     fs.writeFileSync(at.onMachine("folder/f.md"), "f");
     fs.writeFileSync(at.onMachine("folder/inner/g.md"), "g");

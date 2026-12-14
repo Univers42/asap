@@ -22,6 +22,9 @@ export function createAcross({ machines, local, journal, push, isWorkspaceRoot }
     const dest = await endOf(to.root).dest(to.root, to.toDir);
     const source = await endOf(from.root).source(from.root, from.rel, { cut, platform: dest.platform, baseBytes: dest.pathBytes(name) });
     if (from.identity && from.identity !== source.identity) throw fsFail("Conflict");
+    // Caveat: nesting is checked within one root only. Two machine roots on the same machine whose
+    // folders overlap are not compared, so a folder pasted into its own subtree that way is copied
+    // once into itself (the walk ends before the first write). Paste inside one root to be refused.
     const within = from.root === to.root && source.folder && (to.toDir === from.rel || to.toDir.startsWith(`${from.rel}/`));
     if (within) throw fsFail("Unsupported");
     const pages = isWorkspaceRoot(to.root) || (cut && isWorkspaceRoot(from.root));

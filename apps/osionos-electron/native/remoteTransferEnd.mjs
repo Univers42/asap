@@ -20,6 +20,10 @@ import { copyName } from "./transferPlace.mjs";
 
 const CHUNK = 1 << 20;
 // MW24: the same byte cap as a local walk; the entry cap is the machine walk's own (5000).
+// Caveat: a machine tree over 5000 entries is refused as too-large even under the byte cap; a
+// local walk has no such entry cap. Copy the tree in parts, or raise WALK_LIMITS in remoteWalk.
+// Caveat: a machine source holding .git is refused whole (remoteWalk `git`) for a copy too, where a
+// local copy skips .git and carries the rest. Copy it without .git from the machine's own shell.
 const MAX_BYTES = 2 * 1024 ** 3;
 
 // Caveat: a machine entry has no inode or birth time over SFTP v3, so its identity is its kind with
@@ -183,6 +187,8 @@ export function createMachineEnds({ store, edits }) {
     });
     const made = [];
     const relOf = (name) => (toDir === "" ? name : `${toDir}/${name}`);
+    // Caveat: a machine is taken to be Linux, so names are checked against POSIX limits; on a macOS
+    // or Windows OpenSSH server a name its own filesystem refuses fails at createExclusive instead.
     return {
       label: record.label, machine: record.machine, platform: "linux",
       pathBytes: (name) => Buffer.byteLength(`${dir}/${name}`),
