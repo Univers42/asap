@@ -69,6 +69,13 @@ function readCall(message) {
     const shaped = keysAre(fields, ["root", "rel", "toDir"]) && isRoot(fields.root) && fields.rel !== "" && isFsRel(fields.rel) && isFsRel(fields.toDir);
     return shaped ? { op, session, fields } : null;
   }
+  // MW21: a clip names one entry and a mode; a paste names only where to, never what it pastes.
+  if (op === "clip" || op === "duplicate") {
+    const keys = op === "clip" ? ["root", "rel", "mode"] : ["root", "rel"];
+    const shaped = keysAre(fields, keys) && isRoot(fields.root) && fields.rel !== "" && isFsRel(fields.rel) && (op === "duplicate" || typeof fields.mode === "string");
+    return shaped ? { op, session, fields } : null;
+  }
+  if (op === "paste") return keysAre(fields, ["root", "toDir"]) && isRoot(fields.root) && isFsRel(fields.toDir) ? { op, session, fields } : null;
   if (op === "events") return keysAre(fields, ["after"]) && isCursor(fields.after) ? { op, session, fields } : null;
   const checked = readFsRequest(JSON.stringify({ id: 1, op, ...fields }));
   if (!checked) return null;
