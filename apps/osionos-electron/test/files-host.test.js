@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { resolveAppRequest, filesCsp, createAppHandler } = require("../desktop-app-protocol");
 const { isAllowedSubframeUrl, rendererCsp } = require("../desktop-guards");
-const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders, askOver, editsBox, machineEditsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox, machineDeleteBox } = require("../desktop-files-host");
+const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders, askOver, editsBox, machineEditsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox, machineDeleteBox, folderPicker } = require("../desktop-files-host");
 
 const rendererDir = "/opt/osionos/renderer";
 const present = new Set(["index.html", "editor/index.html", "editor/assets/main.js", "terminal/index.html"].map((f) => path.join(rendererDir, f)));
@@ -233,6 +233,19 @@ describe("the boxes of a machine folder name it as the page shows it, never by a
 
   it("MS22 no longer promises a shown folder can never change", () => {
     assert.doesNotMatch(showBox({ label: "~/notes", machine: "build box" }).detail, /Nothing there can be changed/);
+  });
+
+  it("MW36 says a shown folder can be read and changed, and how to make it read-only", () => {
+    assert.equal(showBox({ label: "~/notes", machine: "build box" }).detail, "ASAP will be able to read and change files in that folder on that machine. Make read-only from its menu.");
+    assert.doesNotMatch(JSON.stringify(showBox({ label: "~/notes", machine: "build box" })), /Nothing there changes until you allow edits/);
+  });
+
+  it("MW36 the folder picker says the chosen folder will be readable and editable", () => {
+    assert.deepEqual(folderPicker, { title: "Show a folder in the Explorer", message: "ASAP will be able to read and change files in the folder you choose. Make read-only from its menu.", properties: ["openDirectory"] });
+  });
+
+  it("MW37 says a folder its server cannot write safely is shown read-only", () => {
+    assert.equal(showBox({ label: "~/notes", machine: "build box", readOnly: true }).detail, "ASAP will be able to read files in that folder on that machine. That machine cannot change them safely, so it is shown read-only.");
   });
 });
 

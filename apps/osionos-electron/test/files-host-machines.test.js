@@ -54,7 +54,7 @@ describe("the files host serves a machine's folders when it has a registry", () 
     assert.deepEqual(boxes.map(({ buttons, message, detail, defaultId, cancelId }) => ({ buttons, message, detail, defaultId, cancelId })), [{
       buttons: ["Cancel", "Show"],
       message: "Show “~/notes” of “build box” in the Explorer?",
-      detail: "ASAP will be able to read files in that folder on that machine. Nothing there changes until you allow edits.",
+      detail: "ASAP will be able to read files in that folder on that machine. That machine cannot change them safely, so it is shown read-only.",
       defaultId: 0, cancelId: 0,
     }]);
     assert.ok(fs.existsSync(file));
