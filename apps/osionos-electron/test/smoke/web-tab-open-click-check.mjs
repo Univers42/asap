@@ -60,6 +60,9 @@ const act = (rel, how) => `(async () => {
   if (!row) return "no row";
   if (${JSON.stringify(how)} === "enter") {
     row.focus();
+    // A window without OS focus (the macOS runner) moves document.activeElement but fires no focus
+    // event, so React never records the row: the event is sent as the OS would have.
+    if (!document.hasFocus()) row.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     for (let i = 0; i < 2; i += 1) await new Promise((r) => requestAnimationFrame(r));
     row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
   } else {
