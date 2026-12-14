@@ -20,6 +20,8 @@ const LOCAL_WHY = Object.freeze({
   "not-previewable": "Unsupported",
   "machine-root": "Unsupported",
   "no-web-tab": "Unsupported",
+  // ADR 0113 BF12: main's own bookkeeping or the engine logins, refused by name before any mint.
+  private: "PermissionDenied",
 });
 
 /** The refusal for `why`, with the code the contract pairs it with; an unknown why is a bug here. */
