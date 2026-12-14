@@ -38,7 +38,7 @@ describe("web tab wiring", () => {
     const main = source("main.js");
     assert.match(main, /\{ scheme: "asap-preview", privileges: \{ standard: true, secure: true \} \}/);
     assert.equal((main.match(/asap-preview/g) || []).length, 1);
-    assert.match(main, /hostActionsFor\(\{[^\n]*, preview: webTab && webTab\.mintPreview, previewBuffer: webTab && webTab\.reservePreview \}\)/);
+    assert.match(main, /hostActionsFor\(\{[^\n]*, preview: webTab && webTab\.mintPreview, previewBuffer: webTab && webTab\.reservePreview, previewSource: webTab && webTab\.mintPreviewSource \}\)/);
   });
 
   it("C12: main answers the browser channels only behind the app's top frame check", () => {

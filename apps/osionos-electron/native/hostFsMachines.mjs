@@ -13,6 +13,8 @@ import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { ACTION_OPS, copyRelative } from "./hostFsActions.mjs";
 import { refusalOf, refusedFor } from "./hostFsWhy.mjs";
 import { createMachineOpen } from "./machineOpen.mjs";
+import { createMachineAssets } from "./machineAssets.mjs";
+import { createPreviewLanes } from "./previewLane.mjs";
 import { chunksOf } from "./hostFsDownload.mjs";
 import { touchesPrivate } from "./hostFsOpen.mjs";
 import { posix } from "node:path";
@@ -68,13 +70,17 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
     });
   }
 
-  // ADR 0113 BF13: a preview read runs outside the session queue, whose 10 s answer deadline would cut
-  // the 60 s ceiling (cap5); one read per machine (cap6) and the 48 MiB budget (cap3) bound it instead.
-  const runLong = (record, task) => usable(record.machine).runLong(async (client, pace) => {
+  // ADR 0113 BF13 BF34: a preview read runs outside the session queue, whose 10 s answer deadline
+  // would cut the 60 s ceiling (cap5); the machine's one preview lane (one limiter slot, so the
+  // Explorer keeps the other) and the 48 MiB budget (cap3) bound it instead. `dead()` true skips a
+  // read still waiting in the lane (its tab closed, BF40).
+  const lanes = createPreviewLanes();
+  const runLong = (record, task, dead) => lanes.inLane(record.machine, () => usable(record.machine).runLong(async (client, pace) => {
     await pace.step(holds(record, client));
     return task(client, pace);
-  });
-  const openMachine = createMachineOpen({ run: runLong });
+  }), { dead });
+  const sourceFor = createMachineAssets({ run: runLong, target: ops.target, isLaneFull: lanes.isLaneFull });
+  const openMachine = createMachineOpen({ run: runLong, isLaneFull: lanes.isLaneFull, sourceFor });
 
   const isMissing = (machine, id) => !isUp(machine) || Boolean(checks.get(machine)?.failed.has(id));
 
@@ -94,11 +100,11 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
     });
     const chunks = (signal) => chunksOf((offset, length) => runLong(record, (client, { step }) => client.read(real, offset, length, {
       step, before: () => { if (signal.aborted) throw fsFail("Interrupted"); },
-    })));
+    }), () => signal.aborted));
     return { name: posix.basename(rel), chunks };
   }
 
-  return function machinesFor({ inOneBox, broadcast, enqueue, copyText = null, previewBuffer = null, download = null }) {
+  return function machinesFor({ inOneBox, broadcast, enqueue, copyText = null, previewBuffer = null, previewSource = null, download = null }) {
     // A dropped machine root's id answers NotFound and never falls through to this computer's
     // folders (F12). Caveat: kept in memory for this run only, so after a relaunch the id is just
     // unknown again; a local root later drawn with the same id (chance 2^-64) would answer NotFound.
@@ -190,7 +196,7 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
       // ADR 0109 WB8: no machine path reaches a local clipboard, file manager or shell.
       if (request.op === "copyPath" && request.relative === true) return enqueue(session, async () => copyRelative(copyText, request.rel), direct);
       if (request.op === "open") {
-        return openMachine({ record, rel: request.rel, target: ops.target, reserve: previewBuffer })
+        return openMachine({ record, rel: request.rel, target: ops.target, reserve: previewBuffer, mintSource: previewSource })
           .then((answer) => ({ ok: true, ...answer }), refusalOf);
       }
       if (request.op === "downloadCopy") {
