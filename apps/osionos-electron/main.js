@@ -266,6 +266,10 @@ app.whenReady().then(async () => {
   }
   createWindow();
   if (filesEdition) require("./desktop-files-edition").openAfterWindow({ win: mainWindow, openDatabases: filesEdition.openDatabases, onUnlocked: () => { if (filesEdition.databases) require("./desktop-engine-offer").launchOffers({ win: mainWindow, dialog, documentsDir: app.getPath("documents"), userDataDir: app.getPath("userData"), databases: filesEdition.databases, inOneBox: filesEdition.inOneBox, openAttach: openMounts }); } });
+  // Test copies driven over CDP cannot press the databases shortcut.
+  if (process.env.ASAP_OPEN_DATABASES === "1" && filesEdition?.databases) {
+    mainWindow.once("show", () => openMounts());
+  }
   // OS-level recovery works with a dead renderer while an ASAP window has focus.
   // Remote profiles return above with their own reload target.
   shortcuts.set("CommandOrControl+Shift+R", () => {
