@@ -2,6 +2,7 @@
 
 - Status: accepted. Devil verdict PROCEED-WITH-CONDITIONS, 2026-12-14: conditions S-1–S-22, with
   S-15(a) re-ruled the same day.
+  Amended the same day (shape, white knob, drag): verdict "glass kit", conditions K-1–K-8.
 - Date: 2026-12-14
 - Builds on: 0108 (the Liquid Glass material)
 - Deciders: devil (ruling); osionos owner (request below); builder
@@ -92,6 +93,64 @@ render budget, it took 90 ms at p95 and made a 75 ms frame. The devil re-ruled t
 A section's switches keep the CSS + 20 ms limit. The two rejected alternatives:
 - Shared pictures for resting switches: see `.out-of-scope/glass-switch-shared-rest-pictures.md`.
 - A cap of 12: refused, because long lists such as the admin users panel would mix the two looks.
+
+## Amendment, 2026-12-14: the library's shape, its white knob, and a drag
+
+The owner looked at the switch above the same day: "the button are really shitty.. look better and
+on the liquid glass there are buttons toggle that are highly beautiful from this library".
+Compared with the library's own Switch it was drawn in a box of the wrong proportions (osionos's
+34×18 against the library's 137:60), under a dark knob, and it could only be clicked. Devil
+verdict "glass kit", 2026-12-14: PROCEED-WITH-CONDITIONS, K-1–K-8 (osionos-ui `54b9e20`,
+osionos `39c9e24ef`). This replaces the bullet "Colours come from the theme tokens" and adds to
+"What stays Toggle's".
+
+- **Shape.** Under the material the button takes the library's proportions (track 137×60, knob
+  81×51) at 22 px high (50×22), 18 px for the small size (41×18). Without the material, or when
+  glass may not paint, osionos's own switch is unchanged.
+- **Knob and track.** The knob is the library's white pill on every theme. A white pill needs a
+  track it can be told from, and the dark themes' accents are light: white on them read 2.38:1 to
+  2.62:1. So the on track is the accent held to a relative luminance of 0.29 at most (dimmed in
+  linear light, untouched when already darker), on which white reads 3.09:1. One exception: an
+  accent as light as white (every linear channel 0.8 or more; Mono dark) keeps its track and gets
+  a dark knob. A browser without relative colours keeps the accent under its own foreground.
+  `liquid-glass-controls.css` holds the rule; `tests/canvas/glass-switch.test.ts` reads its
+  numbers and proves 3:1 over every palette, shipped theme, generated accent and an 8-bit grid.
+  **Given up (K-6):** on dark themes the CSS switch's dark knob read 6.65:1 to 7.31:1 on the light
+  accent; the white knob reads 3.09:1 on the dimmed one. More contrast (the OS setting) still
+  brings back the CSS switch.
+- **A drag.** A press swells the knob into a lens. A pointer that moves 3 px drags the knob;
+  where it is let go, or which way it was flicked (0.11 px/ms, the library's number), decides the
+  side, and that toggles once, on pointerup. A plain press is still Toggle's own click. A drag's
+  own click, when the browser sends one, is swallowed: the next click on the switch, unless a
+  pointer or a key goes down first. No timer decides it (K-2). A disabled switch takes no drag
+  (K-3). A cancelled pointer or a lost capture puts the knob back and toggles nothing (K-4).
+  `touch-action: pan-y`: a finger moving up or down still scrolls (K-7).
+  Same as the library: a tap that wobbles 3 px or more and ends on its own side is a drag, and
+  toggles nothing.
+- **The truth of the picture, restated (K-5).** The mark still names the state the canvas
+  shows, and the CSS switch still shows whenever the mark and `aria-checked` differ. What is
+  new: while a pointer drags the knob, the knob is where the finger put it. With no pointer on
+  the switch, the knob rests at, or travels to, the end the mark names
+  (`glassSwitchPointer.spec.mjs` samples the knob's position after every gesture).
+
+### Measured again (production build, SwiftShader, `ide-gate.sh e2e-perf`)
+
+| case | CSS switch | glass |
+|---|---|---|
+| Privacy section shown, p95 | 30.4 ms | 47.0 ms (limit: CSS + 20) |
+| 40 switches all painted, median / p95 | 27.2 / 29.2 ms | 111.0 / 128.8 ms (limit 150 / 200) |
+| click to painted frame, p95 | 31.0 ms | 31.0 ms |
+| 140 pointer moves and a scroll, frame p95 | – | 16.7 ms |
+| idle 2 s, animation frames / canvas copies | 0 / 0 | 0 / 0 |
+| long animation frames over 50 ms | none | none |
+
+The canvas now costs 47.7 KB a switch (it was 21.9 KB): the library's shape is wider and its
+canvas keeps the library's room for the swollen lens. Gates on the pushed tree: quality,
+canvas-all, 45 browser tests (17 on the switch), e2e-perf 4/4.
+
+Mutation check: with the disabled guard and the lost-capture listener removed, exactly the
+K-3 and K-4 specs fail; with the click swallow removed, the mouse, finger and lost-capture specs
+fail (`/mnt/storage/dlesieur/look-lg/mutate-sw.sh`, 2026-12-14).
 
 ## Consequences
 
