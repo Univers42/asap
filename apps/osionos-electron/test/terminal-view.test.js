@@ -21,6 +21,36 @@ describe("the files edition's terminal view", () => {
     assert.match(s.view().background, /^#[0-9a-f]{6}$/i, "six hex digits: no alpha channel");
   });
 
+  // The owner's Mac terminal stayed black on every theme (2026-12-14): nothing sent the view one.
+  const THEME = { kind: "light", colors: { bg: "#fafaf9", fg: "#1c1917" } };
+  it("T-THEME-5/6: the app's theme paints the view once its page loads, and again after each reload", () => {
+    const s = setup();
+    s.terminal.themeFromApp(event(s.app), THEME);
+    s.terminal.placeFromApp(event(s.app), RECT);
+    const v = s.view();
+    assert.equal(v.background, "#fafaf9", "a view built after the theme starts in it");
+    assert.deepEqual(v.webContents.sends, [], "the page cannot hear it before it loads");
+    v.webContents.emit("did-finish-load");
+    assert.deepEqual(v.webContents.sends, [["terminal:theme", THEME]]);
+    const dark = { kind: "dark", colors: { bg: "#111317" } };
+    s.terminal.themeFromApp(event(s.app), dark);
+    assert.equal(v.background, "#111317");
+    v.webContents.emit("did-finish-load");
+    assert.deepEqual(v.webContents.sends.map((m) => m[1]), [THEME, dark, dark]);
+  });
+
+  it("T-THEME-5: a theme from anyone but the app's top frame, or one main cannot paint opaque, changes nothing", () => {
+    const bad = [null, "#fff", [], { colors: {} }, { colors: { bg: "#ffffff80" } }, { colors: { bg: "red" } }, { colors: { bg: "#ffffff" }, pad: "x".repeat(17 * 1024) }];
+    const s = setup();
+    s.terminal.placeFromApp(event(s.app), RECT);
+    s.view().webContents.emit("did-finish-load");
+    for (const value of bad) s.terminal.themeFromApp(event(s.app), value);
+    s.terminal.themeFromApp(event(s.app, { url: "app://osionos/index.html" }), THEME);
+    s.terminal.themeFromApp(event(contents(8, "app://terminal/index.html")), THEME);
+    assert.deepEqual(s.view().webContents.sends, []);
+    assert.equal(s.view().background, OPAQUE_BACKGROUND);
+  });
+
   it("TP2: a sandboxed WebContentsView with the terminal preload, on app://terminal only, opening nothing", () => {
     const s = setup();
     s.terminal.placeFromApp(event(s.app), RECT);
@@ -57,7 +87,7 @@ describe("the files edition's terminal view", () => {
     assert.equal(s.terminal.placeFromApp({ ...event(s.app), reply: () => assert.fail("no reply") }, RECT), undefined);
     assert.deepEqual(s.view().bounds, { x: 0, y: 500, width: 1280, height: 300 });
     const main = source("main.js");
-    assert.deepEqual(main.match(/ipcMain\.(?:on|handle)\("terminal[^"]*"/g), ['ipcMain.on("terminal:place"', 'ipcMain.on("terminal:show"', 'ipcMain.handle("terminal:clipboard-read"']);
+    assert.deepEqual(main.match(/ipcMain\.(?:on|handle)\("terminal[^"]*"/g), ['ipcMain.on("terminal:place"', 'ipcMain.on("terminal:show"', 'ipcMain.on("terminal:theme"', 'ipcMain.handle("terminal:clipboard-read"']);
     assert.doesNotMatch(source("desktop-terminal-view.js"), /ipcMain/);
     assert.doesNotMatch(source("terminal-preload.js"), /invoke\("(?!pty:create"|terminal:clipboard-read"\))/);
   });

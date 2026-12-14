@@ -11,6 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { Readable } = require("node:stream");
+const { typeOf, REFUSAL } = require("./desktop-browser-types");
 
 const MAX_BYTES = 512 * 1024 * 1024;
 const SANDBOX = "sandbox allow-scripts allow-forms";
@@ -18,28 +19,15 @@ const ASSET_URL = /^asap-preview:\/\/(p[a-z2-7]{26})(\/[^?#]*)?(?:[?#].*)?$/su;
 const RAW_REFUSED = /%2f|%5c|\\/iu;
 const OPEN_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0);
 
-const TYPES = Object.freeze({
-  ".html": "text/html", ".htm": "text/html", ".css": "text/css", ".js": "text/javascript",
-  ".mjs": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png",
-  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
-  ".avif": "image/avif", ".ico": "image/x-icon", ".txt": "text/plain", ".pdf": "application/pdf",
-  ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf",
-  ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".wav": "audio/wav",
-  ".ogg": "audio/ogg", ".xml": "application/xml", ".wasm": "application/wasm", ".map": "application/json",
-});
-
-const typeOf = (file) => TYPES[path.extname(file).toLowerCase()] || "application/octet-stream";
-
-// LP2: a PDF must reach the built-in viewer, which a sandboxed (opaque) response cannot load;
-// everything else, error answers included, is sandboxed to an opaque origin (LP1).
+// BF5 BF23: the Content-Type and the LP1 sandbox come from the type table's row and nowhere else.
 function headersFor(type, length) {
-  const headers = { "content-type": type, "x-content-type-options": "nosniff", "cache-control": "no-store" };
-  if (type !== "application/pdf") headers["content-security-policy"] = SANDBOX;
+  const headers = { "content-type": type.contentType, "x-content-type-options": "nosniff", "cache-control": "no-store" };
+  if (type.sandbox) headers["content-security-policy"] = SANDBOX;
   if (length !== undefined) headers["content-length"] = String(length);
   return headers;
 }
 
-const refuse = (status) => new Response(status === 404 ? "Not found" : String(status), { status, headers: headersFor("text/plain") });
+const refuse = (status) => new Response(status === 404 ? "Not found" : String(status), { status, headers: headersFor(REFUSAL) });
 
 // LP4 step 3: decode once, segment by segment; an encoded separator, a backslash, NUL or a dot-dot
 // segment refuses the whole request rather than being normalised.
@@ -81,32 +69,60 @@ async function openChecked(fsp, { real, found }) {
   }
 }
 
-function createPreviewHandler({ folderOf, fsp = fs.promises }) {
+const answer = (request, type, size, body) =>
+  new Response(request.method === "HEAD" ? null : body, { status: 200, headers: headersFor(type, size) });
+
+// Hands out 1 MiB copies, so the token's one Buffer is never transferred or detached by a consumer
+// and a second request (Chromium's PDF viewer re-asks) finds it whole.
+const SLICE = 1 << 20;
+function bodyOf(buffer) {
+  let at = 0;
+  return new ReadableStream({
+    pull(controller) {
+      if (at >= buffer.length) return controller.close();
+      controller.enqueue(new Uint8Array(buffer.subarray(at, at + SLICE)));
+      at += SLICE;
+    },
+  });
+}
+
+// BF24: a single-file token answers its one name and 404s every other path under it.
+const allowed = (entry, segments) => entry.only == null || (segments.length === 1 && segments[0] === entry.only);
+
+async function serveFile(request, fsp, folder, segments) {
+  let opened;
+  try {
+    const file = await resolveFile(fsp, folder, segments);
+    if (!file) return refuse(404);
+    opened = await openChecked(fsp, file);
+    opened.real = file.real;
+  } catch {
+    return refuse(404);
+  }
+  const { handle, size, real } = opened;
+  if (size > BigInt(MAX_BYTES) || request.method === "HEAD") {
+    await handle.close();
+    if (size > BigInt(MAX_BYTES)) return refuse(413);
+    return answer(request, typeOf(real), size, null);
+  }
+  return answer(request, typeOf(real), size, Readable.toWeb(handle.createReadStream()));
+}
+
+/** entryOf(token) → {folder, only, buffer, pending} | null; folderOf alone serves folder tokens. */
+function createPreviewHandler({ folderOf, entryOf, fsp = fs.promises }) {
+  const lookup = entryOf || ((token) => { const folder = folderOf(token); return folder ? { folder } : null; });
   return async function servePreview(request) {
     if (request.method !== "GET" && request.method !== "HEAD") return refuse(405);
     const match = ASSET_URL.exec(String(request.url));
-    const folder = match && folderOf(match[1]);
-    if (!folder) return refuse(404);
+    const entry = match && lookup(match[1]);
+    if (!entry || entry.pending) return refuse(404);
     const segments = segmentsOf(match[2] || "");
-    if (!segments) return refuse(404);
-    let opened;
-    try {
-      const file = await resolveFile(fsp, folder, segments);
-      if (!file) return refuse(404);
-      opened = await openChecked(fsp, file);
-      opened.real = file.real;
-    } catch {
-      return refuse(404);
-    }
-    const { handle, size, real } = opened;
-    if (size > BigInt(MAX_BYTES) || request.method === "HEAD") {
-      await handle.close();
-      if (size > BigInt(MAX_BYTES)) return refuse(413);
-      return new Response(null, { status: 200, headers: headersFor(typeOf(real), size) });
-    }
-    const body = Readable.toWeb(handle.createReadStream());
-    return new Response(body, { status: 200, headers: headersFor(typeOf(real), size) });
+    if (!segments || !allowed(entry, segments)) return refuse(404);
+    // BF13-cap4: a machine file is served from the one Buffer its token holds, never re-read.
+    if (entry.buffer) return answer(request, typeOf(entry.only), entry.buffer.length, bodyOf(entry.buffer));
+    if (!entry.folder) return refuse(404);
+    return serveFile(request, fsp, entry.folder, segments);
   };
 }
 
-module.exports = { createPreviewHandler, MAX_BYTES };
+module.exports = { createPreviewHandler, resolveFile, openChecked, MAX_BYTES };

@@ -12,6 +12,7 @@ import { isLabel } from "./machineRoots.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { ACTION_OPS, copyRelative } from "./hostFsActions.mjs";
 import { refusalOf, refusedFor } from "./hostFsWhy.mjs";
+import { createMachineOpen } from "./machineOpen.mjs";
 
 const SERVED = new Set(["list", "stat", "read", "watch"]);
 // Copy, cut and paste reach a machine root through the window's transfers (MW21-MW32), not here.
@@ -51,18 +52,31 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
 
   const isUp = (machine) => USABLE.has(registry.existing(machine)?.state().state);
 
-  function gate(machine, task, record = null) {
+  function usable(machine) {
     const link = registry.existing(machine);
-    if (!link || !USABLE.has(link.state().state)) return Promise.reject(fsFail("Interrupted"));
-    return link.run(async (client) => {
+    if (!link || !USABLE.has(link.state().state)) throw fsFail("Interrupted");
+    return link;
+  }
+
+  async function gate(machine, task, record = null) {
+    return usable(machine).run(async (client) => {
       if (record) await holds(record, client);
       return task(client);
     });
   }
 
+  // ADR 0113 BF13: a preview read runs outside the session queue, whose 10 s answer deadline would cut
+  // the 60 s ceiling (cap5); one read per machine (cap6) and the 48 MiB budget (cap3) bound it instead.
+  const openMachine = createMachineOpen({
+    run: async (record, task) => usable(record.machine).runLong(async (client, pace) => {
+      await pace.step(holds(record, client));
+      return task(client, pace);
+    }),
+  });
+
   const isMissing = (machine, id) => !isUp(machine) || Boolean(checks.get(machine)?.failed.has(id));
 
-  return function machinesFor({ inOneBox, broadcast, enqueue, copyText = null }) {
+  return function machinesFor({ inOneBox, broadcast, enqueue, copyText = null, previewBuffer = null }) {
     // A dropped machine root's id answers NotFound and never falls through to this computer's
     // folders (F12). Caveat: kept in memory for this run only, so after a relaunch the id is just
     // unknown again; a local root later drawn with the same id (chance 2^-64) would answer NotFound.
@@ -153,6 +167,10 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
       if (request.op === "pageOf") return { error: "NotFound" };
       // ADR 0109 WB8: no machine path reaches a local clipboard, file manager or shell.
       if (request.op === "copyPath" && request.relative === true) return enqueue(session, async () => copyRelative(copyText, request.rel), direct);
+      if (request.op === "open") {
+        return openMachine({ record, rel: request.rel, target: ops.target, reserve: previewBuffer })
+          .then((answer) => ({ ok: true, ...answer }), refusalOf);
+      }
       if (request.op === "preview") return refusalOf(refusedFor("machine-root"));
       if (ACTION_OPS.has(request.op)) return refusalOf(refusedFor("machine"));
       return { error: "ReadOnly" };

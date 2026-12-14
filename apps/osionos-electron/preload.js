@@ -115,7 +115,7 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   ...(location.origin === "app://osionos" ? { windowGlass } : {}),
   ...(ptyAllowed ? { pty: localPtyApi() } : {}),
   // Places the terminal view over the panel, or asks main to show it; main decides (ADR 0097). No shell API comes with it.
-  ...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show") } : {}),
+  ...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show"), themeTerminal: (theme) => ipcRenderer.send("terminal:theme", theme) } : {}),
   ...(localFolders ? { localFolders: true } : {}),
   ...(webTabAllowed ? { browser: browserApi() } : {}),
 });

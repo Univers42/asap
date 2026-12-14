@@ -220,9 +220,11 @@ describe("the app's route table (F10)", () => {
     // Where a router ships (Linux files edition), /api/databases and /api/systems are served too.
     // The saved-view routes stay unlisted on purpose: listing them would switch on the app's own
     // object-database sync (liveViews.mjs).
-    const routes = createLocalApi({ session, registry, databases: {}, systems: {}, serve: async () => null, ai: { provider: {} }, viewsFile: "unused" }).routes;
+    const routes = createLocalApi({ session, registry, databases: {}, systems: {}, serve: async () => null, ai: { provider: {} }, integrations: {}, composio: {}, viewsFile: "unused" }).routes;
     // These ship in the app and here in separate repositories; either order of landing passes.
-    const EITHER_ORDER = ["POST /api/databases/folder", "GET /api/databases/:id/probe", "GET /api/databases/:id/changes"];
+    const EITHER_ORDER = ["POST /api/databases/folder", "GET /api/databases/:id/probe", "GET /api/databases/:id/changes",
+      "GET /api/integrations/pieces", "GET /api/integrations/connections", "POST /api/integrations/connections", "DELETE /api/integrations/connections/:id", "POST /api/integrations/run", "POST /api/integrations/options",
+      "GET /api/integrations/composio", "POST /api/integrations/composio", "DELETE /api/integrations/composio", "POST /api/integrations/composio/search", "POST /api/integrations/composio/connect-app", "POST /api/integrations/composio/run"];
     const listed = [...new Set([...JSON.parse(fs.readFileSync(table, "utf8")), ...EITHER_ORDER])];
     assert.deepEqual([...routes].filter((r) => !listed.includes(r)).sort(), ["GET /api/object-databases", "POST /api/object-databases"]);
     assert.deepEqual(listed.filter((r) => !routes.includes(r)), []);

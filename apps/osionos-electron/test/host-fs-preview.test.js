@@ -8,31 +8,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { MACHINE, setup, addNotes } = require("./support/machine-fs-world.js");
 
-const native = path.join(__dirname, "..", "native");
-const ID_A = "a".repeat(16);
+const { ID_A, localWorld } = require("./support/local-fs-world.js");
+
 const URL_OF = (name) => `asap-preview://p${"a".repeat(26)}/${encodeURIComponent(name)}`;
-
-function post(body, { initiator = "app://files", method = "POST" } = {}) {
-  const init = { method, headers: { "content-type": "application/json" } };
-  if (method !== "GET") init.body = JSON.stringify(body);
-  const request = new Request("app://files/api/fs", init);
-  Object.defineProperty(request, "initiatorOrigin", { value: initiator });
-  return request;
-}
-
-async function localWorld(dir, preview) {
-  const { createFsApi } = await import(path.join(native, "hostFsApi.mjs"));
-  const { createFsSessions } = await import(path.join(native, "hostFsSessions.mjs"));
-  const roots = { list: async () => [], resolve: async (id) => (id === ID_A ? dir : null), remove: async () => true };
-  const host = { copyText: () => {}, reveal: () => {}, openTerminal: async () => true, ...(preview === undefined ? {} : { preview }) };
-  const sessions = createFsSessions({ roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true, host });
-  const api = createFsApi({ sessions, frameOf: () => "7:3", log: () => {} });
-  const ask = async (body, options) => {
-    const response = await api.handle(post(body, options));
-    return { status: response.status, body: await response.json() };
-  };
-  return { ask, session: (await ask({ op: "hello" })).body.session };
-}
 
 describe("the preview op (ADR 0112)", { skip: process.platform === "win32" && "Windows is off this round (LF23)" }, () => {
   let dir, minted;

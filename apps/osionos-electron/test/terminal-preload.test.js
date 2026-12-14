@@ -27,6 +27,15 @@ describe("terminal-preload (WB14)", () => {
     assert.deepEqual(load("app://osionos").exposed, {});
     assert.deepEqual(load("app://terminal", false).exposed, {});
   });
+  it("onTheme hands the page the last theme main sent, then each new one", () => {
+    const p = load("app://terminal");
+    p.emit("terminal:theme", { kind: "light" });
+    p.emit("terminal:theme", { kind: "dark" });
+    const got = [];
+    p.exposed.osionosTerminal.onTheme((t) => got.push(t));
+    p.emit("terminal:theme", { kind: "light" });
+    assert.deepEqual(got, [{ kind: "dark" }, { kind: "light" }]);
+  });
   it("create passes a ticket only when given one", async () => {
     const p = load("app://terminal");
     await p.exposed.osionosTerminal.create(80, 24);

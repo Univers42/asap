@@ -30,7 +30,7 @@ function nativeModules(file, seen = new Set()) {
 }
 const nativeSeen = nativeModules("desktop-files-host.js", nativeModules("desktop-files-edition.js"));
 const nativeShipped = [...nativeSeen].filter((f) => f.startsWith("native/") || !f.includes("/"));
-const shipped = [...localModules("main.js"), ...localModules("pty-host.js"), "preload.js", ...nativeShipped];
+const shipped = [...localModules("main.js"), ...localModules("pty-host.js"), ...localModules("pieces-host.js"), "preload.js", ...nativeShipped];
 
 describe("packaged files", () => {
   const configs = {
@@ -39,6 +39,13 @@ describe("packaged files", () => {
   for (const [name, files] of Object.entries(configs)) {
     it(`${name} ships every local module`, () => {
       assert.deepEqual(shipped.filter((f) => !files.includes(f)), []);
+    });
+    // Every run-time dependency is shipped by a node_modules pattern, so a require of one never
+    // fails only in the installed app.
+    it(`${name} ships every dependency`, () => {
+      const deps = Object.keys(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).dependencies);
+      const shipsDep = (dep) => files.some((f) => f === `node_modules/${dep}/**/*` || (f.endsWith("/**/*") && `node_modules/${dep}/`.startsWith(f.slice(0, -4))));
+      assert.deepEqual(deps.filter((dep) => !shipsDep(dep)), []);
     });
   }
 });

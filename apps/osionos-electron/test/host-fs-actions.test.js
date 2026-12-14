@@ -160,8 +160,10 @@ describe("the desktop tree opens no path (WB6)", () => {
   }
 
   // ADR 0111: the web tab's "open in system browser" is the third, and opens only the tab's own
-  // http(s) URL after isBrowsableUrl, the same kind of target as main.js's link handlers.
-  it("has no shell.openPath, and openExternal only at main.js's two link handlers and the web tab's one", () => {
+  // http(s) URL after isBrowsableUrl, the same kind of target as main.js's link handlers. The fourth
+  // is Composio's sign-in page for an app (ruling integrations IN29), handed to native/composio.mjs,
+  // which opens only https *.composio.dev links (isComposioLink).
+  it("has no shell.openPath, and openExternal only at main.js's two link handlers, Composio's sign-in and the web tab's one", () => {
     const hits = [];
     for (const file of sources(root)) {
       fs.readFileSync(file, "utf8").split("\n").forEach((line, index) => {
@@ -170,7 +172,9 @@ describe("the desktop tree opens no path (WB6)", () => {
       });
     }
     const external = hits.filter((hit) => hit.startsWith("openExternal main.js:"));
-    assert.equal(external.length, 2, hits.join("\n"));
+    assert.equal(external.length, 3, hits.join("\n"));
+    const mainLines = fs.readFileSync(path.join(root, "main.js"), "utf8").split("\n");
+    assert.equal(external.filter((hit) => /composio: \{ confirm: confirmComposio, confirmRun: confirmComposioRun, openExternal: \(u\) => shell\.openExternal\(u\) \}/.test(mainLines[Number(hit.split(":").at(-1)) - 1])).length, 1, hits.join("\n"));
     const webTab = hits.filter((hit) => hit.startsWith("openExternal desktop-browser.js:"));
     assert.equal(webTab.length, 1, hits.join("\n"));
     assert.deepEqual(hits.filter((hit) => !external.includes(hit) && !webTab.includes(hit)), []);

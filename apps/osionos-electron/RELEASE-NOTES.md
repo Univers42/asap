@@ -22,6 +22,12 @@ corrupted, not where it came from.
 | Debian 12+, Ubuntu 22.04+ (x64) | `*.deb` | `sudo apt install ./osionos-desktop_<version>_amd64.deb` |
 | Other Linux (x64, glibc 2.35 or newer) | `*.AppImage` | `chmod +x osionos-*.AppImage && ./osionos-*.AppImage` |
 
+Under the Liquid Glass look, a profile made with this version has glass buttons and sliders that
+bend the light at their edges. A profile that already existed keeps its painted buttons: choose
+**Refracting** under Settings → Preferences → Style → Glass buttons to get them. On macOS the same
+panel has **See-through window**, which lets a thin layer of the desktop show through. The terminal
+follows the theme you pick.
+
 Attach your own databases with Ctrl+Shift+D (⌘⇧D on a Mac): PostgreSQL, MySQL/MariaDB,
 SQL Server, MongoDB or a SQLite file, on every system. Engines that speak one of those protocols
 attach under its name: CockroachDB as PostgreSQL, TiDB as MySQL, FerretDB as MongoDB. Each

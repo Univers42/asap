@@ -71,7 +71,7 @@ if (documentsPath) app.setPath("documents", documentsPath);
 // The packaged router (build.sh --files), else one next to a dev checkout; absent → no databases.
 const routerBinary = () => [process.resourcesPath, __dirname].filter(Boolean)
   .map((dir) => path.join(dir, "router-runtime", process.platform === "win32" ? "data-plane-router.exe" : "data-plane-router")).find(existsSync) ?? null;
-const { confirmAttach, confirmProvider, confirmSystem, confirmRoutes, confirmKey } = require("./desktop-confirms").createConfirms({ dialog, window: () => mainWindow });
+const { confirmAttach, confirmProvider, confirmConnect, confirmComposio, confirmComposioRun, confirmSystem, confirmRoutes, confirmKey } = require("./desktop-confirms").createConfirms({ dialog, window: () => mainWindow });
 const EDITION = editionOf({ isFiles: IS_FILES, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
 let filesEdition = null, stopFolderGuard = null, filesHost = null, mountsWindow = null;
 const appHome = () => (filesEdition ? filesEdition.homeUrl() : "app://osionos/index.html");
@@ -134,10 +134,8 @@ const appTopFrame = (event) => senderAllowed(event, mainWindow && mainWindow.web
 const glass = require("./desktop-window-glass").createWindowGlass({ platform: process.platform, fs: require("node:fs"), userData: app.getPath("userData") });
 registerWindowIpc(ipcMain, { allowed: appTopFrame, current: () => mainWindow, workAreaOf, glass });
 // The local terminal (devil verdict 2026-10-31): FULL in the app's panel (C2); FILES in a view on
-// app://terminal laid over that panel (ADR 0097), so the app's page never holds a pty: it can only
-// place, show or hide the view. Shells live in a utilityProcess started on the first create (C6);
-// create and kill are re-checked by the broker against the one webContents allowed to drive them
-// (C5, T4). Each pty's I/O runs on its own MessageChannelMain, page to host, not main (ADR 0039).
+// app://terminal over it (ADR 0097): the page holds no pty, it only places, shows or themes the view.
+// Shells run in a utilityProcess (C6); the broker re-checks create and kill (C5, T4); each pty's I/O has its own MessageChannelMain (ADR 0039).
 const PTY_ENABLED = ptyEnabledFor(EDITION);
 const TERMINAL_VIEW = terminalViewFor(EDITION) && !PROFILE.origin;
 const terminalView = TERMINAL_VIEW ? createTerminalView({ endShells: (id) => ptyBroker.killOwnedBy(id), mainWindow: () => mainWindow, allowed: appTopFrame }) : null;
@@ -153,6 +151,7 @@ const ptyBroker = PTY_ENABLED || TERMINAL_VIEW ? createPtyBroker({
 if (terminalView) {
   ipcMain.on("terminal:place", terminalView.placeFromApp);
   ipcMain.on("terminal:show", terminalView.showFromApp);
+  ipcMain.on("terminal:theme", terminalView.themeFromApp);
   ipcMain.handle("terminal:clipboard-read", (event) => terminalView.readClipboard(event, () => clipboard.readText()));
 }
 const webTab = startWebTab({ edition: EDITION, remote: Boolean(PROFILE.origin), noSandbox: app.commandLine.hasSwitch("no-sandbox"), ipcMain, allowed: appTopFrame, mainWindow: () => mainWindow, session, shell, app });
@@ -244,7 +243,7 @@ app.whenReady().then(async () => {
   }
   if (IS_FILES) {
     try {
-      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider, confirmSystem, confirmTrashFolder: (q) => askOver(dialog, mainWindow && !mainWindow.isDestroyed() ? mainWindow : null, trashFolderBox(q)), folderDialogs: require("./desktop-folder-dialogs").folderDialogs({ dialog, window: () => mainWindow, inOneBox: (show) => filesEdition.inOneBox(show) }), machine: { confirmRoutes, confirmKey, isFocused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) } });
+      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider, startPiecesHost: require("./desktop-pieces").piecesHostStarter(utilityProcess, app.getPath("userData")), confirmConnect, composio: { confirm: confirmComposio, confirmRun: confirmComposioRun, openExternal: (u) => shell.openExternal(u) }, confirmSystem, confirmTrashFolder: (q) => askOver(dialog, mainWindow && !mainWindow.isDestroyed() ? mainWindow : null, trashFolderBox(q)), folderDialogs: require("./desktop-folder-dialogs").folderDialogs({ dialog, window: () => mainWindow, inOneBox: (show) => filesEdition.inOneBox(show) }), machine: { confirmRoutes, confirmKey, isFocused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) } });
     } catch (e) { dialog.showErrorBox("ASAP could not open its workspace folders", e && e.message ? e.message : String(e)); app.exit(1); return; }
     if (filesEdition.machines) watchMachines({ machines: filesEdition.machines, powerMonitor, app });
     filesEdition.watchPages((change) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("asap:pages-changed", change); });
@@ -257,7 +256,7 @@ app.whenReady().then(async () => {
     // Keep Finder’s Desktop shortcut available when ASAP loses focus.
     if (filesEdition.databases) shortcuts.set("CommandOrControl+Shift+D", () => openMounts());
     // A host that fails to start leaves app://files a 404; the workspace itself still opens.
-    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, workspaces: filesEdition.workspaces, registry: filesEdition.machines, systems: filesEdition.systems, inOneBox: filesEdition.inOneBox, trash: (p) => shell.trashItem(p), safeStorage, host: hostActionsFor({ clipboard, shell, terminalView, tickets: ptyTickets, windowId: () => mainWindow && mainWindow.id, preview: webTab && webTab.mintPreview }), session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
+    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, workspaces: filesEdition.workspaces, registry: filesEdition.machines, systems: filesEdition.systems, inOneBox: filesEdition.inOneBox, trash: (p) => shell.trashItem(p), safeStorage, host: hostActionsFor({ clipboard, shell, terminalView, tickets: ptyTickets, windowId: () => mainWindow && mainWindow.id, preview: webTab && webTab.mintPreview, previewBuffer: webTab && webTab.reservePreview }), session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
   }
   protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi, filesApi: filesHost && filesHost.handle, terminalTopLevel: TERMINAL_VIEW }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.

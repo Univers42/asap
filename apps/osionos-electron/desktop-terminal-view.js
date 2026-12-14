@@ -1,8 +1,9 @@
 // The files edition's terminal (ADR 0097): a view on app://terminal, with its own preload, laid
-// over the main window's panel. The app's page holds no shell; through two guarded channels it can
-// only say where the panel is (or that it is hidden) and ask for the view to be shown. main.js
-// registers those channels and the view's clipboard read, so this file listens to no IPC; it sends
-// the view one message, terminal:open, carrying a cwd ticket (ADR 0109 WB13).
+// over the main window's panel. The app's page holds no shell; through three guarded channels it
+// can only say where the panel is (or that it is hidden), ask for the view to be shown, and give
+// it the app's code theme. main.js registers those channels and the view's clipboard read, so this
+// file listens to no IPC; it sends the view terminal:open, carrying a cwd ticket (ADR 0109 WB13),
+// and terminal:theme.
 const path = require("node:path");
 const { senderAllowed } = require("./desktop-guards");
 const { viewBounds } = require("./desktop-view-bounds");
@@ -29,6 +30,20 @@ const toViewBounds = (rect, zoom, content) => viewBounds(rect, zoom, content, MI
 // The owner's chord between the page and the shell; the renderer binds the same key to the dock.
 const isChord = (input) => input.type === "keyDown" && input.control && !input.meta && !input.alt && !input.shift && input.code === "Backquote";
 
+// WHY (devil T-THEME-5, 2026-12-14): main reads only what it paints, an opaque background, so the
+// see-through window (G2-22) never shows through the view; the view's page checks every field.
+// A hostile script in the app's page could paint the text the colour of the background to hide a
+// shell's output; accepted, since it can already place and show the view.
+const MAX_THEME_JSON = 16 * 1024;
+function themeBackground(theme) {
+  if (!theme || typeof theme !== "object" || Array.isArray(theme)) return null;
+  let json;
+  try { json = JSON.stringify(theme); } catch { return null; }
+  if (json.length > MAX_THEME_JSON) return null;
+  const bg = theme.colors && theme.colors.bg;
+  return typeof bg === "string" && /^#[0-9a-f]{6}$/i.test(bg) ? bg : null;
+}
+
 const sameBounds = (a, b) => a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
 // electron is read when the view is first made, not when this file loads: the unit tests run where
@@ -40,6 +55,7 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
   let heldUntil = 0;
   let loaded = false;
   let waiting = null;
+  let theme = null;
   const hold = () => { heldUntil = now() + KEY_HOLD_MS; };
   const live = (win) => win && !win.isDestroyed();
 
@@ -55,7 +71,7 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
     wc.on("did-start-navigation", (details) => {
       if (details.isMainFrame && !details.isSameDocument) { loaded = false; endShells(id); }
     });
-    wc.on("did-finish-load", () => { loaded = true; flushOpen(); });
+    wc.on("did-finish-load", () => { loaded = true; sendTheme(); flushOpen(); });
     wc.on("render-process-gone", () => endShells(id));
     wc.on("destroyed", () => endShells(id));
     wc.on("before-input-event", (event, input) => {
@@ -67,7 +83,7 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
       if (!visible && win.webContents && !win.webContents.isDestroyed()) win.webContents.focus();
     });
     // WHY (G2-22): over a see-through main window, a view without its own colour shows the desktop.
-    view.setBackgroundColor(OPAQUE_BACKGROUND);
+    view.setBackgroundColor(theme ? theme.bg : OPAQUE_BACKGROUND);
     view.setVisible(false);
     win.contentView.addChildView(view);
     wc.loadURL("app://terminal/index.html");
@@ -101,6 +117,20 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
     hold();
     view.webContents.focus();
   };
+
+  // Every load is a new page that has no theme yet, so the last one goes again (T-THEME-6).
+  function sendTheme() {
+    if (!theme || !view || !loaded || view.webContents.isDestroyed()) return;
+    view.setBackgroundColor(theme.bg);
+    view.webContents.send("terminal:theme", theme.value);
+  }
+
+  function setTheme(value) {
+    const bg = themeBackground(value);
+    if (!bg) return;
+    theme = { value, bg };
+    sendTheme();
+  }
 
   // The ticket is minted for this view only once its page can hear it (ADR 0109 WB13).
   function flushOpen() {
@@ -139,6 +169,7 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
     // allowed(event) is the C12 sender check: the main window's top frame on the app's own page.
     placeFromApp: (event, rect) => { if (allowed(event)) place(rect); },
     showFromApp: (event) => { if (allowed(event)) show(); },
+    themeFromApp: (event, value) => { if (allowed(event)) setTheme(value); },
     attach(win) {
       win.webContents.on("before-input-event", (event, input) => {
         if (!view || !visible || !isChord(input)) return;

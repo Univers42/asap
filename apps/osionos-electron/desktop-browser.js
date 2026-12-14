@@ -110,7 +110,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
       network,
       onReport: (contents, patch) => { const tab = tabOf(contents); if (tab) report(tab, { ...patch, url: contents.getURL() }); },
       preview: {
-        serve: createPreviewHandler({ folderOf: previews.folderOf }),
+        serve: createPreviewHandler({ entryOf: previews.entryOf }),
         boundHere: (contents, url) => { const tab = tabOf(contents); return Boolean(tab) && previews.isBoundTo(url, tab.id); },
       },
     }).then((ses) => { browserSession = ses; refuseClientCertificates(); return ses; }, (error) => { partition = null; throw error; });
@@ -277,7 +277,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   // partition by anything else would count as a web tab too, and nothing else makes one.
   const ownsContents = (contents) => browserSession !== null && Boolean(contents) && contents.session === browserSession;
 
-  return { open, search, openPreview, mintPreview: previews.mint, place, act, close, ownsContents };
+  return { open, search, openPreview, mintPreview: previews.mint, reservePreview: previews.reserve, place, act, close, ownsContents };
 }
 
 /** The contract of 2026-12-14; allowed(event) is the C12 check (main window top frame, app page). */
