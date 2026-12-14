@@ -65,9 +65,10 @@ export function frames(p) {
 }
 
 // The page's iframe of one machine's folders, and the widest files frame of a shown tab outside the
-// sidebar. A kept tab stays mounted under content-visibility: hidden with its old box, so a frame is
-// only a target while its slot carries data-tab-visible.
-export const machineIframe = (id) => `document.querySelector(${JSON.stringify(`iframe[src="${FILES_PAGE}?machine=${id}"]`)})`;
+// sidebar. A machine file's tab frames the same scoped URL (MW71), so the folders frame is the one in
+// the sidebar. A kept tab stays mounted under content-visibility: hidden with its old box, so a frame
+// is only a target while its slot carries data-tab-visible.
+export const machineIframe = (id) => `[...document.querySelectorAll(${JSON.stringify(`iframe[src="${FILES_PAGE}?machine=${id}"]`)})].find((f) => f.closest("aside") || f.closest("section"))`;
 export const paneIframe = `[...document.querySelectorAll("iframe")].filter((f) => f.src.startsWith(${JSON.stringify(FILES_PAGE)}) && !f.closest("aside") && !f.closest("section") && f.closest("[data-tab-visible]")).sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width)[0]`;
 // In the page: the titles of the workspace tabs (TabButton carries data-tab-id and the title).
 export const tabTitles = `[...document.querySelectorAll("[data-tab-id]")].map((t) => t.getAttribute("title")).filter(Boolean)`;

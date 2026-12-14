@@ -40,13 +40,16 @@ describe("host actions on a machine root (ADR 0109 WB8)", { skip: process.platfo
     assert.deepEqual(machine.copied, ["sub/a.md", "."]);
   });
 
-  // A machine file's tab frame is an unscoped page (DESKTOP_FILES_PAGE), so its tab menu's
-  // relative copy reaches main from a local session.
-  it("copies a relative path of a machine root asked from a local session", async (t) => {
+  // A machine file's tab frame is its own page in that machine's scope (desktopFilesPage(machine)),
+  // a second session beside the folder section's, so its tab menu's relative copy reaches main from
+  // there; the same ask from a This computer frame names a root out of its scope (MW71).
+  it("copies a relative path of a machine root asked from the file tab's own machine session", async (t) => {
     const machine = await world(t);
     const root = await addNotes(machine, await machine.hello(MACHINE));
+    const tab = await machine.hello(MACHINE);
     const local = await machine.hello();
-    assert.deepEqual((await machine.answer({ op: "copyPath", session: local, root, rel: "sub/a.md", relative: true })).body, { ok: true });
+    assert.deepEqual((await machine.answer({ op: "copyPath", session: tab, root, rel: "sub/a.md", relative: true })).body, { ok: true });
+    assert.deepEqual((await machine.answer({ op: "copyPath", session: local, root, rel: "sub/a.md", relative: true })).body, { error: "NotFound" });
     assert.deepEqual(machine.copied, ["sub/a.md"]);
   });
 });

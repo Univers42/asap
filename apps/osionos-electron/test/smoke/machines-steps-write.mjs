@@ -106,7 +106,7 @@ async function paneAfterRename(ctx) {
   const { fr, info, filePane } = ctx;
   const alive = filePane && (await fr.live()).some((f) => f.id === filePane.id);
   if (alive) { info("rename-pane", "the open pane followed the rename"); return filePane; }
-  const pane = await fr.find((u) => u.startsWith(FILES_PAGE) && !u.includes("?machine="), `(document.querySelector(".monaco-editor .view-lines")?.innerText ?? "").includes(${JSON.stringify(EDIT)})`, 8000);
+  const pane = await fr.find((u) => u.startsWith(`${FILES_PAGE}?machine=`), `(document.querySelector(".monaco-editor .view-lines")?.innerText ?? "").includes(${JSON.stringify(EDIT)})`, 8000);
   info("rename-pane", pane ? "the old pane closed; the renamed file's tab is a new pane" : "no pane shows the renamed file");
   return pane;
 }
