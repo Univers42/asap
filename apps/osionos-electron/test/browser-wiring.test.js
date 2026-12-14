@@ -34,11 +34,11 @@ describe("web tab wiring", () => {
     assert.equal((main.match(/createBrowserTabs|registerBrowserIpc|webTabFor/g) || []).length, 0);
   });
 
-  it("LP6/LP8: main registers asap-preview standard and secure only, and hands the files op the web tab's mint", () => {
+  it("LP6/LP8: main registers asap-preview standard and secure only, and hands the files ops the web tab's mint and reserve", () => {
     const main = source("main.js");
     assert.match(main, /\{ scheme: "asap-preview", privileges: \{ standard: true, secure: true \} \}/);
     assert.equal((main.match(/asap-preview/g) || []).length, 1);
-    assert.match(main, /hostActionsFor\(\{[^\n]*, preview: webTab && webTab\.mintPreview \}\)/);
+    assert.match(main, /hostActionsFor\(\{[^\n]*, preview: webTab && webTab\.mintPreview, previewBuffer: webTab && webTab\.reservePreview \}\)/);
   });
 
   it("C12: main answers the browser channels only behind the app's top frame check", () => {
