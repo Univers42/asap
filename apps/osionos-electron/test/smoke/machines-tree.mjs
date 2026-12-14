@@ -132,19 +132,34 @@ async function interceptDrag(ctx, from, to) {
   }
 }
 
-async function pointerDrag(ctx, from, to) {
+// `alt` holds Alt through the drag, the way a person asks a drop for a copy (MW70); `escape` presses
+// Escape over the target before the release, the way a person calls a drag off (MW83). `retarget`
+// measures the target again once the pointer is over it: a frame's rows can move under a hovering
+// drag (measured: Local's anchor row 30 px down after earlier drags), and the release must still
+// land on the row rather than on the tree's empty space.
+export async function pointerDrag(ctx, from, to, { alt = false, escape = false, retarget = null } = {}) {
   const place = await ctx.p.evaluate("({ x: window.screenX, y: window.screenY })");
   const screen = (point) => [String(Math.round(place.x + point.x)), String(Math.round(place.y + point.y))];
   xdotool("mousemove", ...screen(from));
   await sleep(150);
+  if (alt) xdotool("keydown", "alt");
   xdotool("mousedown", "1");
-  for (let i = 1; i <= 12; i++) {
-    xdotool("mousemove", ...screen({ x: from.x + ((to.x - from.x) * i) / 12, y: from.y + ((to.y - from.y) * i) / 12 }));
-    await sleep(60);
+  for (let i = 1; i <= 24; i++) {
+    xdotool("mousemove", ...screen({ x: from.x + ((to.x - from.x) * i) / 24, y: from.y + ((to.y - from.y) * i) / 24 }));
+    await sleep(40);
   }
-  await sleep(200);
+  // A pixel back and forth over the target: X is told a frame's dragover answer only on the next
+  // motion, so a release right after entering one row drops nowhere even when the row took it.
+  const over = (retarget && (await sleep(300), await retarget())) || to;
+  for (let i = 1; i <= 4; i++) {
+    xdotool("mousemove", ...screen({ x: over.x + (i % 2), y: over.y }));
+    await sleep(80);
+  }
+  await sleep(300);
+  if (escape) { xdotool("key", "Escape"); await sleep(300); }
   xdotool("mouseup", "1");
-  return true;
+  if (alt) xdotool("keyup", "alt");
+  return over;
 }
 
 // Drags row `name` onto row `onto`; answers the way it went ("intercepted" | "pointer") or null.

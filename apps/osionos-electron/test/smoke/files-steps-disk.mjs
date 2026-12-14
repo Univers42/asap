@@ -3,7 +3,8 @@
 // save from a tab, all with no box, Make read-only holding them and Allow edits… lifting the hold
 // through main's box, a delete by the Delete key that goes to the Trash or is refused as no-trash
 // (U8, printed either way), and two deletes main refuses before any box: a symlink (LF61 v) and a
-// folder holding .git (LF61 iii).
+// folder holding .git (LF61 iii). Two same-frame pointer drags run before the hold
+// (files-steps-same-frame.mjs).
 // Caveat: "in the Trash" means a file named trash-me* under $HOME/.local/share/Trash/files or a
 // /tmp/.Trash-<uid>/files; a trash kept anywhere else reads as a permanent delete, so FAIL (never a
 // pass). A box that should not open is waited for 10 s; a box drawn later than that is missed.
@@ -19,6 +20,7 @@ import { chooseItem, closeMenu, focusRow, itemOf, nameInput, openMenu } from "./
 import { DISK, DISK_ROOT, LINK_TARGET_BODY } from "./files-disk-fixture.mjs";
 import { stepsPaste } from "./files-steps-paste.mjs";
 import { stepsHost } from "./files-steps-host.mjs";
+import { stepsSameFrame } from "./files-steps-same-frame.mjs";
 
 export const IFRAME = `document.querySelector('section[aria-label="This computer"] iframe')`;
 const RENAMED_MENU = "renamed-by-menu.txt";
@@ -145,6 +147,7 @@ export async function stepsDisk(ctx) {
   await renames(ctx);
   await saveWithNoBox(ctx);
   ctx.say("this-computer-renames-ask-no-box", ctx.box.quiet(), ctx.box.quiet() ? "the menu rename, the F2 rename and the save opened no box" : "a window opened during the renames or the save");
+  await stepsSameFrame(ctx);
   if (!(await holdAndLift(ctx, { frame: ctx.tree, iframe: IFRAME, row: RENAMED_MENU, prefix: "this-computer-" }))) return;
   await stepsPaste(ctx);
   await deleteToTrash(ctx);

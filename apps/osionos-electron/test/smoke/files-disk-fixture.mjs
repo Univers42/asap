@@ -13,7 +13,9 @@ export const DISK = {
 };
 // A second granted folder, already editable, for a paste from one root into another (MW33 step 1).
 export const OTHER_ROOT = join(HOME ?? "/tmp/home", "Other");
-export const OTHER = { inbox: "inbox" };
+// tray/, onto-tray.txt and tray/raise-me.txt are the same-frame drags' (files-steps-same-frame.mjs):
+// few enough rows that both a folder row and empty space below the rows stay in view.
+export const OTHER = { inbox: "inbox", tray: "tray", ontoTray: "onto-tray.txt", raiseMe: "raise-me.txt" };
 export const LINK_TARGET_BODY = "the link points here\n";
 
 function write() {
@@ -22,6 +24,9 @@ function write() {
   writeFileSync(join(DISK_ROOT, DISK.git, ".git", "HEAD"), "ref: refs/heads/main\n");
   writeFileSync(join(DISK_ROOT, DISK.git, "README.txt"), "a repository\n");
   mkdirSync(join(OTHER_ROOT, OTHER.inbox), { recursive: true });
+  mkdirSync(join(OTHER_ROOT, OTHER.tray), { recursive: true });
+  writeFileSync(join(OTHER_ROOT, OTHER.tray, OTHER.raiseMe), `${OTHER.raiseMe}\n`);
+  writeFileSync(join(OTHER_ROOT, OTHER.ontoTray), `${OTHER.ontoTray}\n`);
   for (const name of [DISK.renameMenu, DISK.renameF2, DISK.trash, DISK.save, DISK.copy, DISK.cut]) writeFileSync(join(DISK_ROOT, name), `${name}\n`);
   writeFileSync(join(DISK_ROOT, DISK.linkTarget), LINK_TARGET_BODY);
   symlinkSync(DISK.linkTarget, join(DISK_ROOT, DISK.link));
