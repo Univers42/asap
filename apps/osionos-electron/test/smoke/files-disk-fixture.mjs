@@ -3,6 +3,7 @@
 // field it takes edits (MW35). Every name here is one check of files-steps-disk.mjs.
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeProblemFiles } from "./files-problems-fixture.mjs";
 
 const HOME = process.env.HOME;
 export const DISK_ROOT = join(HOME ?? "/tmp/home", "Local");
@@ -20,6 +21,7 @@ function write() {
   for (const name of [DISK.renameMenu, DISK.renameF2, DISK.trash, DISK.save]) writeFileSync(join(DISK_ROOT, name), `${name}\n`);
   writeFileSync(join(DISK_ROOT, DISK.linkTarget), LINK_TARGET_BODY);
   symlinkSync(DISK.linkTarget, join(DISK_ROOT, DISK.link));
+  writeProblemFiles(DISK_ROOT);
   const store = join(HOME, ".config", "osionos", "files-edition");
   mkdirSync(store, { recursive: true, mode: 0o700 });
   const root = { id: "5a0c1e7d2b3f4a69", realpath: DISK_ROOT, appOrigin: "app://files", addedAt: Date.now() };
