@@ -31,6 +31,12 @@ function createConfirms({ dialog, window = () => null }) {
       message: `Send AI prompts to ${host}?`,
       detail: loopback ? `${host} is on this computer: prompts stay on this device.` : `Prompts and the text you ask about will leave this device for ${host}, with the key you entered.`,
     }),
+    // An app's key saved by the page (integrations ruling IN7, IN10): what is kept and where it goes.
+    confirmConnect: ({ app, checks }) => yes(dialog, onWindow, {
+      buttons: ["Cancel", "Connect"], title: "Connect an app",
+      message: `Connect ${app}?`,
+      detail: `${checks ? `ASAP will check the key with ${app} now, then keep` : "ASAP keeps"} it on this computer. It is sent only to ${app}'s own service, when you run one of its actions.`,
+    }),
     // A system named by the page (ruling systems-p1 S1): the name and host the owner is about to store.
     confirmSystem: ({ label, host }) => yes(dialog, onWindow, {
       buttons: ["Cancel", "Save system"], title: "Save a system",

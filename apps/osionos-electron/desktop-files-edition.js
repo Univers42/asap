@@ -99,7 +99,9 @@ function openAfterWindow({ win, openDatabases, onUnlocked = () => {}, delayMs = 
 // of pages with it in a folder they attached (ADR 0100 LF44).
 // machine {confirmRoutes, confirmKey, isFocused, linkOptions}: the owner's two yeses to a machine,
 // whether the window may open a box now, and createMachineLink's extra options (machines-ssh MS14).
-async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, routerBinary = null, router = null, safeStorage = null, confirmAttach = async () => false, confirmProvider = async () => false, confirmSystem = async () => false, confirmTrashFolder = async () => false, folderDialogs = {}, machine = {}, platform = process.platform }) {
+// startPiecesHost({onMessage, onExit}) => {post, kill} forks pieces-host.js; null serves no connected apps.
+// confirmConnect({app, verified}) => Promise<boolean> is the owner's yes to keep an app's key.
+async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, routerBinary = null, router = null, safeStorage = null, confirmAttach = async () => false, confirmProvider = async () => false, startPiecesHost = null, confirmConnect = async () => false, confirmSystem = async () => false, confirmTrashFolder = async () => false, folderDialogs = {}, machine = {}, platform = process.platform }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const codec = await load(path.join(".generated", "omdCodec.mjs"));
   const { openRegistry } = await load("localWorkspaces.mjs");
@@ -118,8 +120,11 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
     return { locked: false, count: 0 };
   }).then((result) => { resolveReady(result); return result; }));
   const provider = createAiProvider({ file: path.join(userDataDir, "files-edition", "ai-provider.json"), files: sealedFiles(safeStorage), confirm: confirmProvider });
+  const { createPiecesHost, createIntegrations } = await load("integrations.mjs");
+  const piecesHost = startPiecesHost ? createPiecesHost({ startHost: startPiecesHost }) : null;
+  const integrations = piecesHost && createIntegrations({ file: path.join(userDataDir, "files-edition", "integrations.json"), files: sealedFiles(safeStorage), host: piecesHost, confirm: confirmConnect });
   return {
-    localApi: createLocalApi({ session, registry, databases, serve, ai: { provider }, systems, machines, platform, viewsFile: path.join(userDataDir, "files-edition", "live-views.json"), whenReady: () => ready }),
+    localApi: createLocalApi({ session, registry, databases, serve, ai: { provider }, integrations, systems, machines, platform, viewsFile: path.join(userDataDir, "files-edition", "live-views.json"), whenReady: () => ready }),
     databases,
     machines,
     systems,
@@ -127,7 +132,7 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
     inOneBox,
     openDatabases,
     whenReady: () => ready,
-    stop,
+    stop: async () => { piecesHost?.stop(); await stop(); },
     // listener({workspaceId, changed, removed}): pages changed on disk by another program (F16).
     watchPages: (listener) => registry.watch(listener),
     // RW7: the first pass reads every file (about 2 s at 100 000 rows, rows bench 2026-12-09), so

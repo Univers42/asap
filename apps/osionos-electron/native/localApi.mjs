@@ -6,6 +6,7 @@ import { ApiError } from "./pageFiles.mjs";
 import { databaseRoutes } from "./localDatabases.mjs";
 import { systemRoutes } from "./localSystems.mjs";
 import { aiRoutes } from "./localAi.mjs";
+import { integrationRoutes } from "./integrations.mjs";
 import { liveViewRoutes } from "./liveViews.mjs";
 import seal from "../desktop-seal.js";
 
@@ -71,10 +72,11 @@ const patternOf = (route) => new RegExp(`^${route.replace(/:[^/]+/g, "([^/]+)")}
 // databases + serve: the attached databases and the router facade (desktop-databases.js,
 // dataFacade.mjs); absent where no router ships, and then /api/databases is not served.
 // ai: { provider } from aiProvider.mjs (ADR 0094); absent, /api/ai/local/* is not served.
+// integrations: integrations.mjs (connected apps); absent, /api/integrations/* is not served.
 // systems: the store desktop-systems.js makes (Systems & data P1); served only beside databases.
 // machines: the machine registry (machineRegistry.mjs); h6Machines needs it and stays off on Windows
 // until a Windows-runner test passes against a loopback sshd (ruling machines-ssh MS27).
-export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, systems = null, machines = null, platform = process.platform, viewsFile = null, whenReady = async () => {} }) {
+export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, integrations = null, systems = null, machines = null, platform = process.platform, viewsFile = null, whenReady = async () => {} }) {
   const withSystems = Boolean(databases && systems);
   const withMachines = Boolean(withSystems && machines && platform !== "win32");
   function storeOf(workspaceId) {
@@ -103,7 +105,7 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
     "POST /api/auth/bridge/logout": (req) => { session.logout(req.headers.get("authorization")); return new Response(null, { status: 204 }); },
     "POST /api/auth/login": () => json(403, { error: "local_owner_only" }),
     "POST /api/auth/register": () => json(403, { error: "local_owner_only" }),
-    "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: Boolean(databases), aiLocal: Boolean(ai), ...(withSystems ? { h6Systems: true } : {}), ...(withMachines ? { h6Machines: true } : {}) } }),
+    "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: Boolean(databases), aiLocal: Boolean(ai), ...(integrations ? { integrations: true } : {}), ...(withSystems ? { h6Systems: true } : {}), ...(withMachines ? { h6Machines: true } : {}) } }),
   };
 
   const lockedRoutes = {
@@ -113,6 +115,7 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
   const sealed = {
     ...lockedRoutes,
     ...(ai ? aiRoutes({ ...ai, readBody: bodyOf }) : {}),
+    ...(integrations ? integrationRoutes({ integrations, readBody: bodyOf }) : {}),
   };
   const signedIn = {
     "GET /api/workspaces": () => json(200, registry.list()),
