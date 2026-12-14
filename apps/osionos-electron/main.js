@@ -17,7 +17,7 @@ const { ptyEnabledFor, terminalViewFor, createPtyBroker } = require("./desktop-p
 const { createTerminalView } = require("./desktop-terminal-view");
 const { createPtyTickets } = require("./desktop-pty-tickets");
 const { hostActionsFor } = require("./desktop-host-actions");
-const { createBrowserTabs, registerBrowserIpc, webTabFor } = require("./desktop-browser");
+const { startWebTab } = require("./desktop-browser");
 const { createAppHandler } = require("./desktop-app-protocol");
 const { createAppShortcuts } = require("./desktop-app-shortcuts");
 const { wireWindowKeys } = require("./desktop-keys");
@@ -155,10 +155,7 @@ if (terminalView) {
   ipcMain.on("terminal:place", terminalView.placeFromApp);
   ipcMain.on("terminal:show", terminalView.showFromApp);
 }
-// The web tab (ADR 0109): views in their own partition with their own guards, so the early return above (BD6, SB1).
-const WEB_TAB = webTabFor(EDITION, { remote: Boolean(PROFILE.origin), noSandbox: app.commandLine.hasSwitch("no-sandbox") });
-const webTab = WEB_TAB ? createBrowserTabs({ mainWindow: () => mainWindow, session, shell, app }) : null;
-if (webTab) registerBrowserIpc(ipcMain, webTab, appTopFrame);
+const webTab = startWebTab({ edition: EDITION, remote: Boolean(PROFILE.origin), noSandbox: app.commandLine.hasSwitch("no-sandbox"), ipcMain, allowed: appTopFrame, mainWindow: () => mainWindow, session, shell, app });
 function startPtyHost() {
   const child = utilityProcess.fork(path.join(__dirname, "pty-host.js"), [], { serviceName: "osionos-terminal" });
   child.on("message", (message) => ptyBroker.onHostMessage(message));
@@ -192,7 +189,7 @@ function createWindow() {
       // navigation/window-open guards (web-contents-created) keep foreign pages out
       // of this window, and authz stays in the auth-gateway + Postgres RLS.
       webSecurity: webSecurityFor(EDITION),
-      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(WEB_TAB ? ["--osionos-web-tab"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : [])],
+      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(webTab ? ["--osionos-web-tab"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : [])],
     },
   });
   mainWindow = win;
@@ -218,7 +215,6 @@ function createWindow() {
 
   wireWindowKeys(win.webContents, appHome);
   if (terminalView) terminalView.attach(win);
-  if (webTab) webTab.attach(win);
 }
 
 app.whenReady().then(async () => {

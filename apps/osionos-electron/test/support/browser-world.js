@@ -19,7 +19,6 @@ function world({ proxy, resolveHost = async () => ({ endpoints: [] }), networkIn
     shell: { openExternal: (url) => opened.push(url) },
     View, now: clock.now, timers: clock, resolveHost, networkInterfaces, app, platform: "linux",
   });
-  tabs.attach(win);
   const states = () => win.webContents.sent.filter((m) => m.channel === "browser:state").map((m) => m.payload);
   return { ses, asked, win, made, clock, opened, tabs, states };
 }

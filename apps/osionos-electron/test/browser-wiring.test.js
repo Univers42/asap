@@ -29,13 +29,14 @@ function runPreload({ argv, origin }) {
 describe("web tab wiring", () => {
   it("BD6/SB1: the gate is the hardened, local, sandboxed window, and only then is the page told", () => {
     const main = source("main.js");
-    assert.match(main, /const WEB_TAB = webTabFor\(EDITION, \{ remote: Boolean\(PROFILE\.origin\), noSandbox: app\.commandLine\.hasSwitch\("no-sandbox"\) \}\);/);
-    assert.match(main, /\.\.\.\(WEB_TAB \? \["--osionos-web-tab"\] : \[\]\)/);
-    assert.match(main, /const webTab = WEB_TAB \? createBrowserTabs\(/);
+    assert.match(main, /const webTab = startWebTab\(\{ edition: EDITION, remote: Boolean\(PROFILE\.origin\), noSandbox: app\.commandLine\.hasSwitch\("no-sandbox"\),/);
+    assert.match(main, /\.\.\.\(webTab \? \["--osionos-web-tab"\] : \[\]\)/);
+    assert.equal((main.match(/createBrowserTabs|registerBrowserIpc|webTabFor/g) || []).length, 0);
   });
 
   it("C12: main answers the browser channels only behind the app's top frame check", () => {
-    assert.match(source("main.js"), /if \(webTab\) registerBrowserIpc\(ipcMain, webTab, appTopFrame\);/);
+    assert.match(source("main.js"), /startWebTab\(\{[^\n]*, ipcMain, allowed: appTopFrame, mainWindow: \(\) => mainWindow,/);
+    assert.match(source("main.js"), /const appTopFrame = \(event\) => senderAllowed\(event, mainWindow && mainWindow\.webContents\);/);
   });
 
   it("BD1/BD2: the app's own navigation guards leave the web tab's views to their own", () => {
@@ -45,8 +46,9 @@ describe("web tab wiring", () => {
     assert.equal(first, "if (webTab && webTab.ownsContents(contents)) return;");
   });
 
-  it("BD13: the views follow the main window's reloads, crashes and close", () => {
-    assert.match(source("main.js"), /if \(webTab\) webTab\.attach\(win\);/);
+  it("BD13: the views follow the main window's reloads, crashes and close without main attaching them", () => {
+    assert.doesNotMatch(source("main.js"), /webTab\.attach/);
+    assert.match(source("desktop-browser.js"), /if \(w !== attachedTo\) attach\(w\);/);
   });
 
   it("SB13: the reload shortcut targets the main window, never a focused web view", () => {

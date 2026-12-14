@@ -63,6 +63,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   });
   let partition = null;
   let browserSession = null;
+  let attachedTo = null;
   const win = () => {
     const w = mainWindow();
     return w && !w.isDestroyed() ? w : null;
@@ -174,6 +175,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     }
     const w = win();
     if (!w) return OFF;
+    if (w !== attachedTo) attach(w);
     const tab = tabs.get(tabId) || { id: tabId, view: null, url: "", chainUrl: "", title: "", loading: false, problem: null, shown: false, lastShown: 0, idle: null };
     tabs.set(tabId, tab);
     if (!tab.view) build(tab, w, ses);
@@ -232,13 +234,17 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
 
   const hideAll = () => { for (const tab of tabs.values()) hide(tab); };
 
-  // BD13: a reload of the app's page, its crash or the window's close leaves no view over it.
+  // BD13: a reload of the app's page, its crash or the window's close leaves no view over it. Done
+  // at the first open into each main window: none has a view before that, and a new main window
+  // after a close holds none until it is attached again.
   function attach(w) {
+    attachedTo = w;
     w.webContents.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) hideAll(); });
     w.webContents.on("render-process-gone", hideAll);
     w.on("closed", () => {
       for (const tab of tabs.values()) retire(tab, { quiet: true });
       tabs.clear();
+      attachedTo = null;
     });
   }
 
@@ -246,7 +252,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   // partition by anything else would count as a web tab too, and nothing else makes one.
   const ownsContents = (contents) => browserSession !== null && Boolean(contents) && contents.session === browserSession;
 
-  return { open, search, place, act, close, attach, ownsContents };
+  return { open, search, place, act, close, ownsContents };
 }
 
 /** The contract of 2026-12-14; allowed(event) is the C12 check (main window top frame, app page). */
@@ -258,4 +264,13 @@ function registerBrowserIpc(ipcMain, tabs, allowed) {
   ipcMain.on("browser:close", (event, tabId) => { if (allowed(event)) tabs.close(tabId); });
 }
 
-module.exports = { createBrowserTabs, registerBrowserIpc, webTabFor, MAX_LIVE, IDLE_MS };
+// The web tab (ADR 0109): views in their own partition with their own guards, so the app's
+// guards return early for them (BD6, SB1). Main's one call; null when the gate is shut.
+function startWebTab({ edition, remote, noSandbox, ipcMain, allowed, ...electron }) {
+  if (!webTabFor(edition, { remote, noSandbox })) return null;
+  const tabs = createBrowserTabs(electron);
+  registerBrowserIpc(ipcMain, tabs, allowed);
+  return tabs;
+}
+
+module.exports = { startWebTab, createBrowserTabs, registerBrowserIpc, webTabFor, MAX_LIVE, IDLE_MS };
