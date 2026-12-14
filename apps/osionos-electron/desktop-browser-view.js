@@ -4,6 +4,7 @@
 // answered here: window.open, every navigation and redirect, certificates, webviews, focus.
 
 const { isBrowsableUrl } = require("./desktop-browser-url");
+const { sameToken } = require("./desktop-browser-preview");
 
 // about:srcdoc and data: frames have no origin of their own to reach the owner's network with,
 // and BM1 still filters each request such a frame makes.
@@ -33,6 +34,23 @@ function moveAllowed(from, to, isOwnNetwork) {
 }
 
 const subframeAllowed = (url) => isBrowsableUrl(url) || INERT_FRAME.test(url);
+// LP18: Chromium's PDF viewer, only inside a page this tab may show; no other extension is admitted.
+const PDF_VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/";
+
+// LP15: a preview URL is admitted only from a page that already holds the same token, so an https
+// page that learned the token can neither move to it nor frame it. The viewer nests its own plugin
+// frame (chrome-extension://<viewer>/<uuid>), so the page judged is the first one above the viewer.
+function frameAllowed(event, committed) {
+  if (subframeAllowed(event.url) || sameToken(committed, event.url)) return true;
+  if (!String(event.url).startsWith(PDF_VIEWER)) return false;
+  try {
+    let page = event.frame && event.frame.parent;
+    while (page && String(page.url).startsWith(PDF_VIEWER)) page = page.parent;
+    return Boolean(page) && (isBrowsableUrl(page.url) || sameToken(committed, page.url));
+  } catch {
+    return false;
+  }
+}
 
 function chordOf(input, platform) {
   if (input.type !== "keyDown" || input.alt || input.shift) return null;
@@ -56,7 +74,10 @@ function startedFrom(event, chainUrl) {
 
 function guardNavigation(wc, { chainUrl, advanceChain, isOwnNetwork, load, report }) {
   const judge = (event, from) => {
-    const allowed = event.isMainFrame === false ? subframeAllowed(event.url) : moveAllowed(from, event.url, isOwnNetwork);
+    const committed = wc.getURL();
+    const allowed = event.isMainFrame === false
+      ? frameAllowed(event, committed)
+      : moveAllowed(from, event.url, isOwnNetwork) || sameToken(committed, event.url);
     if (allowed) return true;
     event.preventDefault();
     if (event.isMainFrame !== false) report({ title: "", problem: refusal(event.url) });
