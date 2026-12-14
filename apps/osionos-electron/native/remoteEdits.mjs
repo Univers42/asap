@@ -1,0 +1,148 @@
+// The edits a files session serves on a machine folder (groot ruling machines-writes MW5, MW6, MW13,
+// MW17, MW18), the machine twin of hostFsEdits: the owner's yes in main's own box, worded with the
+// folder and machine as the page shows them, turns a folder's edits on; no box is shown for a folder
+// the link's server cannot write safely, and a save or new folder reads the grant again at commit.
+import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
+import { GateRefusal } from "./hostFsLimits.mjs";
+import { createKeyedQueue, saveMode, sensitivePattern } from "./hostFsWrites.mjs";
+import { makeFolder, saveFile } from "./remoteSave.mjs";
+import { chainRefusal, learnUid, refused, renameRefusesTaken } from "./remoteTrust.mjs";
+
+// The sessions' run() keeps only a rejection's wire code, so a refusal that names a `why` travels
+// as a value and is unwrapped once the queue answers.
+async function outcome(work) {
+  try {
+    return await work();
+  } catch (error) {
+    if (typeof error?.why === "string") return { refusal: { error: error.wireCode, why: error.why } };
+    throw error;
+  }
+}
+const unwrapped = (answer) => answer.refusal ?? answer;
+
+// What one link client has proven about its server (MW5, MW6, MW13).
+// Caveat: kept per link client, so "at each ready link" is checked on the first edit op of a new
+// connection, not when it comes up; a server whose behaviour changes while one connection stays up
+// is caught only by the per-write chain check in remoteSave and the next reconnect.
+function createLinkTrust() {
+  const links = new Map();
+
+  function knownOf(machine, client) {
+    let known = links.get(machine);
+    if (!known || known.client !== client) {
+      known = { client, uid: null, chained: new Set(), tested: new Map() };
+      links.set(machine, known);
+    }
+    return known;
+  }
+
+  // `fresh` (Allow edits) checks again whatever this link already proved for the folder.
+  async function prepared(record, client, { fresh = false } = {}) {
+    const known = knownOf(record.machine, client);
+    // Caveat: the uid's temp is made in the folder before its chain is checked, since the chain
+    // check needs the uid; the temp is ours, EXCL, and removed at once (MW5).
+    known.uid ??= await learnUid(client, record.path);
+    if (known.uid === null) throw refused("ReadOnly", "server-read-only");
+    if (fresh || !known.chained.has(record.id)) {
+      const chain = await chainRefusal(client, { uid: known.uid, dir: record.path });
+      if (chain) throw refused(chain.error, chain.why);
+      known.chained.add(record.id);
+    }
+    if (fresh || !known.tested.has(record.id)) known.tested.set(record.id, await renameRefusesTaken(client, record.path));
+    if (!known.tested.get(record.id)) throw refused("ReadOnly", "unsafe-rename");
+    return known.uid;
+  }
+
+  return { prepared, forget: (machine) => links.delete(machine) };
+}
+
+/** deps: store, systems, gate, direct, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue. */
+export function createMachineEdits(deps) {
+  const { store, systems, gate, direct, inOneBox, broadcast, enqueue } = deps;
+  const trust = createLinkTrust();
+  const oneSavePerFile = createKeyedQueue();
+  const machineOf = (record) => systems.find(record.machine)?.label ?? "";
+  const granted = (record) => store.find(record.id)?.allowEdits === true;
+
+  // Runs `work(client, uid)` inside the folder's link once the link is proven and the grant read
+  // again (LF34); resolves the wire answer, a named refusal unwrapped.
+  async function committed(session, record, work) {
+    const answer = await enqueue(session, () => gate(record.machine, (client) => outcome(async () => {
+      if (!granted(record)) throw fsFail("ReadOnly");
+      return work(client, await trust.prepared(record, client));
+    }), record), direct);
+    return unwrapped(answer);
+  }
+
+  async function allowEdits(session, record) {
+    try {
+      if (granted(record)) return { ok: true, allowEdits: true };
+      const checked = unwrapped(await enqueue(session, () => gate(record.machine, (client) => outcome(async () => {
+        await trust.prepared(record, client, { fresh: true });
+        return {};
+      }), record), direct));
+      if (checked.error) return checked;
+      const asked = await inOneBox(() => deps.confirmEdits({ label: record.label, machine: machineOf(record) }));
+      if (asked.refused) return { error: "Interrupted" };
+      if (asked.answer !== true) return { ok: true, allowEdits: false };
+      if (!(await store.setAllowEdits(record.id, true))) return { error: "NotFound" };
+      broadcast({ op: "roots" });
+      return { ok: true, allowEdits: true };
+    } catch (error) {
+      if (error instanceof GateRefusal) throw error;
+      return { error: fsFail(error).wireCode };
+    }
+  }
+
+  // Once per session for each (folder, pattern), as on this computer (LF37, MW17); a new folder is
+  // checked as the file it will hold.
+  async function sensitiveRefusal(session, record, rel, { folder = false } = {}) {
+    const pattern = sensitivePattern(folder ? `${rel}/x` : rel);
+    const key = `${record.id}:${pattern}`;
+    if (pattern === null || session.confirmed.has(key)) return null;
+    const box = { label: record.label, machine: machineOf(record), name: rel, ...(folder && { folder }) };
+    const asked = await inOneBox(() => deps.confirmSensitive(box));
+    if (asked.refused) return "Interrupted";
+    if (asked.answer !== true) return "PermissionDenied";
+    session.confirmed.add(key);
+    return null;
+  }
+
+  // Caveat: a save past the op deadline is answered Interrupted yet may still land, as on this
+  // computer; the page then finds the file differs from what it loaded and asks the person.
+  async function write(session, record, request) {
+    try {
+      if (!granted(record)) return { error: "ReadOnly" };
+      if (!saveMode(request)) return { error: "Unsupported" };
+      const refusal = await sensitiveRefusal(session, record, request.rel);
+      if (refusal) return { error: refusal };
+      const step = session.saves.take(request);
+      if (!step.commit) return { ok: true, received: step.received };
+      const { commit } = step;
+      return await oneSavePerFile(`${record.id}\0${commit.rel}`, () => committed(session, record, async (client, uid) => ({
+        saved: await saveFile({ client, root: record.path, uid }, commit),
+      })));
+    } catch (error) {
+      session.saves.drop();
+      if (error instanceof GateRefusal) throw error;
+      return { error: fsFail(error).wireCode };
+    }
+  }
+
+  async function mkdir(session, record, { rel }) {
+    try {
+      if (!granted(record)) return { error: "ReadOnly" };
+      const refusal = await sensitiveRefusal(session, record, rel, { folder: true });
+      if (refusal) return { error: refusal };
+      return await committed(session, record, async (client, uid) => {
+        await makeFolder({ client, root: record.path, uid }, { rel });
+        return {};
+      });
+    } catch (error) {
+      if (error instanceof GateRefusal) throw error;
+      return { error: fsFail(error).wireCode };
+    }
+  }
+
+  return { allowEdits, write, mkdir, forget: trust.forget };
+}

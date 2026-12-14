@@ -151,3 +151,16 @@ test("a refused read is not kept: the next op reads the file again (P1)", async 
   assert.equal(reader.find(added.id).path, "/srv/1", "a caller cannot change the kept copy");
   assert.equal(spy.reads, 2);
 });
+
+test("MW18: the owner's yes is stored in the sealed file, survives a reopen and can be taken back; the list still shows a label only", async (t) => {
+  const { store, file } = await open(t);
+  const added = await store.add({ machine: A, path: "/srv/w", label: "w" });
+  assert.equal(await store.setAllowEdits(added.id, true), true);
+  assert.equal(store.find(added.id).allowEdits, true);
+  assert.deepEqual(store.list(A), [{ id: added.id, label: "w" }]);
+  const { openMachineRoots } = await import("../native/machineRoots.mjs");
+  assert.equal(openMachineRoots({ file, files: sealedFiles(null) }).find(added.id).allowEdits, true);
+  assert.equal(await store.setAllowEdits(added.id, false), true);
+  assert.equal(store.find(added.id).allowEdits, false);
+  assert.equal(await store.setAllowEdits("ffffffffffffffff", true), false);
+});

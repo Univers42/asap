@@ -40,8 +40,9 @@ function fakeRegistry(links) {
 }
 
 // `link` and `clock` replace the fake link and the poll hub's clock, for the real-server and
-// hung-read tests (machine-fs-sshd.test.js, machine-fs-deadline.test.js).
-async function setup(t, { confirm = true, limits, link: given, clock = createFakeClock() } = {}) {
+// hung-read tests (machine-fs-sshd.test.js, machine-fs-deadline.test.js). `edits` and `sensitive`
+// answer the machine's Allow edits and sensitive-file boxes; each box asked lands in `boxes`.
+async function setup(t, { confirm = true, limits, link: given, clock = createFakeClock(), edits = true, sensitive = true } = {}) {
   const { createFsApi } = await import(path.join(native, "hostFsApi.mjs"));
   const { createFsSessions } = await import(path.join(native, "hostFsSessions.mjs"));
   const { createMachineFs } = await import(path.join(native, "hostFsMachines.mjs"));
@@ -57,6 +58,7 @@ async function setup(t, { confirm = true, limits, link: given, clock = createFak
   const registry = fakeRegistry(new Map([[MACHINE, link]]));
   const resolved = [];
   const asked = [];
+  const boxes = [];
   const roots = {
     list: async () => [{ id: LOCAL_ID, label: "local", missing: false, allowEdits: false }],
     resolve: async (id) => { resolved.push(id); return id === LOCAL_ID ? localDir : null; },
@@ -68,6 +70,8 @@ async function setup(t, { confirm = true, limits, link: given, clock = createFak
     registry, store, systems: { find: (id) => (id === MACHINE ? { id, kind: "ssh", label: "build box" } : null) },
     hub: createPollHub({ schedule: clock.setTimeout, cancel: clock.clearTimeout, limits: { ...POLL_LIMITS, ...limits } }),
     confirmShow: async (box) => { asked.push(box); return confirm; },
+    confirmEdits: async (box) => { boxes.push({ kind: "edits", ...box }); return edits; },
+    confirmSensitive: async (box) => { boxes.push({ kind: "sensitive", ...box }); return sensitive; },
   });
   const sessions = createFsSessions({ roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true, machines });
   const api = createFsApi({ sessions, frameOf: () => FRAME, log: () => {} });
@@ -86,7 +90,7 @@ async function setup(t, { confirm = true, limits, link: given, clock = createFak
     return list;
   };
   const hello = async (machine) => (await answer(machine ? { op: "hello", machine } : { op: "hello" })).body.session;
-  return { answer, events, hello, link, registry, clock, tree, store, resolved, asked, seen };
+  return { answer, events, hello, link, registry, clock, tree, store, resolved, asked, boxes, seen };
 }
 
 async function addNotes(world, session) {

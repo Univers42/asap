@@ -1,8 +1,8 @@
 // The folders of a machine the Explorer shows (ruling machines-ssh MS18, MS23). One file,
 // files-edition/machine-folders.json, sealed like systems.json and written whole through a temp
 // file, so a crash leaves the old list. A record keeps the remote realpath for main and a label for
-// the page; the page never sees the path. Phase 1 is read-only: allowEdits is false and nothing
-// here can set it.
+// the page; the page never sees the path. A record starts read-only; setAllowEdits stores the
+// owner's yes from main's own box (ruling machines-writes MW18), and a write reads it back at commit.
 import { randomBytes } from "node:crypto";
 import { MAX_ROOTS } from "./.generated/hostfs/fs-roots.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
@@ -78,6 +78,15 @@ export function openMachineRoots({ file, files, isTaken = async () => false, new
     return { id, label };
   });
 
+  // Whether the record was found; an untrusted file is never rewritten (Io).
+  const setAllowEdits = (id, allowed) => serial(async () => {
+    const roots = load();
+    if (roots === null) throw fsFail("Io");
+    if (!roots.some((record) => record.id === id)) return false;
+    save(roots.map((record) => (record.id === id ? { ...record, allowEdits: allowed === true } : record)));
+    return true;
+  });
+
   // Returns the records it dropped.
   function drop(match) {
     const roots = load();
@@ -92,6 +101,7 @@ export function openMachineRoots({ file, files, isTaken = async () => false, new
     find: (id) => { const record = loaded().find((held) => held.id === id); return record ? { ...record } : null; },
     list: (machine) => loaded().filter((record) => record.machine === machine).map(shown),
     add,
+    setAllowEdits,
     remove: (id) => drop((record) => record.id === id).length > 0,
     removeAllOf: (machine) => drop((record) => record.machine === machine),
   };

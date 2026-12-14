@@ -107,11 +107,11 @@ describe("one kind per root (MS19)", { skip: process.platform === "win32" && "Wi
     assert.deepEqual(world.resolved, [LOCAL_ID]);
   });
 
-  it("answers ReadOnly to every change on a machine root, and NotFound to pageOf", async () => {
+  it("answers ReadOnly to every change on a machine root not allowed edits, without dialling, and NotFound to pageOf", async () => {
     const changes = [
       { op: "write", rel: "a.md", data: "aGk=", offset: 0, total: 2, expect: "any", create: false, overwrite: false },
       { op: "mkdir", rel: "x" }, { op: "rename", rel: "a.md", to: "b.md", overwrite: false }, { op: "delete", rel: "a.md", recursive: false },
-      { op: "move", rel: "a.md", toDir: "sub" }, { op: "allowEdits" }, { op: "asWorkspace" },
+      { op: "move", rel: "a.md", toDir: "sub" }, { op: "asWorkspace" },
     ];
     for (const change of changes) {
       assert.deepEqual((await world.answer({ session: plain, root, ...change })).body, { error: "ReadOnly" }, change.op);

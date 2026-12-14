@@ -1,20 +1,23 @@
 // A machine's folders behind the files frame's fs API (ruling machines-ssh MS18-MS24, MS26). A root
 // id names exactly one kind: an id in the machine-roots store is served here and never reaches the
-// local roots, and a local id never reaches a link (MS19). Machine roots are read-only in phase 1;
-// every op on one checks the link first and refuses without dialling when it is not up (MS20).
+// local roots, and a local id never reaches a link (MS19). A machine root is read-only until its owner
+// allows edits in main's own box (machines-writes MW18, remoteEdits); every op on one checks the link
+// first and refuses without dialling when it is not up (MS20).
 import * as remoteFsOps from "./remoteFsOps.mjs";
 import { createPollHub } from "./remotePollHub.mjs";
+import { createMachineEdits } from "./remoteEdits.mjs";
 import { isLabel } from "./machineRoots.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 
 const SERVED = new Set(["list", "stat", "read", "watch"]);
+const EDITS = new Set(["allowEdits", "write", "mkdir"]);
 // "connecting" goes on to run(), whose client() waits up to 5 s for the sweep; any other state is
 // refused here, so a key-changed, offline or forgotten machine is never dialled by a file op.
 const USABLE = new Set(["ready", "connecting"]);
 // A machine op runs inside its link's own limiter, never main's local one (MS9).
 const direct = (work) => Promise.resolve().then(work);
 
-export function createMachineFs({ registry, systems, store, ops = remoteFsOps, hub = createPollHub(), confirmShow }) {
+export function createMachineFs({ registry, systems, store, ops = remoteFsOps, hub = createPollHub(), confirmShow, confirmEdits, confirmSensitive }) {
   // Caveat: a root's MS21 check is cached per link client, so a root replaced by a link while the
   // same connection stays up is still served until the next reconnect or hello; target() refuses
   // anything that resolves outside the stored path on every op, so only a swap to inside is missed.
@@ -58,11 +61,13 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
     // folders (F12). Caveat: kept in memory for this run only, so after a relaunch the id is just
     // unknown again; a local root later drawn with the same id (chance 2^-64) would answer NotFound.
     const goneRoots = new Set();
+    const edits = createMachineEdits({ store, systems, gate, direct, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue });
 
     registry.onForget(async (machine) => {
       for (const record of store.removeAllOf(machine)) goneRoots.add(record.id);
       hub.dropWhere((watch) => watch.machine === machine);
       checks.delete(machine);
+      edits.forget(machine);
       broadcast({ op: "roots" });
     });
 
@@ -87,7 +92,7 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
     function scoped(session, request) {
       const machine = session.scope;
       if (request.op === "roots") {
-        return { ok: true, roots: store.list(machine).map((root) => ({ ...root, missing: isMissing(machine, root.id), allowEdits: false })) };
+        return { ok: true, roots: store.list(machine).map((root) => ({ ...root, missing: isMissing(machine, root.id), allowEdits: store.find(root.id)?.allowEdits === true })) };
       }
       if (request.op === "pick") return enqueue(session, () => gate(machine, (client) => ops.pick(client, request)), direct);
       if (request.op === "addRoot") return addRoot(session, request);
@@ -117,6 +122,7 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
 
     function onRoot(session, record, request) {
       if (SERVED.has(request.op)) return served(session, record, request);
+      if (EDITS.has(request.op)) return edits[request.op](session, record, request);
       if (request.op === "removeRoot") {
         store.remove(record.id);
         goneRoots.add(record.id);
@@ -148,6 +154,7 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
       /** Whether `machine` is a stored ssh system; a hello re-checks its roots on the next op. */
       scope(machine) {
         checks.delete(machine);
+        edits.forget(machine);
         return Boolean(registry.link(machine));
       },
       open(session, push) { session.remote = hub.forSocket(push); },
