@@ -18,8 +18,21 @@ if (location.origin === "app://terminal" && process.isMainFrame) {
     }
     window.postMessage({ type: "osionos-pty-port", id }, location.origin, [event.ports[0]]);
   });
+  // A cwd ticket main sent before the page registered waits here (ADR 0109 WB14); it is opaque.
+  const opens = [];
+  let onOpen = null;
+  ipcRenderer.on("terminal:open", (_event, message) => {
+    const ticket = message && message.ticket;
+    if (typeof ticket !== "string") return;
+    if (onOpen) onOpen(ticket);
+    else opens.push(ticket);
+  });
   contextBridge.exposeInMainWorld("osionosTerminal", {
-    create: (cols, rows) => ipcRenderer.invoke("pty:create", cols, rows),
+    create: (cols, rows, ticket) => (ticket === undefined ? ipcRenderer.invoke("pty:create", cols, rows) : ipcRenderer.invoke("pty:create", cols, rows, ticket)),
+    onOpen: (cb) => {
+      onOpen = cb;
+      for (const ticket of opens.splice(0)) cb(ticket);
+    },
     kill: (id) => ipcRenderer.send("pty:kill", id),
     onExit: (id, cb) => {
       const set = exits.get(id) || new Set();

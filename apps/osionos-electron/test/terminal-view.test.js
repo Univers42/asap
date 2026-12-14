@@ -11,7 +11,7 @@ const { createTerminalView, toViewBounds, KEY_HOLD_MS } = require("../desktop-te
 const root = path.join(__dirname, "..");
 const source = (file) => fs.readFileSync(path.join(root, file), "utf8");
 const contents = (id, url) => {
-  const c = { id, isDestroyed: () => false, send() {}, sent: [], postMessage(...a) { c.sent.push(a); } };
+  const c = { id, isDestroyed: () => false, sends: [], send: (...a) => c.sends.push(a), sent: [], postMessage(...a) { c.sent.push(a); } };
   c.mainFrame = { url };
   return c;
 };
@@ -242,6 +242,45 @@ describe("the files edition's terminal view", () => {
     s.win.emit("closed");
     assert.equal(wc.closed, true, "closing the main window destroys the view");
     assert.equal(s.terminal.contents(), null);
+  });
+
+  it("WB13: open mints nothing while the main window has no focus", () => {
+    const s = setup({ focused: false });
+    let mints = 0;
+    s.terminal.placeFromApp(event(s.app), RECT);
+    s.view().webContents.emit("did-finish-load");
+    assert.equal(s.terminal.open(() => { mints++; return "t"; }), false);
+    assert.equal(mints, 0);
+    assert.deepEqual(s.view().webContents.sends, []);
+  });
+
+  it("WB13: an open waits for the view's page, mints for that view, then shows it and holds keys (TP7)", () => {
+    const s = setup();
+    const minted = [];
+    s.clock.t = 1000;
+    assert.equal(s.terminal.open((viewId) => { minted.push(viewId); return "tk"; }), true);
+    s.terminal.placeFromApp(event(s.app), RECT);
+    const wc = s.view().webContents;
+    assert.deepEqual(minted, [], "nothing is minted before the page can hear it");
+    s.clock.t = 5000;
+    wc.emit("did-finish-load");
+    assert.deepEqual(minted, [8]);
+    assert.deepEqual(wc.sends, [["terminal:open", { ticket: "tk" }]]);
+    assert.equal(wc.focusCalls, 1, "through the existing show");
+    s.clock.t = 5000 + KEY_HOLD_MS - 1;
+    assert.equal(keyIsDropped(wc), true);
+    assert.equal(s.terminal.open(() => "tk2"), true, "a loaded view gets the next open at once");
+    assert.deepEqual(wc.sends.at(-1), ["terminal:open", { ticket: "tk2" }]);
+  });
+
+  it("WB13: an open the view never loaded for within 30 s is dropped", () => {
+    const s = setup();
+    let mints = 0;
+    s.terminal.open(() => { mints++; return "t"; });
+    s.terminal.placeFromApp(event(s.app), RECT);
+    s.clock.t = 30_001;
+    s.view().webContents.emit("did-finish-load");
+    assert.equal(mints, 0);
   });
 
   // Caveat: a source check: it reads main.js and the module for the focus paths, so a focus moved

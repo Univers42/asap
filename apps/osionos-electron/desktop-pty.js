@@ -2,7 +2,9 @@
 // the app runs on this computer, so its terminal panel is a login shell here, like VS Code's.
 // The shells live in a utilityProcess (pty-host.js); the main process brokers create and kill from
 // the main window's top frame, and each pty's I/O runs on its own port, frame to host (ADR 0039).
-// Nothing from page content chooses the shell, its argv, cwd or env.
+// Nothing from page content chooses the shell, its argv or env. The cwd is home, or a realpath
+// main resolved from a granted root through a ticket (ADR 0109); never page bytes.
+const path = require("node:path");
 
 const PTY_LIMITS = Object.freeze({
   maxPerWindow: 8,
@@ -119,11 +121,11 @@ function bindPtyPort({ pty, port, report }) {
 function createPtySessions({ spawn, post, env, home, shell, args }) {
   const live = new Map();
 
-  function create({ id, cols, rows }, port) {
+  function create({ id, cols, rows, cwd }, port) {
     const report = (exitCode) => { live.delete(id); post({ op: "exit", id, exitCode }); };
     let pty;
     try {
-      pty = spawn(shell, args, { name: "xterm-256color", cols, rows, cwd: home, env: cleanShellEnv(env) });
+      pty = spawn(shell, args, { name: "xterm-256color", cols, rows, cwd: typeof cwd === "string" && path.isAbsolute(cwd) ? cwd : home, env: cleanShellEnv(env) });
     } catch {
       try { port.postMessage({ op: "exit", exitCode: -1 }); } catch { /* the frame is gone */ }
       closeQuietly(port);
@@ -148,7 +150,7 @@ function createPtySessions({ spawn, post, env, home, shell, args }) {
 // Runs in the main process. Every call carries the IPC event; a sender that is not the main
 // window's top frame on app://osionos, or a page that does not own the pty, changes nothing.
 // Each pty gets a channel: one end to the host bound to that pty, the other to the creating window.
-function createPtyBroker({ senderAllowed, mainContents, startHost, randomId, createChannel }) {
+function createPtyBroker({ senderAllowed, mainContents, startHost, randomId, createChannel, tickets = null }) {
   const owners = new Map();
   let host = null;
 
@@ -158,16 +160,30 @@ function createPtyBroker({ senderAllowed, mainContents, startHost, randomId, cre
   };
   const countFor = (contents) => [...owners.values()].filter((owner) => owner === contents).length;
 
-  function create(event, cols, rows) {
-    if (!senderAllowed(event, mainContents())) return null;
-    if (!isSize(cols) || !isSize(rows)) return null;
-    if (countFor(event.sender) >= PTY_LIMITS.maxPerWindow) return null;
+  function spawnFor(sender, cols, rows, cwd) {
+    if (countFor(sender) >= PTY_LIMITS.maxPerWindow) return { why: "terminal-full" };
     const id = randomId();
     const { port1, port2 } = createChannel();
-    owners.set(id, event.sender);
-    toHost({ op: "create", id, cols, rows }, [port1]);
-    event.sender.postMessage("pty:port", { id }, [port2]);
+    owners.set(id, sender);
+    toHost({ op: "create", id, cols, rows, ...(cwd ? { cwd } : {}) }, [port1]);
+    sender.postMessage("pty:port", { id }, [port2]);
     return id;
+  }
+
+  // The ticket is taken (and so deleted) before any other check that could refuse, so a refused
+  // create never leaves it usable (WB12). A refused sender burns it too.
+  async function createWithTicket(event, cols, rows, ticket) {
+    const resolved = tickets ? await tickets.take(ticket, event.sender && event.sender.id) : null;
+    if (!senderAllowed(event, mainContents()) || !isSize(cols) || !isSize(rows)) return null;
+    if (!resolved) return { why: "ticket" };
+    return spawnFor(event.sender, cols, rows, resolved.cwd);
+  }
+
+  function create(event, cols, rows, ticket) {
+    if (ticket !== undefined) return createWithTicket(event, cols, rows, ticket);
+    if (!senderAllowed(event, mainContents())) return null;
+    if (!isSize(cols) || !isSize(rows)) return null;
+    return spawnFor(event.sender, cols, rows, null);
   }
 
   function kill(event, id) {

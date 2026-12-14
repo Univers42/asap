@@ -91,6 +91,10 @@ describe("createPtySessions — the host (C7, ADR 0039)", () => {
     assert.deepEqual(spawned[0].args, []);
     assert.equal(spawned[0].opts.cwd, "/home/me");
     assert.deepEqual(spawned[0].size, [100, 30]);
+    sessions.handle({ op: "create", id: "b", cols: 80, rows: 24, cwd: "/srv/notes" }, [fakePort()]);
+    assert.equal(spawned[1].opts.cwd, "/srv/notes", "a cwd main resolved through a ticket (WB9)");
+    for (const cwd of ["relative/dir", 7, ""]) sessions.handle({ op: "create", id: `c${cwd}`, cols: 80, rows: 24, cwd }, [fakePort()]);
+    assert.deepEqual(spawned.slice(2).map((s) => s.opts.cwd), ["/home/me", "/home/me", "/home/me"]);
     assert.equal(spawned[0].opts.env.ELECTRON_X, undefined);
     assert.equal(port.started, true);
   });
@@ -197,10 +201,10 @@ describe("createPtyBroker — the main process (C5, C6, ADR 0039)", () => {
     w.broker.kill(w.ev(), id);
     assert.deepEqual(w.hostMsgs.at(-1), { op: "kill", id });
   });
-  it("refuses a ninth concurrent shell per window", () => {
+  it("refuses a ninth concurrent shell per window with a reason the page can show (WB12)", () => {
     const w = fakeWorld();
-    for (let i = 0; i < PTY_LIMITS.maxPerWindow; i++) assert.notEqual(w.broker.create(w.ev(), 80, 24), null);
-    assert.equal(w.broker.create(w.ev(), 80, 24), null);
+    for (let i = 0; i < PTY_LIMITS.maxPerWindow; i++) assert.equal(typeof w.broker.create(w.ev(), 80, 24), "string");
+    assert.deepEqual(w.broker.create(w.ev(), 80, 24), { why: "terminal-full" });
   });
   it("create 8, exit 8: every exit frees its slot and reaches the page, and a 9th create succeeds", () => {
     const w = fakeWorld();
