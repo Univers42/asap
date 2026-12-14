@@ -201,3 +201,73 @@ Accepting bad certificates in the app is rejected.
 The `WeakSet` carve-out in the global navigation guard; the shared persistent partition; certificate
 errors refused; same-view `window.open`; whether LAN `http://` defaulting is acceptable; the web
 iframe's `allow-same-origin` (inherited from `THIRD_PARTY_SANDBOX`) for user-typed URLs.
+
+## Delta 2026-12-14 — web search, the files edition, macOS (for re-ruling)
+
+Owner's request, 2026-12-14: the top search bar is the one entry point to information. A typed
+address or IP opens in the app; any other text opens a search engine's own results page in the
+app. Windows, Linux, macOS. Not a browser replacement. SB1–SB27 stay binding; this section only
+lists what changes.
+
+### What changes against the ruled design
+
+- **D1. Web search.** A launcher fallback row "Search the web for “…”" builds a URL from a
+  template with `quicklinkUrl` (`widgets/top-bar/model/launcher/quicklinks.ts:22`) and opens it
+  in a browser tab. Default template `https://duckduckgo.com/?q={query}`; the owner picks
+  another from a fixed list (Google, Bing, Brave, Startpage) or types a custom one. The built URL
+  goes through the same `isBrowsableUrl` gate in main as any typed address (SB3). The renderer
+  never loads it itself. No request goes through the bridge. No suggestions while typing.
+- **D2. Edition.** The ruling enabled the tab in FULL only. Today the installed product is FILES
+  (ASAP Local). Ask: enable in both hardened editions (`desktop-guards.js:7`) with no remote
+  profile, still off under `no-sandbox` (SB1). FILES' page holds no pty (ADR 0097 TP3) but holds
+  the files host and the database attach channels.
+- **D3. macOS.** The ruling measured nothing on macOS. The view, the partition and the handlers
+  are the same code; the conditions that are "measured" (SB14, SB16) are re-measured per OS.
+- **D4. Detached window dropped.** No `browser-window.html`, no reparenting, no second trusted
+  toolbar contents. "Open in system browser" stays. The conditions that exist only for the
+  detached window become not applicable; SB13 (reload shortcut targets the main window) stays.
+- **D5. Quicklinks.** A quicklink opens in the browser tab when the tab is enabled, through the
+  same gate, instead of `window.open` → `shell.openExternal`.
+- **D6. Shared view slot.** The rect validation in `desktop-terminal-view.js` (`toViewBounds`)
+  and the renderer placeholder (`widgets/workbench/ui/TerminalViewSlot.tsx`) are extracted and
+  used by both views. ADR 0097 TP4–TP7 must still hold for the terminal after the extraction.
+
+### Assumptions
+
+- A1. A view created with no preload in `persist:osionos-browser` has no `osionosDesktop` and no
+  `ipcRenderer`. Checked in the packaged smoke, not assumed.
+- A2. The launcher (a DOM overlay in the main window) is covered by a native view, as the
+  terminal spike measured (ADR 0097 U4), so the browser view hides while the launcher is open.
+- A3. The Chromium sandbox is on for every macOS and Windows build (`main.js:54-55`: only the
+  Linux launcher passes `--no-sandbox`).
+
+### Inputs and edge cases
+
+- Query text is free text from the owner; the custom template is free text from the owner,
+  stored in launcher prefs. Both end in one URL string checked in main.
+- A template whose scheme is not http(s), a template with no `{query}`, a query containing
+  `{query}`, a query that is itself `javascript:…` or `file:///…`, an IDN host, a host that is an
+  IPv6 literal, `localhost`, a URL with credentials (`http://user:pass@host`).
+- Launcher prefs sync between devices (`launcher/launcherSync.ts`): a template set on another
+  device arrives here. It is still only a URL the owner's own account wrote.
+- The address row and the page-title row compete for Enter: a page titled `example.com`.
+
+### Failure modes
+
+- F1. A browsed page reaches the app (IPC, preload, `app://`, the files host, attach channels).
+- F2. A public page reads the owner's router or the local router process over a private address.
+- F3. The gate is bypassed by a second `loadURL` path (quicklink, restore of a saved tab, redirect).
+- F4. The native view paints over the launcher or a confirm dialog and takes a click meant for it.
+- F5. The view takes keys meant for the page (the owner types a password into a web page while
+  thinking it is the app, or the reverse).
+- F6. A persisted tab URL reloads a state-changing GET on every start.
+- F7. The search engine sees every query with the owner's IP. Stated to the owner, not mitigated.
+
+### Unknown (measured by the Phase 0 spike, else the condition stays open)
+
+- U1. Does `will-frame-navigate` / `will-navigate` fire for main-initiated `loadURL` on 44.8.0.
+- U2. Is a public page's request to a private address blocked in the partition with a deny-all
+  permission handler, per OS.
+- U3. Does a redirect (302 to `file:` or `app:`) reach a hook where main can refuse it.
+- U4. Does the FILES `app://files` host or the local router port answer a request from the
+  browser partition.
