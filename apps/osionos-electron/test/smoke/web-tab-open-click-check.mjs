@@ -27,9 +27,18 @@ async function waitFor(probe, ms) {
   return null;
 }
 
+// "This computer" starts collapsed in a fresh profile, and a frame with no height draws no rows (the
+// tree is virtualized), so the section opens first, as a person would.
+const OPEN_THIS_COMPUTER = `(() => {
+  const toggle = [...document.querySelectorAll('[aria-expanded="false"]')].find((e) => /This computer/.test(e.textContent ?? ""));
+  if (toggle) toggle.click();
+  return toggle ? "opened" : "already open or absent";
+})()`;
+
 // The Explorer is the files frame that shows the granted folder's rows; reloaded once so a folder
 // granted after start is listed.
 async function explorerWith(rel) {
+  const why = [];
   for (const frame of (await targets()).filter((t) => t.url === FILES_PAGE)) {
     const client = cdp(frame.webSocketDebuggerUrl);
     await client.ready;
@@ -38,9 +47,10 @@ async function explorerWith(rel) {
     if (await has()) return { client, ask };
     await ask("location.reload(), true").catch(() => {});
     if (await waitFor(has, 10000)) return { client, ask };
+    why.push(await ask(`innerHeight + "px: " + document.body.innerText.replace(/\\s+/g, " ").slice(0, 160)`).catch((e) => e.message));
     client.close();
   }
-  return null;
+  return { missing: why.join(" | ") || "no app://files frame" };
 }
 
 const act = (rel, how) => `(() => {
@@ -57,9 +67,10 @@ const act = (rel, how) => `(() => {
 
 /** Runs the click checks against the granted folder `dir`'s rows; `ctx.say(ok, name, evidence)`. */
 export async function checkExplorerClicks(ctx) {
+  const opened = await ctx.inApp(OPEN_THIS_COMPUTER);
   const explorer = await explorerWith("doc.pdf");
-  if (!explorer) {
-    for (const { check } of CASES) ctx.say(false, check, "no files frame lists the granted folder's doc.pdf");
+  if (explorer.missing) {
+    for (const { check } of CASES) ctx.say(false, check, `This computer ${opened}; no frame lists doc.pdf: ${explorer.missing}`);
     return;
   }
   try {
