@@ -27,11 +27,23 @@ if (location.origin === "app://terminal" && process.isMainFrame) {
     if (onOpen) onOpen(ticket);
     else opens.push(ticket);
   });
+  // Only the last theme waits for the page; the page checks every field before it paints.
+  let theme = null;
+  let onTheme = null;
+  ipcRenderer.on("terminal:theme", (_event, value) => {
+    if (onTheme) onTheme(value);
+    else theme = value;
+  });
   contextBridge.exposeInMainWorld("osionosTerminal", {
     create: (cols, rows, ticket) => (ticket === undefined ? ipcRenderer.invoke("pty:create", cols, rows) : ipcRenderer.invoke("pty:create", cols, rows, ticket)),
     onOpen: (cb) => {
       onOpen = cb;
       for (const ticket of opens.splice(0)) cb(ticket);
+    },
+    onTheme: (cb) => {
+      onTheme = cb;
+      if (theme !== null) cb(theme);
+      theme = null;
     },
     kill: (id) => ipcRenderer.send("pty:kill", id),
     // The terminal menu's Paste: main answers "" inside the key hold or off this view.

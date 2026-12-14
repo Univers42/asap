@@ -134,10 +134,8 @@ const appTopFrame = (event) => senderAllowed(event, mainWindow && mainWindow.web
 const glass = require("./desktop-window-glass").createWindowGlass({ platform: process.platform, fs: require("node:fs"), userData: app.getPath("userData") });
 registerWindowIpc(ipcMain, { allowed: appTopFrame, current: () => mainWindow, workAreaOf, glass });
 // The local terminal (devil verdict 2026-10-31): FULL in the app's panel (C2); FILES in a view on
-// app://terminal laid over that panel (ADR 0097), so the app's page never holds a pty: it can only
-// place, show or hide the view. Shells live in a utilityProcess started on the first create (C6);
-// create and kill are re-checked by the broker against the one webContents allowed to drive them
-// (C5, T4). Each pty's I/O runs on its own MessageChannelMain, page to host, not main (ADR 0039).
+// app://terminal over it (ADR 0097): the page holds no pty, it only places, shows or themes the view.
+// Shells run in a utilityProcess (C6); the broker re-checks create and kill (C5, T4); each pty's I/O has its own MessageChannelMain (ADR 0039).
 const PTY_ENABLED = ptyEnabledFor(EDITION);
 const TERMINAL_VIEW = terminalViewFor(EDITION) && !PROFILE.origin;
 const terminalView = TERMINAL_VIEW ? createTerminalView({ endShells: (id) => ptyBroker.killOwnedBy(id), mainWindow: () => mainWindow, allowed: appTopFrame }) : null;
@@ -153,6 +151,7 @@ const ptyBroker = PTY_ENABLED || TERMINAL_VIEW ? createPtyBroker({
 if (terminalView) {
   ipcMain.on("terminal:place", terminalView.placeFromApp);
   ipcMain.on("terminal:show", terminalView.showFromApp);
+  ipcMain.on("terminal:theme", terminalView.themeFromApp);
   ipcMain.handle("terminal:clipboard-read", (event) => terminalView.readClipboard(event, () => clipboard.readText()));
 }
 const webTab = startWebTab({ edition: EDITION, remote: Boolean(PROFILE.origin), noSandbox: app.commandLine.hasSwitch("no-sandbox"), ipcMain, allowed: appTopFrame, mainWindow: () => mainWindow, session, shell, app });

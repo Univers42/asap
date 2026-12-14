@@ -62,9 +62,9 @@ describe("the files edition's terminal: wiring", () => {
     assert.match(main, /const PTY_ENABLED = ptyEnabledFor\(EDITION\);/);
   });
 
-  it("TP4/TO5: only the files edition's page gets placeTerminal and showTerminal, and no shell API comes with them", () => {
+  it("TP4/TO5: only the files edition's page gets placeTerminal, showTerminal and themeTerminal, and no shell API comes with them", () => {
     const mentions = source("preload.js").split(/\r?\n/).filter((l) => /terminal/i.test(l)).map((l) => l.trim()).filter((l) => !l.startsWith("//"));
-    assert.deepEqual(mentions, ['...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show") } : {}),']);
+    assert.deepEqual(mentions, ['...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show"), themeTerminal: (theme) => ipcRenderer.send("terminal:theme", theme) } : {}),']);
   });
 
   it("TP10: no app shortcut names the terminal", () => {
