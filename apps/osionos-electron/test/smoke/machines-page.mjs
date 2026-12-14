@@ -6,6 +6,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sleep } from "./smoke-cdp.mjs";
+import { screenPng } from "./machines-screen.mjs";
 
 export async function until(read, accept = Boolean, timeoutMs = 10_000) {
   let last;
@@ -16,6 +17,8 @@ export async function until(read, accept = Boolean, timeoutMs = 10_000) {
   }
   return last;
 }
+
+const NAMED_KEYS = { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, End: 35, Home: 36, ArrowUp: 38, ArrowDown: 40, Delete: 46, F2: 113 };
 
 // `c` is a smoke-cdp session on the app's page.
 export function page(c, shots) {
@@ -33,11 +36,11 @@ export function page(c, shots) {
     return box.width && box.height ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null;
   })()`);
   // A press at window coordinates; the browser routes it into whichever frame is drawn there.
-  const clickAt = async (x, y, clicks = 1) => {
+  const clickAt = async (x, y, clicks = 1, button = "left") => {
     await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
     for (let clickCount = 1; clickCount <= clicks; clickCount++) {
-      await c.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount });
-      await c.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount });
+      await c.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, clickCount });
+      await c.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, clickCount });
     }
   };
   const press = async (finder) => {
@@ -46,7 +49,8 @@ export function page(c, shots) {
     await clickAt(at.x, at.y);
     return true;
   };
-  const key = (keyName, code, modifiers = 0) => ["keyDown", "keyUp"].reduce((done, type) => done.then(() => c.send("Input.dispatchKeyEvent", { type, key: keyName, code, modifiers, windowsVirtualKeyCode: keyName.toUpperCase().charCodeAt(0) })), Promise.resolve());
+  // A named key's code is its own (F2 is not "F"); a letter's is its upper case.
+  const key = (keyName, code = keyName, modifiers = 0) => ["keyDown", "keyUp"].reduce((done, type) => done.then(() => c.send("Input.dispatchKeyEvent", { type, key: keyName, code, modifiers, windowsVirtualKeyCode: NAMED_KEYS[keyName] ?? keyName.toUpperCase().charCodeAt(0) })), Promise.resolve());
   const scheme = (value) => c.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
   const byName = (name, tag = "button") => `[...document.querySelectorAll(${JSON.stringify(tag)})].find((node) => (node.getAttribute("aria-label") || node.textContent).trim() === ${JSON.stringify(name)})`;
   const byLabel = (label) => `(() => { const l = [...document.querySelectorAll("label")].find((node) => node.textContent.trim() === ${JSON.stringify(label)}); return l && document.getElementById(l.htmlFor); })()`;
@@ -65,6 +69,14 @@ export function page(c, shots) {
     writeFileSync(file, Buffer.from(image.result.data, "base64"));
     return file;
   };
+  // The X screen, main's boxes in it; null when the framebuffer cannot be read.
+  const screen = (name) => {
+    const png = screenPng();
+    if (!png) return null;
+    const file = join(shots, `${String(++order).padStart(2, "0")}-${name}.png`);
+    writeFileSync(file, png);
+    return file;
+  };
   // The page's own fetch with its session token (the token never leaves the page).
   const api = (method, path, body) => evaluate(`(async () => {
     const token = Object.values(localStorage).join(" ").match(/osionos_v1\\.[\\w-]+\\.[\\w-]+/)?.[0];
@@ -72,7 +84,7 @@ export function page(c, shots) {
     return { status: r.status, body: await r.json().catch(() => null) };
   })()`);
   const text = (finder) => evaluate(`(${finder})?.innerText ?? null`);
-  return { evaluate, centre, clickAt, press, key, scheme, fill, shot, api, text, byName, byLabel, byAria, send: c.send };
+  return { evaluate, centre, clickAt, press, key, scheme, fill, shot, screen, api, text, byName, byLabel, byAria, send: c.send };
 }
 
 // The section of one machine (or of "This computer") in the Explorer.

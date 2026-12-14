@@ -37,27 +37,31 @@ export function frames(p) {
     for (const frame of await live()) if (url(frame.url, frame) && await evaluate(frame, probe).catch(() => false)) return frame;
     return null;
   }, Boolean, timeoutMs);
-  // `iframe` finds the frame's element in the page, `finder` the element inside the frame.
-  const centreIn = async (frame, iframe, finder) => {
+  // `iframe` finds the frame's element in the page; `point` is an expression giving {x, y} inside
+  // the frame, or null. The answer is in window coordinates.
+  const pointIn = async (frame, iframe, point) => {
     const outer = await p.evaluate(`(() => { const r = (${iframe})?.getBoundingClientRect(); return r && r.width ? { x: r.x, y: r.y } : null; })()`);
-    const inner = await evaluate(frame, `(() => {
-      const node = ${finder};
-      if (!node) return null;
-      node.scrollIntoView({ block: "nearest" });
-      const r = node.getBoundingClientRect();
-      return r.width && r.height ? { x: r.x + Math.min(40, r.width / 2), y: r.y + r.height / 2 } : null;
-    })()`).catch(() => null);
+    const inner = await evaluate(frame, point).catch(() => null);
     return outer && inner ? { x: outer.x + inner.x, y: outer.y + inner.y } : null;
   };
-  const press = async (frame, iframe, finder, clicks = 1) => {
-    const at = await until(() => centreIn(frame, iframe, finder));
-    if (!at) return false;
-    await p.clickAt(at.x, at.y, clicks);
-    return true;
+  // `finder` finds the element inside the frame; the point is near its left end, mid-height.
+  const at = (frame, iframe, finder) => pointIn(frame, iframe, `(() => {
+    const node = ${finder};
+    if (!node) return null;
+    node.scrollIntoView({ block: "nearest" });
+    const r = node.getBoundingClientRect();
+    return r.width && r.height ? { x: r.x + Math.min(40, r.width / 2), y: r.y + r.height / 2 } : null;
+  })()`);
+  const press = async (frame, iframe, finder, clicks = 1, buttonName = "left") => {
+    const spot = await until(() => at(frame, iframe, finder));
+    if (!spot) return false;
+    await p.clickAt(spot.x, spot.y, clicks, buttonName);
+    return spot;
   };
+  const rightPress = (frame, iframe, finder) => press(frame, iframe, finder, 1, "right");
   const events = () => [...attached.values()].flatMap((frame) => frame.session.events);
   const close = () => { for (const frame of attached.values()) frame.session.close(); };
-  return { live, find, evaluate, press, events, close };
+  return { live, find, evaluate, pointIn, at, press, rightPress, events, close };
 }
 
 // The page's iframe of one machine's folders, and the widest files frame outside the sidebar (a tab).

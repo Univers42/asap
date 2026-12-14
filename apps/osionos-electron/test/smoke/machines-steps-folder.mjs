@@ -1,22 +1,20 @@
 // Steps d–f of the machines smoke: a folder of machine R shown in the Explorer through the files
 // frame's own folder browser and main's third box, one of its files opened as a tab, and a file
-// created on R's disk showing up in the tree.
+// created on R's disk showing up in the tree. ctx.tree / ctx.filePane are left for the write steps.
 // Caveat: every wait is a bounded poll (until(), 250 ms steps). The tree's live update is read
 // within 12 s: the frame re-lists on the desktop's watch of a remote folder, and a host slower
-// than that reads FAIL, never a pass. Read-only is judged by R's file on disk after typing and
-// Ctrl+S, plus the text the pane shows; a pane that took the keys but saved nowhere also passes
-// the disk check, so the pane text is reported beside it.
-import { writeFileSync, readFileSync } from "node:fs";
+// than that reads FAIL, never a pass.
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { until } from "./machines-page.mjs";
-import { FILES_PAGE, button, machineIframe, option, paneIframe, tabTitles, treeRow } from "./machines-frames.mjs";
+import { FILES_PAGE, button, machineIframe, option, tabTitles, treeRow } from "./machines-frames.mjs";
 import { YES_SECOND } from "./machines-boxes.mjs";
 import { FOLDER, TEXT_BODY, TEXT_NAME, UNICODE_NAME } from "./machines-fixture.mjs";
 
 const PICKER = `document.querySelector('[role="dialog"][aria-label="Open folder"]')`;
 const FILE_MESSAGES = /This file is gone|This file could not be read|Open this file from the Explorer/;
-const rows = `[...document.querySelectorAll("[role=treeitem]")].map((n) => n.getAttribute("aria-label") + (n.hasAttribute("aria-expanded") ? "/" : ""))`;
-const flat = (text) => (text ?? "").replace(/\u00a0/g, " ").trim();
+export const rows = `[...document.querySelectorAll("[role=treeitem]")].map((n) => n.getAttribute("aria-label") + (n.hasAttribute("aria-expanded") ? "/" : ""))`;
+export const flat = (text) => (text ?? "").replace(/\u00a0/g, " ").trim();
 
 // d. The folder browser of the machine's frame: browse, pick, accept the third box.
 async function pickFolder(ctx) {
@@ -79,9 +77,9 @@ async function checkTree(ctx, frame) {
   await p.shot("folder");
 }
 
-// e. The text file as a tab, read-only.
+// e. The text file as a tab; writes to it are the write steps' (machines-steps-write.mjs).
 async function openFile(ctx, frame) {
-  const { p, fr, fx, say, info, studio } = ctx;
+  const { p, fr, say, studio } = ctx;
   // The frames open before the press, the escape tab's pane among them, are not this file's.
   const before = new Set((await fr.live()).map((f) => f.id));
   await fr.press(frame, machineIframe(studio), `${treeRow(TEXT_NAME)}?.querySelector("div")`);
@@ -92,29 +90,8 @@ async function openFile(ctx, frame) {
   const shown = pane ? await until(read, (s) => s && (flat(s[0]) === flat(TEXT_BODY) || FILE_MESSAGES.test(s[1])), 10_000) : null;
   const tab = await p.evaluate(tabTitles);
   say("file-opens-as-a-tab-with-its-text", flat(shown?.[0]) === flat(TEXT_BODY), pane ? `tabs ${JSON.stringify(tab)}, editor ${JSON.stringify(flat(shown?.[0]))}, pane ${JSON.stringify(flat(shown?.[1]).slice(0, 200))}` : `no file pane; tabs ${JSON.stringify(tab)}`);
-  if (!pane || shown?.[0] === null) { await p.shot("file"); return; }
-  await checkReadOnly(ctx, pane, read);
+  ctx.readPane = read;
   await p.shot("file");
-}
-
-// A read-only folder lets the person type but never writes R's disk (FileView's design); the
-// notice's "Allow edits…" is answered ReadOnly by main for a machine, so no box may open and the
-// notice must settle without the button.
-// Caveat: "no box" is a 10 s poll for a new window; a box drawn later than that is missed.
-async function checkReadOnly(ctx, pane, read) {
-  const { p, fr, fx, box, say, info } = ctx;
-  await fr.press(pane, paneIframe, `document.querySelector(".monaco-editor .view-lines")`);
-  await p.send("Input.insertText", { text: "X" });
-  await p.key("s", "KeyS", 2);
-  const noticed = await until(read, (s) => s && /read-only/.test(s[1]), 3000);
-  const disk = () => readFileSync(join(fx.root, TEXT_NAME), "utf8");
-  say("file-tab-is-read-only", disk() === TEXT_BODY && /Read-only folder/.test(noticed?.[1] ?? ""), `on R's disk ${JSON.stringify(disk())} after typing X + Ctrl+S; pane ${JSON.stringify(flat(noticed?.[1]).slice(0, 200))}`);
-  box.settle();
-  const pressed = await fr.press(pane, paneIframe, button("Allow edits…"));
-  const opened = pressed && await box.open();
-  const settled = await until(read, (s) => s && !/Allow edits/.test(s[1]), 5000);
-  say("allow-edits-is-refused-without-a-box", pressed && !opened && Boolean(settled) && disk() === TEXT_BODY, pressed ? `box ${opened ? "opened" : "none"}; pane ${JSON.stringify(flat((settled ?? await read())?.[1]).slice(0, 200))}` : "no Allow edits… button to press");
-  info("file-tab-editor-after-typing", JSON.stringify(flat(settled?.[0])));
 }
 
 // f. A file created on R's own disk.
@@ -132,6 +109,8 @@ export async function stepsFolder(ctx) {
   if (!ctx.studio) return ctx.say("folder-steps", false, "no ready machine from step c");
   const frame = await pickFolder(ctx);
   if (!frame) return;
+  ctx.tree = frame;
+  ctx.treeIframe = machineIframe(ctx.studio);
   await checkTree(ctx, frame);
   await openFile(ctx, frame);
   await liveFile(ctx, frame);

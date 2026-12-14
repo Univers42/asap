@@ -12,6 +12,10 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { cdp, pageTarget, pick, report, sleep } from "./smoke-cdp.mjs";
 import { checkTerminalView } from "./terminal-view-check.mjs";
+import { page } from "./machines-page.mjs";
+import { frames } from "./machines-frames.mjs";
+import { boxes } from "./machines-boxes.mjs";
+import { stepsDisk } from "./files-steps-disk.mjs";
 
 const OUT = process.env.SMOKE_OUT || "/out";
 const TITLE = "Smoke page";
@@ -96,6 +100,19 @@ const droppedAt = Date.now();
 let seen = false;
 while (!seen && Date.now() - droppedAt < 5000) { await sleep(100); seen = await evaluate(`document.body.innerText.includes(${JSON.stringify(DROPPED)})`); }
 verdict(seen === true && Date.now() - droppedAt <= 2000, "outside-file-appears-live", `${seen ? `${Date.now() - droppedAt} ms` : "not shown in 5 s"}`);
+// This computer's writes (SMOKE_DISK=1, native-smoke.sh files): the host tour has no granted folder.
+if (process.env.SMOKE_DISK === "1") {
+  const p = page(c, process.env.SMOKE_SHOTS);
+  const fr = frames(p);
+  const say = (name, pass, detail) => verdict(pass, name, detail);
+  const info = (name, detail) => verdicts.push(`INFO ${name} — ${detail}`);
+  const ctx = { p, c, fr, box: boxes(), say, info };
+  ctx.box.settle();
+  try { await stepsDisk(ctx); } catch (error) { say("disk-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
+  const frameErrors = fr.events().filter((e) => e.method === "Runtime.exceptionThrown" || (e.method === "Runtime.consoleAPICalled" && e.params?.type === "error"));
+  say("this-computer-frames-no-errors", frameErrors.length === 0, `${frameErrors.length} in the files frames${frameErrors.length ? `: ${JSON.stringify(frameErrors.slice(0, 2).map((e) => e.params?.exceptionDetails?.exception?.description ?? e.params?.args?.[0]?.value))}` : ""}`);
+  fr.close();
+}
 // The window's buttons. macOS keeps the system's own, which CDP cannot see or click: there the
 // check is that the bar draws none and leaves their corner empty.
 // Caveat: so on macOS nothing here proves the system's buttons act; that is checked by hand on a Mac.

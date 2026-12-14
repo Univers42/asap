@@ -8,17 +8,21 @@
 import { execFileSync } from "node:child_process";
 import { sleep } from "./smoke-cdp.mjs";
 
-const xdotool = (...args) => {
+export const xdotool = (...args) => {
   try { return execFileSync("xdotool", args, { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
 };
 const visible = () => new Set(xdotool("search", "--onlyvisible", "--name", "").split("\n").filter(Boolean));
 
+// Main refuses a box while one is up or after three in 10 s (hostFsBoxes.mjs createBoxLimiter).
+const BOX_SPACING_MS = 3600;
+
 export function boxes() {
   let known = visible();
+  let lastBox = 0;
   const awaitBox = async () => {
     for (let waited = 0; waited <= 10_000; waited += 200) {
       const fresh = [...visible()].filter((id) => !known.has(id));
-      if (fresh.length) return fresh.at(-1);
+      if (fresh.length) { lastBox = Date.now(); return fresh.at(-1); }
       await sleep(200);
     }
     return null;
@@ -26,12 +30,15 @@ export function boxes() {
   return {
     // The windows open now are the app's own; every later one is a box.
     settle() { known = visible(); },
-    // Answer the next box: `keys` are xdotool key names ("Tab", "Return"). Returns the box's
-    // window name, or null when no box opened.
-    async answer(keys) {
+    // Waits until the last box is far enough back for main to draw the next one.
+    async pace() { while (Date.now() - lastBox < BOX_SPACING_MS) await sleep(200); },
+    // Answer the next box: `keys` are xdotool key names ("Tab", "Return"); `drawn` runs once the
+    // box is up, before the keys. Returns the box's window name, or null when no box opened.
+    async answer(keys, drawn) {
       const id = await awaitBox();
       if (!id) return null;
       const name = xdotool("getwindowname", id);
+      if (drawn) { await sleep(500); await drawn(); }
       xdotool("windowfocus", "--sync", id);
       await sleep(300);
       for (const key of keys) { xdotool("key", key); await sleep(150); }

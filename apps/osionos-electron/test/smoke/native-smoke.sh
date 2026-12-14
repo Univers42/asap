@@ -53,7 +53,9 @@ if [ ! -x "$WORK/app/node_modules/electron/dist/electron" ]; then
   run -v "$WORK/app":/app -w /app/node_modules/electron asap-native-smoke node install.js >/dev/null
 fi
 case "$MODE" in
-files) set -- -e SMOKE_SCRIPT=files-smoke.mjs -e ASAP_LOCAL_STORE=files ;;
+files)
+  shots="${NATIVE_SMOKE_SHOTS:-$OUT/shots}" && mkdir -p "$shots"
+  set -- -v "$shots":/shots -e SMOKE_SHOTS=/shots -e SMOKE_DISK=1 -e SMOKE_SCRIPT=files-smoke.mjs -e ASAP_LOCAL_STORE=files ;;
 files-db)
   install_router
   pg=asap-files-db-pg; pass="$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"

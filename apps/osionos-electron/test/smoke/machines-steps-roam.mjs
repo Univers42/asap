@@ -15,6 +15,13 @@ import { addMachine, dialogButton, sectionReads, sectionText } from "./machines-
 
 const W_LOG = "/out/w-sshd.log";
 const NEEDS_KEY = "This machine does not accept your SSH key yet. Add your public key (~/.ssh/id_ed25519.pub on this computer) to ~/.ssh/authorized_keys on it. Then press Connect.";
+// MW16: the options line a person puts before their key, what it limits, and the browse-only one.
+const KEY_LINES = [
+  "Put this in front of your public key, on the same line, followed by a space:",
+  'restrict,command="internal-sftp -p open,close,read,write,lstat,stat,fstat,fsetstat,opendir,readdir,realpath,mkdir,remove,rmdir,rename,posix-rename,fsync,hardlink,statvfs"',
+  "This limits the key to file access, with no shell. It can still change any file your account can on that machine.",
+  'Use restrict,command="internal-sftp -R" to let ASAP read and never write.',
+];
 const NOTE = "Wi-Fi answered as another machine and is skipped.";
 const record = async (p, id) => (await p.api("GET", "/api/systems"))?.body?.systems?.find((s) => s.id === id);
 
@@ -42,10 +49,11 @@ async function roam(ctx) {
 async function needsKey(ctx) {
   const { p, fx, say } = ctx;
   const added = await addMachine(ctx, { label: "Bare", port: fx.port, hosts: [fx.addresses.n] });
-  const text = await sectionReads(p, "Bare", [NEEDS_KEY], 25_000);
+  const text = await sectionReads(p, "Bare", [NEEDS_KEY, ...KEY_LINES], 25_000);
   const connect = await p.evaluate(`[...(document.querySelector('section[aria-label="Bare"]')?.querySelectorAll("button") ?? [])].some((b) => b.textContent.trim() === "Connect")`);
   const listed = added.id ? await record(p, added.id) : null;
-  say("needs-key-line-and-connect-button", text?.includes(NEEDS_KEY) && connect === true, `POST ${added.post?.status ?? added.problem}, api state ${listed?.state}, Connect button ${connect}, section ${JSON.stringify(text)}`);
+  const missing = [NEEDS_KEY, ...KEY_LINES].filter((line) => !text?.includes(line));
+  say("needs-key-line-and-connect-button", missing.length === 0 && connect === true, `POST ${added.post?.status ?? added.problem}, api state ${listed?.state}, Connect button ${connect}, missing ${JSON.stringify(missing)}, section ${JSON.stringify(text)}`);
   await p.shot("needs-key");
 }
 

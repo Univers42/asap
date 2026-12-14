@@ -58,6 +58,11 @@ namespace and drives it over CDP. It needs the image `osionos-electron-frontend:
 - `no-tcp-listener`: nothing listens in the container's network namespace.
 - `errors`, `csp-violations`: counted from the console, the log and every HTTP response >= 400.
 - `ram-budget`: PSS of every process against `NATIVE_SMOKE_BUDGET_MIB` (default 800).
+- `this-computer-*` (`SMOKE_DISK=1`, set by `native-smoke.sh files`; fixture
+  `files-disk-fixture.mjs` grants `~/Local` read-only): the menu at the pointer, Allow edits through
+  main's box, rename from the menu and by F2, Delete to the Trash or refused when there is none
+  (printed as INFO `u8-trash`), a symlink delete refused with its target unchanged (LF61 v), a
+  folder holding `.git` refused (LF61 iii), and no frame errors. Shots land in `$NATIVE_SMOKE_SHOTS`.
 
 Does NOT check: Windows or macOS (the desktop tour workflow does, without RAM and TCP), a
 packaged `.deb`/AppImage (it runs unpacked), or memory after long use.
@@ -91,8 +96,15 @@ client key is at ssh's default identity, so the app runs with its ruled argv and
 - d `machine-frame-served-with-its-id`, `folder-browser-*`, `no-hidden-folders-*`, `tree-*`,
   `outside-symlink-not-followed`: the frame's folder browser (no hidden folders, MS22), box 3,
   the tree with the unicode name, and the link out not followed.
-- e `file-opens-as-a-tab-with-its-text`, `file-tab-is-read-only`,
-  `allow-edits-is-refused-without-a-box`: R's disk never changes, and Allow edits draws no box.
+- e `file-opens-as-a-tab-with-its-text`, `row-menu-opens-at-the-pointer` (inside the frame),
+  `row-menu-holds-writes-while-read-only`, `allow-edits-turns-writes-on` (main's box),
+  `save-lands-on-the-machine`, `save-keeps-the-file-mode`, `new-file-from-the-row-menu`,
+  `new-folder-from-the-area-menu`, `f2-rename-lands-on-the-machine`, `rename-the-tab-follows`,
+  `drag-moves-a-file-into-a-folder`, `delete-key-removes-the-file-on-the-machine`,
+  `delete-box-names-the-machine` (and says it cannot be undone), `declined-delete-changes-nothing`,
+  `shared-path-save-refused`: each write is judged by R's bytes on disk.
+- e2 `hidden-frame-right-click-holds-writes`, `hidden-frame-f2-sends-nothing`,
+  `hidden-frame-delete-sends-nothing`: with the tree frame at opacity 0, no write reaches R.
 - f `file-made-on-the-machine-appears`: within 12 s.
 - g `roam-*`, `other-machine-sees-no-login-attempt` (MS34): a route that answers as another
   machine is skipped with a note, and its log shows no userauth/Accepted/Failed line.

@@ -56,7 +56,7 @@ async function forget(ctx) {
     return /This file is gone/.test(text) ? "says the file is gone" : null;
   }, Boolean, 10_000) : null;
   const tabs = await p.evaluate(tabTitles);
-  say("forget-ends-the-file-tab", Boolean(pane), filePane ? `${TEXT_NAME} tab ${pane ?? "neither closed nor saying the file is gone"}; tabs ${JSON.stringify(tabs)}` : "no file pane from step e");
+  say("forget-ends-the-file-tab", Boolean(pane), filePane ? `${ctx.fileName ?? TEXT_NAME} tab ${pane ?? "neither closed nor saying the file is gone"}; tabs ${JSON.stringify(tabs)}` : "no file pane from step e");
   const left = await until(() => Promise.resolve(sshProcesses().filter((proc) => proc.args.includes(`HostKeyAlias=asap-${studio}`))), (list) => list.length === 0, 5000);
   say("forget-ends-the-ssh-child", left.length === 0, `${left.length} ssh left for asap-${studio}`);
   const key = join(MACHINES_DIR, `${studio}.known_hosts`);
