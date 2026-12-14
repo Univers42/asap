@@ -70,15 +70,18 @@ export function createDeletion(plan, walk, { now = Date.now } = {}) {
   const groups = groupsOf(walk.entries);
   const state = { removed: 0, total: walk.entries.length, stopped: false, next: 0 };
 
+  // Every entry of a group still as the box counted it goes; one changed, or a folder holding a name
+  // that cannot be shown (MW12), stops the delete once the rest of its group is gone.
   async function group(machine, entries) {
     const found = await Promise.all(entries.map((entry) => inspectOrNull(machine.client, entry.path)));
-    const changed = found.findIndex((node, at) => !sameEntry(entries[at].node, node));
-    const unnamed = entries.findIndex((entry) => entry.skipped);
-    const until = [changed, unnamed].filter((at) => at >= 0).reduce((a, b) => Math.min(a, b), entries.length);
-    await Promise.all(entries.slice(0, until).map((entry) => removed(machine.client, entry)));
-    state.removed += until;
-    if (until === changed) throw fsFail("Conflict");
-    if (until < entries.length) throw refused("Unsupported", "name");
+    const changed = entries.some((entry, at) => !sameEntry(entry.node, found[at]));
+    const going = entries.filter((entry, at) => sameEntry(entry.node, found[at]) && !entry.skipped);
+    await Promise.all(going.map(async (entry) => {
+      await removed(machine.client, entry);
+      state.removed += 1;
+    }));
+    if (changed) throw fsFail("Conflict");
+    if (going.length < entries.length) throw refused("Unsupported", "name");
   }
 
   /** Deletes until done or `budgetMs` passed; resolves whether the delete is complete. */
@@ -87,6 +90,8 @@ export function createDeletion(plan, walk, { now = Date.now } = {}) {
     const until = now() + budgetMs;
     await checkChain(machine, posix.dirname(plan.path));
     while (state.next < groups.length) {
+      // A step answered Interrupted past the op deadline may still be running: it stops here.
+      if (state.stopped) throw fsFail("Interrupted");
       if (now() > until) return false;
       await group(machine, groups[state.next]);
       state.next += 1;

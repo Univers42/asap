@@ -10,14 +10,14 @@ import { isLabel } from "./machineRoots.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 
 const SERVED = new Set(["list", "stat", "read", "watch"]);
-const EDITS = new Set(["allowEdits", "write", "mkdir", "rename", "move"]);
+const EDITS = new Set(["allowEdits", "write", "mkdir", "rename", "move", "delete"]);
 // "connecting" goes on to run(), whose client() waits up to 5 s for the sweep; any other state is
 // refused here, so a key-changed, offline or forgotten machine is never dialled by a file op.
 const USABLE = new Set(["ready", "connecting"]);
 // A machine op runs inside its link's own limiter, never main's local one (MS9).
 const direct = (work) => Promise.resolve().then(work);
 
-export function createMachineFs({ registry, systems, store, ops = remoteFsOps, hub = createPollHub(), confirmShow, confirmEdits, confirmSensitive }) {
+export function createMachineFs({ registry, systems, store, ops = remoteFsOps, hub = createPollHub(), confirmShow, confirmEdits, confirmSensitive, confirmDelete }) {
   // Caveat: a root's MS21 check is cached per link client, so a root replaced by a link while the
   // same connection stays up is still served until the next reconnect or hello; target() refuses
   // anything that resolves outside the stored path on every op, so only a swap to inside is missed.
@@ -61,7 +61,7 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
     // folders (F12). Caveat: kept in memory for this run only, so after a relaunch the id is just
     // unknown again; a local root later drawn with the same id (chance 2^-64) would answer NotFound.
     const goneRoots = new Set();
-    const edits = createMachineEdits({ store, systems, gate, direct, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue });
+    const edits = createMachineEdits({ store, systems, gate, direct, inOneBox, confirmEdits, confirmSensitive, confirmDelete, broadcast, enqueue });
 
     registry.onForget(async (machine) => {
       for (const record of store.removeAllOf(machine)) goneRoots.add(record.id);

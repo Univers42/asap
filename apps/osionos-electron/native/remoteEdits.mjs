@@ -5,6 +5,7 @@
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { GateRefusal } from "./hostFsLimits.mjs";
 import { createKeyedQueue, saveMode, sensitivePattern } from "./hostFsWrites.mjs";
+import { createDeleteEdits } from "./remoteDeleteEdits.mjs";
 import { createEntryEdits } from "./remoteEntryEdits.mjs";
 import { makeFolder, saveFile } from "./remoteSave.mjs";
 import { chainRefusal, learnUid, refused, renameRefusesTaken } from "./remoteTrust.mjs";
@@ -57,7 +58,7 @@ function createLinkTrust() {
   return { prepared, forget: (machine) => links.delete(machine) };
 }
 
-/** deps: store, systems, gate, direct, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue. */
+/** deps: store, systems, gate, direct, inOneBox, confirmEdits, confirmSensitive, confirmDelete, broadcast, enqueue. */
 export function createMachineEdits(deps) {
   const { store, systems, gate, direct, inOneBox, broadcast, enqueue } = deps;
   const trust = createLinkTrust();
@@ -147,5 +148,6 @@ export function createMachineEdits(deps) {
   }
 
   const entries = createEntryEdits({ granted, committed, sensitiveRefusal });
-  return { allowEdits, write, mkdir, ...entries, forget: trust.forget };
+  const deletes = createDeleteEdits({ granted, committed, machineOf, inOneBox, confirmDelete: deps.confirmDelete });
+  return { allowEdits, write, mkdir, ...entries, ...deletes, forget: trust.forget };
 }
