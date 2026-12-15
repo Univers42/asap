@@ -153,4 +153,18 @@ function createPreviewHandler({ folderOf, entryOf, fsp = fs.promises }) {
   };
 }
 
-module.exports = { createPreviewHandler, resolveFile, openChecked, MAX_BYTES };
+// HL11: the file a page's menu acts on, from the tab's own top URL through the same LP4 checks the
+// handler serves by; a machine or buffer token names it without a path (HL13 reads it the machine way).
+async function pageFileOf(url, entryOf, fsp = fs.promises) {
+  const match = ASSET_URL.exec(String(url));
+  const entry = match && entryOf(match[1]);
+  const segments = entry && segmentsOf(match[2] || "");
+  if (!segments || segments.length === 0 || !allowed(entry, segments)) return null;
+  const rel = segments.join("/");
+  if (entry.source) return segments.some((segment) => segment.startsWith(".")) ? null : { rel, real: null, buffer: null, machine: true };
+  if (entry.buffer) return { rel, real: null, buffer: entry.buffer, machine: true };
+  const file = entry.folder ? await resolveFile(fsp, entry.folder, segments).catch(() => null) : null;
+  return file ? { rel, real: file.real, buffer: null, machine: false } : null;
+}
+
+module.exports = { createPreviewHandler, resolveFile, openChecked, pageFileOf, MAX_BYTES };
