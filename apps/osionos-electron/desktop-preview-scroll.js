@@ -11,14 +11,21 @@ const MAX_OFFSET = 1e7;
 
 const CAPTURE_SOURCE = "(() => { const s = document.scrollingElement || document.documentElement; return { x: s.scrollLeft, y: s.scrollTop }; })()";
 
-// Caveat: one retry, on the first ResizeObserver tick within 1 s. A page that grows later than that
-// (a slow image, a late script) lands short of the old position.
+// A slow machine lays the reloaded page out in several passes; a few seconds covers them.
+const RESTORE_MS = 3000;
+
+// Caveat: retries on each ResizeObserver tick for RESTORE_MS. A page that reaches its old length
+// later than that (a slow image, a late script) lands short; a page that never grows that long
+// stays at its new end. The reader's own wheel, key, pointer or touch ends the retries at once.
 const RESTORE_SOURCE = `((x, y) => {
   const s = document.scrollingElement || document.documentElement;
   const put = () => { s.scrollLeft = x; s.scrollTop = y; return Math.abs(s.scrollTop - y) < 1 && Math.abs(s.scrollLeft - x) < 1; };
   if (put() || typeof ResizeObserver !== "function") return true;
-  const watcher = new ResizeObserver(() => { watcher.disconnect(); clearTimeout(stop); put(); });
-  const stop = setTimeout(() => watcher.disconnect(), 1000);
+  const inputs = ["wheel", "keydown", "pointerdown", "touchstart"];
+  const end = () => { watcher.disconnect(); clearTimeout(stop); for (const name of inputs) removeEventListener(name, end, true); };
+  const watcher = new ResizeObserver(() => { if (put()) end(); });
+  const stop = setTimeout(end, ${RESTORE_MS});
+  for (const name of inputs) addEventListener(name, end, { capture: true, passive: true });
   watcher.observe(document.documentElement);
   return false;
 })`;
@@ -33,23 +40,24 @@ function scrollOf(answer) {
   return x === null || y === null ? null : { x, y };
 }
 
-async function captureScroll(wc) {
+// A view that closed or navigated mid-call rejects; that is reported and the position dropped.
+async function captureScroll(wc, report = () => {}) {
   try {
     return scrollOf(await wc.executeJavaScriptInIsolatedWorld(SCROLL_WORLD, [{ code: CAPTURE_SOURCE }]));
-  } catch {
-    // The view closed or navigated mid-call: there is nothing to keep.
+  } catch (error) {
+    report(error);
     return null;
   }
 }
 
-async function restoreScroll(wc, position) {
+async function restoreScroll(wc, position, report = () => {}) {
   const at = scrollOf(position);
   if (!at) return;
   try {
     await wc.executeJavaScriptInIsolatedWorld(SCROLL_WORLD, [{ code: `${RESTORE_SOURCE}(${at.x},${at.y})` }]);
-  } catch {
-    // Same as capture: the page is gone, so the position has nowhere to go.
+  } catch (error) {
+    report(error);
   }
 }
 
-module.exports = { captureScroll, restoreScroll, SCROLL_WORLD, CAPTURE_SOURCE, RESTORE_SOURCE };
+module.exports = { captureScroll, restoreScroll, SCROLL_WORLD, CAPTURE_SOURCE, RESTORE_SOURCE, RESTORE_MS };
