@@ -10,7 +10,7 @@ const { createPtyBroker, bindPtyPort, createPtySessions, PTY_LIMITS, TASK_INPUT_
 const { hostActionsFor } = require("../desktop-host-actions");
 
 const LINE = " npm run -- 'build'\n";
-const tmpRoot = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "task-term-")));
+const tmpRoot = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "task-term-")));
 
 function fakePty() {
   const writes = [];
