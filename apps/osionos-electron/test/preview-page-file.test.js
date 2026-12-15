@@ -24,7 +24,7 @@ test("HL11: a folder page names its file relative to the token's folder, LP4-che
   const previews = createPreviewRegistry();
   const url = previews.mint(dir, "page.html");
   const page = await pageFileOf(url, previews.entryOf);
-  assert.deepEqual({ rel: page.rel, real: page.real, machine: page.machine }, { rel: "page.html", real: fs.realpathSync(path.join(dir, "page.html")), machine: false });
+  assert.deepEqual({ rel: page.rel, real: page.real, machine: page.machine }, { rel: "page.html", real: fs.realpathSync.native(path.join(dir, "page.html")), machine: false });
   const token = url.slice("asap-preview://".length).split("/")[0];
   assert.equal((await pageFileOf(`asap-preview://${token}/sub/two.html`, previews.entryOf)).rel, "sub/two.html");
   for (const bad of ["out.html", "missing.html", "sub/..%2fpage.html", "../page.html", ""]) {
