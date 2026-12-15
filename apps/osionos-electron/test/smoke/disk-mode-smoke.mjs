@@ -6,7 +6,7 @@ import { chmodSync, linkSync, mkdirSync, readFileSync, statSync, symlinkSync, wr
 import { userInfo } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import { call, clickRow, connect, evaluate, showThisComputer, sleep, type, until, verdicts } from "./disk-cdp.mjs";
+import { call, clickRow, connect, evaluate, markOwner, ownerIframe, press, showThisComputer, sleep, type, until, verdicts } from "./disk-cdp.mjs";
 import { armAndType, digest, hasReadOnly, openFile, waitFor } from "./disk-perms-smoke.mjs";
 
 const [port, root, yesFlag, yes, noFlag, no, ...extra] = process.argv.slice(2);
@@ -178,7 +178,29 @@ async function unlock(pane, file, expected) {
   }), "tab did not unlock");
 }
 
+// "Make file read-only" is held until the tree's own frame is armed (LF31), which only a trusted
+// press does; a script's click is refused, as it is for a page. The press lands on the explorer's
+// empty space: on a row it would open that file, and openFile waits for a new pane.
+async function armTree() {
+  await markOwner(page, tree, "disk-mode-tree");
+  const [offset, point] = await Promise.all([
+    evaluate(page, `(() => { const r = ${ownerIframe("disk-mode-tree")}.getBoundingClientRect(); return { x: r.x, y: r.y }; })()`),
+    evaluate(tree, `(() => {
+      const area = document.querySelector("[data-files-explorer]").getBoundingClientRect();
+      const x = area.x + area.width / 2;
+      for (let y = area.bottom - 4; y > area.y; y -= 8) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit && !hit.closest("[role=treeitem], button, a, input, textarea, [role=menuitem]")) return { x, y };
+      }
+      return null;
+    })()`),
+  ]);
+  check(point, "no empty explorer space to press");
+  await press(page, offset.x + point.x, offset.y + point.y);
+}
+
 async function lock(file, expected) {
+  await armTree();
   check(await evaluate(tree, `(() => {
     const node = ${label(basename(file))};
     if (!node) return false;

@@ -75,6 +75,7 @@ describe("writes", () => {
     assert.deepEqual(fs.readdirSync(root).filter((n) => n !== "a.omd" && !n.endsWith(".asap-tmp")), []);
   });
   it("writePage keeps a 0600 page at 0600", (t) => {
+    if (process.platform === "win32") return t.skip("Windows keeps no group or other mode bits");
     const root = tmpRoot();
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const file = path.join(root, "private.omd");
