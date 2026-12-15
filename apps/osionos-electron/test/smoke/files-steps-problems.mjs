@@ -32,6 +32,7 @@ const PARK_AFTER_MS = 30_000;
 const JSON_IDLE_MS = 150_000;
 const TS_WORKER = /ts\.worker/;
 const JSON_WORKER = /json\.worker/;
+const EDITOR_WORKER = /editor\.worker/;
 const OTHER_LANGUAGE_WORKER = /(json|css|html)\.worker/;
 const workUrl = /^(app:\/\/files\/|blob:app:\/\/files\/)/;
 const fileUrl = /^(app:\/\/files\/|blob:|data:)/;
@@ -95,7 +96,9 @@ export async function tenTabs(ctx) {
   const tabs = await p.evaluate(`[...document.querySelectorAll("[data-tab-id]")].map((t) => t.getAttribute("title")).filter((t) => t?.endsWith(".ts"))`);
   await sleep(Math.max(0, PARK_AFTER_MS + 1000 - (Date.now() - last)));
   const panes = await paneFrames(ctx);
-  const parked = panes.filter((frame) => startedIn(frame, TS_WORKER) > 0 && aliveIn(frame, TS_WORKER) === 0).length;
+  const parkedFrames = panes.filter((frame) => startedIn(frame, TS_WORKER) > 0 && aliveIn(frame, TS_WORKER) === 0);
+  const parked = parkedFrames.length;
+  const parkedEditorWorkers = parkedFrames.reduce((sum, frame) => sum + aliveIn(frame, EDITOR_WORKER), 0);
   const alive = await aliveInPanes(ctx, TS_WORKER);
   const b0 = ctx.memory[0][1];
   const b10 = await collected(ctx, "files edition, 10 TS tabs, 30 s after the last switch (WB62 B10)");
@@ -106,6 +109,8 @@ export async function tenTabs(ctx) {
   say("wb62-ten-ts-tabs-within-200-mib-of-the-tree", delta <= TEN_DELTA_MIB, `B10 ${b10} − B0 ${b0} = ${delta} MiB, budget ${TEN_DELTA_MIB}`);
   wb69OverDevelopTree(ctx, b10);
   say("wb70-ten-ts-tabs-within-1000-mib", b10 <= B10_HARD_STOP_MIB, `${b10} MiB PSS, hard stop ${B10_HARD_STOP_MIB} (GC, 5 s settle)`);
+  // fileTsPark stops the frame's editor worker through Monaco internals; a Monaco upgrade that drops them shows here.
+  say("wb63-parked-frames-hold-no-editor-worker", parked > 0 && parkedEditorWorkers === 0, `${parkedEditorWorkers} editor workers alive in ${parked} parked frames`);
   const perParked = parked > 0 ? Math.round(((b10 - ctx.b1) / parked) * 10) / 10 : null;
   if (parked < MIN_PARKED) say("wb63-x-per-parked-frame-within-30-mib", false, `FAIL to measure: ${parked} parked frames (${panes.length} live), need ${MIN_PARKED}; raise the tab or pane count, never the budget`);
   else say("wb63-x-per-parked-frame-within-30-mib", perParked <= PER_PARKED_MIB, `(B10 ${b10} − B1 ${ctx.b1}) / ${parked} parked = ${perParked} MiB per parked frame, budget ${PER_PARKED_MIB}; ${panes.length} pane frames live`);

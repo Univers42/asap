@@ -59,7 +59,8 @@ run_once() {
   local mode="$1" n="$2" log="$W/logs/$1-$2.log"
   launch "$W/ud-$n"
   echo "== $mode $n $(date -u +%FT%TZ) load $(sysctl -n vm.loadavg)" | tee "$log"
-  HOME="$SCRATCH_HOME" SMOKE_CDP_PORT="$port" SMOKE_MAC_APP="/.asap-test/wb66/app/" "$NODE" "$DRIVER" "$mode" | tee -a "$log" || echo "$mode $n: driver exit $?" | tee -a "$log"
+  mkdir -p "$W/shots/$1-$2"
+  HOME="$SCRATCH_HOME" SMOKE_SHOTS="$W/shots/$1-$2" SMOKE_CDP_PORT="$port" SMOKE_MAC_APP="/.asap-test/wb66/app/" "$NODE" "$DRIVER" "$mode" | tee -a "$log" || echo "$mode $n: driver exit $?" | tee -a "$log"
   quit_copy
 }
 

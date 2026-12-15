@@ -21,4 +21,5 @@ rc=0
 ssh -n mac "bash $REMOTE/smoke/mac-files-memory-run.sh $(printf '%q' "$zip") $runs $port" || rc=$?
 mkdir -p mac-files-memory-logs
 scp -q "mac:$REMOTE/logs/*.log" mac-files-memory-logs/ || true
+scp -q -r "mac:$REMOTE/shots" mac-files-memory-logs/ || true
 exit "$rc"

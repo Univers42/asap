@@ -70,6 +70,7 @@ export async function stepsUnparkSpeed(ctx) {
   const first = await openFile(ctx, TS_FILES[0]);
   const long = await openFile(ctx, LONG_TS);
   const counted = long.pane && await until(() => p.evaluate(`Boolean(${chip(1)})`), Boolean, 30_000);
+  if (!first.pane || !counted) await ctx.p.shot("wb50-not-measured").catch(() => null);
   if (!first.pane || !counted) return say("wb50-unpark-speed", false, `FAIL to measure: ${TS_FILES[0]} ${first.pane ? "drew" : "never drew"}, ${LONG_TS} ${long.pane ? "drew, its problem never counted" : "never drew"}`);
   const token = `wb50-${Date.now()}`;
   await ctx.fr.evaluate(long.pane, `window.__wb50Token = ${JSON.stringify(token)}`);
