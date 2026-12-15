@@ -7,7 +7,7 @@ const { pathToFileURL } = require("node:url");
 const { execFileSync } = require("node:child_process");
 
 const native = path.join(__dirname, "..", "..", "native");
-const GIT = "/usr/bin/git";
+const { HOST_GIT: GIT } = require("./host-git.js");
 const ID_A = "a".repeat(16);
 
 function git(cwd, ...args) {
@@ -47,7 +47,7 @@ async function gitWorld(t, options = {}) {
   const world = { dir, scratch, boxes: [], spawned: [], flags: { read: options.read ?? true, write: options.write ?? false } };
   const realRunner = createGitRunner({
     binary: { resolve: async () => ({ path: GIT, version: [2, 43, 0] }) },
-    hooksDir: path.join(scratch, "no-hooks"), noProgram: path.join(scratch, "no-such-program"), globalFile, home, platform: "linux",
+    hooksDir: path.join(scratch, "no-hooks"), noProgram: path.join(scratch, "no-such-program"), globalFile, home, platform: process.platform,
   });
   const runner = {
     run: (root, args, extra) => { world.spawned.push(args); return realRunner.run(root, args, extra); },

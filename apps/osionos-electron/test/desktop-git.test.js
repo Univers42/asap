@@ -9,6 +9,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { execFileSync } = require("node:child_process");
 const { wantsGit, commitBox, gitSide } = require("../desktop-git");
+const { HOST_GIT, plainGitEnv } = require("./support/host-git.js");
 
 const NATIVE = path.join(__dirname, "..", "native");
 const load = (file) => import(pathToFileURL(path.join(NATIVE, file)).href);
@@ -60,12 +61,12 @@ describe("gitSide — the git main runs", () => {
     const dir = scratchDir(t);
     const repo = path.join(dir, "repo");
     fs.mkdirSync(repo);
-    const git = (...args) => execFileSync("/usr/bin/git", ["-C", repo, ...args], { env: { PATH: "/usr/bin:/bin", HOME: dir, GIT_CONFIG_NOSYSTEM: "1" } });
+    const git = (...args) => execFileSync(HOST_GIT, ["-C", repo, ...args], { env: plainGitEnv(dir) });
     git("init", "-q", "-b", "main");
     fs.writeFileSync(path.join(repo, "a.txt"), "one\n");
-    const side = await gitSide({ load, userDataDir: path.join(dir, "user-data"), home: dir, flags: { read: true, write: false }, confirmCommit: async () => false, platform: "linux" });
+    const side = await gitSide({ load, userDataDir: path.join(dir, "user-data"), home: dir, flags: { read: true, write: false }, confirmCommit: async () => false });
     t.after(() => side.stop());
-    const ops = side.git({ rootOf: async () => repo, editable: async () => repo, inOneBox: (run) => run(), platform: "linux" });
+    const ops = side.git({ rootOf: async () => repo, editable: async () => repo, inOneBox: (run) => run() });
     const status = await ops.call({ op: "gitStatus", root: "r" });
     assert.deepEqual(status.files.map((f) => [f.rel, f.x + f.y]), [["a.txt", "??"]]);
     assert.equal(status.canWrite, false);
