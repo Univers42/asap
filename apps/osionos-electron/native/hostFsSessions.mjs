@@ -8,6 +8,7 @@
 // delete that only moves an entry to the system Trash after main's own box, into or from a folder
 // whose owner allowed edits in main's own box, past the rules in hostFsWrites (LF32-LF37),
 // hostFsFolders (LF49-LF52), hostFsMoves (LF53, LF65-LF67) and hostFsDeletes (LF56-LF59, MW3).
+// `windowFocus` answers whether main's window is focused and since when without queueing (FP19).
 import { randomBytes } from "node:crypto";
 import * as fsOps from "./.generated/hostfs/fs-ops.mjs";
 import { createStagedSaves, save as fsSave } from "./.generated/hostfs/fs-save.mjs";
@@ -57,6 +58,8 @@ export function createFsSessions({
   chooseSave = null,
   // Source Control (ADR 0109 U3): `({ rootOf, editable, inOneBox, platform }) => ops`; null: Unsupported.
   git = null,
+  // FP19: main's own focus state (`{ focused, sinceFocusMs }`), fail-closed when not wired.
+  windowFocus = () => ({ focused: false, sinceFocusMs: null }),
 }) {
   const sessions = new Map();
   const limiter = createLimiter(nodeWide);
@@ -248,6 +251,7 @@ export function createFsSessions({
   /** One op for a session; resolves to the wire answer, rejects with GateRefusal (403, 429). */
   async function call(id, frameKey, request) {
     const session = sessionOf(id, frameKey);
+    if (request.op === "windowFocus") return { ok: true, ...windowFocus() };
     if (typeof request.root === "string" && !inScope(session, request.root)) return { error: "NotFound" };
     const routed = remote ? await remote.route(session, request) : null;
     if (routed) return routed;

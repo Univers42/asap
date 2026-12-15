@@ -1,6 +1,7 @@
 // The gate in front of app://files/api/fs (ADR 0098 LF3): POST only, JSON only, from the files
 // origin and a files frame of the main window only, a body capped on the bytes that arrive, no CORS header
 // on any answer, and an events long-poll that ends by its deadline or its stream's cancel (U2).
+// `windowFocus` accepts only `{ op: "windowFocus", session }` (FP19).
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -160,6 +161,19 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
       { op: "duplicate", session, root: ID_A, rel: "a" },
     ];
     for (const body of good) assert.equal((await api.handle(post(body))).status, 200, JSON.stringify(body));
+  });
+
+  it("FP19 takes windowFocus with exactly a session, and nothing else", async () => {
+    const session = await hello();
+    for (const body of [{ op: "windowFocus" }, { op: "windowFocus", session: "x" }, { op: "windowFocus", session, extra: 1 }]) {
+      assert.equal((await api.handle(post(body))).status, 400, JSON.stringify(body));
+    }
+    assert.deepEqual(performed, []);
+    assert.equal((await api.handle(post({ op: "windowFocus", session: "0".repeat(32) }))).status, 403);
+    const response = await api.handle(post({ op: "windowFocus", session }));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, focused: false, sinceFocusMs: null });
+    assert.deepEqual(performed, ["windowFocus"]);
   });
 
   it("puts no Access-Control-Allow-* header on any answer (LF3)", async () => {
