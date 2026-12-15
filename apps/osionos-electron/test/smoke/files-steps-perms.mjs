@@ -103,6 +103,10 @@ export async function stepsPerms(ctx) {
     // The folder lists its files after a round trip to main. It may already be open (no press), or a
     // press may land before the row is live (press again): open it until its file is listed.
     const listed = `Boolean(${treeRow("inside.txt")})`;
+    // Earlier steps leave Local scrolled down, and its tree draws only the rows in view: the folder's
+    // row is not in the page until Local is back at its top.
+    const top = `(() => { const a = (${treeRow(DISK.osLocked)})?.closest("[data-workspace-explorer-scroll]"); if (a) a.scrollTop = 0; return Boolean(${treeRow(DISK.osLockedDir)}); })()`;
+    if (ctx.tree) await until(() => ctx.fr.evaluate(ctx.tree, top), Boolean, 4000);
     for (let tries = 0; ctx.tree && tries < 2 && !await ctx.fr.evaluate(ctx.tree, listed); tries++) {
       await ctx.fr.press(ctx.tree, IFRAME, rowOf(DISK.osLockedDir));
       await until(() => ctx.fr.evaluate(ctx.tree, listed), Boolean, 4000);

@@ -2,8 +2,9 @@
 // machines-writes MW86-MW89): a file dropped onto a folder row, then a nested file dropped onto the
 // tree's empty space, which lifts it to the root. X takes a pointer grab for each drag and blurs the
 // window, so the frame disarms mid-drag; the drop must still land (MW86). Both run in the Other
-// root with Local folded: Local's rows overflow its share of the frame, so a row measured there
-// scrolls the other one out from under the pointer, and no empty space shows below them. Each drag
+// root with Local and Repo folded: Local's rows overflow its share of the frame, so a row measured
+// there scrolls the other one out from under the pointer, and with Repo open Other's share ends
+// at its last row, so no empty space shows below them. Each drag
 // prints its trace: the frame's blur and focus, its arm, its visibility, and the claim's answer.
 // Caveat: the arm, the gate's visibility and the claim are read through React's private fiber
 // fields (the props carrying the ledger and the Explorer context's drags); a React upgrade that
@@ -141,10 +142,12 @@ export async function stepsSameFrame(ctx) {
   await ctx.box.pace();
   ctx.box.settle();
   info("same-frame-fold-local", String(await fr.evaluate(tree, fold("Local", false))));
+  info("same-frame-fold-repo", String(await fr.evaluate(tree, fold("Repo", false))));
   await until(() => fr.evaluate(tree, `Boolean(${treeRow(OTHER.tray)}) && !${treeRow(DISK.save)}`), Boolean, 5000);
   await ontoRow(ctx);
   await ontoRoot(ctx);
   await ctx.p.shot("this-computer-after-same-frame-drags");
+  info("same-frame-unfold-repo", String(await fr.evaluate(tree, fold("Repo", true))));
   info("same-frame-unfold-local", String(await fr.evaluate(tree, fold("Local", true))));
   await until(() => fr.evaluate(tree, `Boolean(${treeRow(DISK.save)})`), Boolean, 5000);
   // Local comes back scrolled to its end; the later steps' rows scroll "nearest" from the top, and
