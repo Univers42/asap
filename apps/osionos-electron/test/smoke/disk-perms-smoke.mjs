@@ -6,6 +6,7 @@
 // Caveat: an IOv2 report every 100 ms and a 1.2 s autosave mean the waits are seconds; a slow host
 // reads FAIL on "saved" rows — noisy, safe; the root row needs passwordless sudo, else SKIP; a
 // person using the window makes it wrong either way.
+import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -13,7 +14,8 @@ import { isAbsolute, join } from "node:path";
 import { clickRow, connect, evaluate, markOwner, ownerIframe, press, showThisComputer, sleep, type, until, verdicts } from "./disk-cdp.mjs";
 
 const [port, fixtureDir] = process.argv.slice(2);
-if (!port || !fixtureDir || !isAbsolute(fixtureDir)) {
+const standalone = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (standalone && (!port || !fixtureDir || !isAbsolute(fixtureDir))) {
   console.error("usage: node disk-perms-smoke.mjs <debug port> <absolute path of the fixture folder>");
   process.exit(2);
 }
@@ -107,11 +109,11 @@ function restoreFixture({ paths, root }) {
   }
 }
 
-async function openFile(tree, name) {
-  const before = new Set((await app.filesFrames()).map((frame) => frame.id));
+async function openFile(tree, name, client = app) {
+  const before = new Set((await client.filesFrames()).map((frame) => frame.id));
   if (!(await clickRow(tree, name))) return null;
   return until(async () => {
-    for (const frame of await app.filesFrames()) {
+    for (const frame of await client.filesFrames()) {
       if (!before.has(frame.id) && await evaluate(frame, `Boolean(${editorLines})`)) return frame;
     }
     return null;
@@ -173,38 +175,42 @@ async function checkChmodLifts(page, tree, filePath) {
     `lifted ${lifted}, saved ${Boolean(saved)}, sha256 before ${before}, after ${after}${lifted ? "" : `, pane says ${JSON.stringify(String(pane ? await evaluate(pane, "document.body.innerText").catch(() => "") : "").slice(-160))}`}`);
 }
 
-const page = await app.appPage();
-if (!page) { console.error("no app://osionos page on this port"); process.exit(2); }
+export { armAndType, digest, hasReadOnly, openFile, waitFor };
 
-const fixture = buildFixture();
-try {
-  await showThisComputer(page);
-  const tree = await until(async () => {
-    for (const frame of await app.filesFrames()) {
-      const text = await evaluate(frame, "document.body.innerText").catch(() => "");
-      if (text.includes("owner.txt") && text.includes("os-locked.txt") && await evaluate(frame, 'Boolean(document.querySelector("[role=tree]"))')) return frame;
+if (standalone) {
+  const page = await app.appPage();
+  if (!page) { console.error("no app://osionos page on this port"); process.exit(2); }
+
+  const fixture = buildFixture();
+  try {
+    await showThisComputer(page);
+    const tree = await until(async () => {
+      for (const frame of await app.filesFrames()) {
+        const text = await evaluate(frame, "document.body.innerText").catch(() => "");
+        if (text.includes("owner.txt") && text.includes("os-locked.txt") && await evaluate(frame, 'Boolean(document.querySelector("[role=tree]"))')) return frame;
+      }
+      return null;
+    });
+    if (!tree) { console.error("no app://files tree lists the fixture"); process.exit(2); }
+
+    await checkLockedRow(page, tree, "os-locked.txt", fixture.paths.osLocked);
+
+    await clickRow(tree, "os-locked-dir");
+    await until(() => evaluate(tree, 'document.body.innerText.includes("inside.txt")'));
+    await checkLockedRow(page, tree, "inside.txt", fixture.paths.inside);
+
+    for (const [name, filePath] of [["immutable.txt", fixture.paths.immutable], ["acl-deny.txt", fixture.paths.aclDeny]]) {
+      if (process.platform === "darwin") await checkLockedRow(page, tree, name, filePath);
+      else { skip(`S-a read-only-shown ${name}`, "macOS only"); skip(`S-a refused-unchanged ${name}`, "macOS only"); }
     }
-    return null;
-  });
-  if (!tree) { console.error("no app://files tree lists the fixture"); process.exit(2); }
 
-  await checkLockedRow(page, tree, "os-locked.txt", fixture.paths.osLocked);
+    if (fixture.root.ok) await checkLockedRow(page, tree, "root-owned.txt", fixture.paths.rootOwned);
+    else { skip("S-a read-only-shown root-owned.txt", fixture.root.reason); skip("S-a refused-unchanged root-owned.txt", fixture.root.reason); }
 
-  await clickRow(tree, "os-locked-dir");
-  await until(() => evaluate(tree, 'document.body.innerText.includes("inside.txt")'));
-  await checkLockedRow(page, tree, "inside.txt", fixture.paths.inside);
-
-  for (const [name, filePath] of [["immutable.txt", fixture.paths.immutable], ["acl-deny.txt", fixture.paths.aclDeny]]) {
-    if (process.platform === "darwin") await checkLockedRow(page, tree, name, filePath);
-    else { skip(`S-a read-only-shown ${name}`, "macOS only"); skip(`S-a refused-unchanged ${name}`, "macOS only"); }
+    await checkOwnerSaves(page, tree, fixture.paths.owner);
+    await checkChmodLifts(page, tree, fixture.paths.chmodLift);
+  } finally {
+    restoreFixture(fixture);
   }
-
-  if (fixture.root.ok) await checkLockedRow(page, tree, "root-owned.txt", fixture.paths.rootOwned);
-  else { skip("S-a read-only-shown root-owned.txt", fixture.root.reason); skip("S-a refused-unchanged root-owned.txt", fixture.root.reason); }
-
-  await checkOwnerSaves(page, tree, fixture.paths.owner);
-  await checkChmodLifts(page, tree, fixture.paths.chmodLift);
-} finally {
-  restoreFixture(fixture);
+  verdict.end();
 }
-verdict.end();
