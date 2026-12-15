@@ -63,6 +63,7 @@ function treeHandlers(tree) {
     realpath: (req, send) => send(reply.name(req.id, [{ name: req.text === "." ? "/r" : req.text, kind: "dir" }])),
     stat: statOf,
     lstat: statOf,
+    fstat: (req, send) => statOf({ id: req.id, text: req.text.slice(1) }, send),
     opendir: (req, send) => send(tree[req.text]?.kind === "dir" ? reply.handle(req.id, `D${req.text}`) : reply.status(req.id, 2)),
     readdir: (req, send) => {
       const dir = req.text.slice(1);
@@ -130,8 +131,10 @@ function framesOf(stream, onFrame) {
   });
 }
 
-const SFTP_SERVER = "/usr/lib/openssh/sftp-server";
-const sftpServerSkipReason = () => (require("node:fs").existsSync(SFTP_SERVER) ? null : `${SFTP_SERVER} is absent`);
+// Debian/Ubuntu, macOS, Fedora/RHEL: OpenSSH's sftp-server is not on PATH anywhere.
+const SFTP_CANDIDATES = ["/usr/lib/openssh/sftp-server", "/usr/libexec/sftp-server", "/usr/libexec/openssh/sftp-server"];
+const SFTP_SERVER = SFTP_CANDIDATES.find((file) => require("node:fs").existsSync(file)) ?? SFTP_CANDIDATES[0];
+const sftpServerSkipReason = () => (require("node:fs").existsSync(SFTP_SERVER) ? null : `no OpenSSH sftp-server at ${SFTP_CANDIDATES.join(", ")}`);
 
 /**
  * The client against OpenSSH's own sftp-server (a child on stdio, its cwd in TMPDIR, nothing but

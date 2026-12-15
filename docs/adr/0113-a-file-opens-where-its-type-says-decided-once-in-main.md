@@ -328,3 +328,70 @@ one-32-KiB-READ-in-flight pattern (`sftpClient.mjs:199-207`):
 BF13-cap5 does not refuse the owner's file and pipelining is not needed for slice 1.
 Caveat: the Mac's attached machine is stored encrypted (`machine-folders.json`), so this times
 the Mac to this host link, not proven to be that machine's link; a slower link scales with RTT.
+
+## Amendment: machine HTML, SVG, refusal notice and media (2026-12-15)
+
+Ruling: devil, 2026-12-14, conditions BF31–BF50 and spikes S1, S2
+(`research/rulings/browser-first-machine-html.md`, kept outside the repo). Verdicts:
+BF31–BF42 PROCEED-WITH-CONDITIONS and ships only after S1; BF43 PROCEED-WITH-CONDITIONS;
+BF44–BF45 PROCEED; media (BF46–BF49) stays BLOCK until S2 passes.
+
+### What is built
+
+- **BF44–BF45.** Every refused `why` shows a notice with "Open in editor" and "Download a copy";
+  hex only when the owner picks it. A machine copy streams to a temp file next to the chosen
+  target and renames over it.
+- **BF31.** A machine `.html`, `.htm` or `.xhtml` mints a source token rooted at the page's
+  folder (`desktop-browser-preview.js` `mintSource`). The `machine-html` why is no longer sent;
+  the app keeps its message for older desktops.
+- **BF32–BF33.** Each subrequest is split by `segmentsOf`, resolved, and must stay inside the
+  token root; a dot segment, a private name, type `other` or media answers the same 404 with
+  zero reads (`native/machineAssets.mjs`).
+- **BF34.** One FIFO lane per machine: 1 running, 32 waiting, then 503
+  (`native/previewLane.mjs`). The Explorer's own long reads share the lane.
+- **BF35–BF37.** 256 reads per token then 429; 16 MiB per asset, reserved after fstat and before
+  READ; 10 s per step, 60 s per asset.
+- **BF38–BF39.** open/fstat/READ/close (`sftpClient.mjs` `readFile`), then a second realpath that
+  must equal the first; the `Caveat:` naming the residual swap window sits at the read site.
+- **BF40.** Closing the tab cancels queued and in-flight reads and frees their reservations.
+- **BF41.** LP1 headers on every machine answer; a machine page's fetch of loopback and a LAN
+  address is cancelled (`test/browser-preview-guards.test.js`).
+- **BF42.** Fake-SFTP tests (i)–(vi) in `test/machine-html.test.js`.
+- **BF43.** A machine `.svg` opens as a single-file buffered token (16 MiB); its relative
+  references 404.
+
+### Deviations from the ruling
+
+- The asset cache is keyed by request path, and idle cached bytes are evictable: the budget
+  counts pinned and pending bytes only, so a page that re-asks an asset does not re-read it.
+- Whether a root may hold a path (`rootHolds`) is cached per link client, not per request.
+- BF45 cancels by closing the tab only; there is no separate cancel button.
+- The BF44 test is unit-level (the Explorer op answer), not the Explorer click path.
+
+### Still open
+
+- **S1** (owner, Mac): `test/smoke/machine-html-latency-probe.mjs` times a ~30-asset machine
+  page and an Explorer listing during it. Until it passes, BF31–BF42 do not ship in a release.
+- **S2** (media): the Linux half is recorded below; the Mac half (c and d on the packaged app)
+  is the owner's.
+
+### S2 Linux result (2026-12-15)
+
+Numbers, method and reproduce commands:
+`/mnt/storage/dlesieur/research/rulings/s2-linux-2026-12-15.md`.
+Measured on Electron 44.8.0 under xvfb with `--no-sandbox`, using 1080p H.264 and MP3 served from a Buffer.
+
+- **(a) BF47:** Range works without the `stream` privilege. Playback and a seek to 40 s behave
+  the same with and without it: 206 on Range, 416 on an unsatisfiable range, 0 frames dropped.
+- **(b) BF17:** a top-level media load rejects `loadURL` with -2 and fires `did-fail-load`
+  **0 times**, and the media still plays. A -2 rejection is not a failure signal.
+- **(d) RSS:** 20 minutes, 2 tabs of 1080p. After minute 2, no process grows by more than
+  1 MiB/min: main −1.8 MiB/min, each tab +0.14 to +0.66 MiB/min, GPU +0.6 MiB/min.
+  Media stays healthy: readyState 4, no error, 20 and 26 frames dropped out of about 36 000.
+- **Linux passes.** (c) and the Mac half of (d) are UNKNOWN, so S2 has not passed.
+  BF46–BF49 stay unbuilt, and media keeps the BF46 notice.
+
+The packaged smoke container runs with `--no-sandbox`, so BD6 turns the web tab off there. The
+machines smoke therefore checks the BF44 notice ("Open in editor", "Download a copy") for a
+machine page and SKIPs the render and `../` checks. Those two checks are covered by the
+fake-SFTP unit tests (`test/machine-html.test.js`) and by the S1 probe against the installed app.

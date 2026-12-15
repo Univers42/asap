@@ -4,6 +4,7 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { resolveAppRequest } = require("../desktop-app-protocol");
 const { isAllowedSubframeUrl } = require("../desktop-guards");
 const { filesFrameKey } = require("../desktop-files-host");
@@ -58,8 +59,8 @@ describe("hello names the session's machine (MS26)", { skip: process.platform ==
   };
 
   beforeEach(async () => {
-    ({ createFsApi } = await import(path.join(native, "hostFsApi.mjs")));
-    ({ createFsSessions } = await import(path.join(native, "hostFsSessions.mjs")));
+    ({ createFsApi } = await import(pathToFileURL(path.join(native, "hostFsApi.mjs")).href));
+    ({ createFsSessions } = await import(pathToFileURL(path.join(native, "hostFsSessions.mjs")).href));
     asked = [];
   });
 

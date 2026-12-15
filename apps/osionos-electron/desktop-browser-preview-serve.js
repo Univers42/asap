@@ -74,16 +74,39 @@ const answer = (request, type, size, body) =>
 
 // Hands out 1 MiB copies, so the token's one Buffer is never transferred or detached by a consumer
 // and a second request (Chromium's PDF viewer re-asks) finds it whole.
+// A machine asset's body also reports its end (closed or cancelled) and errors once its token dies.
 const SLICE = 1 << 20;
-function bodyOf(buffer) {
+function bodyOf(buffer, { done = () => {}, dead = () => false } = {}) {
   let at = 0;
   return new ReadableStream({
     pull(controller) {
-      if (at >= buffer.length) return controller.close();
+      if (dead()) { done(); return controller.error(new Error("preview closed")); }
+      if (at >= buffer.length) { done(); return controller.close(); }
       controller.enqueue(new Uint8Array(buffer.subarray(at, at + SLICE)));
       at += SLICE;
     },
+    cancel: done,
   });
+}
+
+const once = (work) => { let ran = false; return () => { if (!ran) { ran = true; work(); } }; };
+
+// BF32-BF36: a machine token reads each asset through its source once, then answers it from the
+// token's cache. The source owns every path and type check; any failure it reports is the same 404.
+async function serveMachine(request, entry, segments) {
+  const machine = entry.machine;
+  if (segments.length === 0 || segments.some((segment) => segment.startsWith("."))) return refuse(404);
+  const key = segments.join("/");
+  let item = machine.cached(key);
+  if (!item) {
+    if (!machine.spend()) return refuse(429);
+    const got = await entry.source.fetch(segments, machine).catch(() => null);
+    item = got?.item;
+    if (!item) return refuse(got?.status === 503 ? 503 : 404);
+  }
+  const done = once(() => machine.unpin(item));
+  if (request.method === "HEAD") done();
+  return answer(request, item.type, item.buffer.length, bodyOf(item.buffer, { done, dead: machine.dead }));
 }
 
 // BF24: a single-file token answers its one name and 404s every other path under it.
@@ -119,6 +142,7 @@ function createPreviewHandler({ folderOf, entryOf, fsp = fs.promises }) {
     const segments = segmentsOf(match[2] || "");
     if (!segments || !allowed(entry, segments)) return refuse(404);
     // BF13-cap4: a machine file is served from the one Buffer its token holds, never re-read.
+    if (entry.source) return serveMachine(request, entry, segments);
     if (entry.buffer) return answer(request, typeOf(entry.only), entry.buffer.length, bodyOf(entry.buffer));
     if (!entry.folder) return refuse(404);
     return serveFile(request, fsp, entry.folder, segments);

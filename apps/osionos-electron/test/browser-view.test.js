@@ -4,28 +4,10 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { guardView, moveAllowed, chordOf } = require("../desktop-browser-view");
+const { moveAllowed, chordOf } = require("../desktop-browser-view");
 const { isOwnNetworkHost } = require("../desktop-browser-url");
-const { fakeContents, fakeEvent } = require("./support/fake-browser");
-
-function guarded({ from = "https://example.com/", shown = false, platform = "linux", isOwnNetwork = isOwnNetworkHost } = {}) {
-  const wc = fakeContents();
-  const main = fakeContents();
-  const seen = { loads: [], patches: [], chords: [], crashes: 0, chain: [] };
-  guardView(wc, {
-    chainUrl: () => from,
-    isOwnNetwork,
-    advanceChain: (url) => seen.chain.push(url),
-    load: (url) => { seen.loads.push(url); return true; },
-    report: (patch) => seen.patches.push(patch),
-    isShown: () => shown,
-    mainContents: () => main,
-    onChord: (chord) => seen.chords.push(chord),
-    onCrash: () => { seen.crashes += 1; },
-    platform,
-  });
-  return { wc, main, seen };
-}
+const { fakeEvent } = require("./support/fake-browser");
+const { guarded } = require("./support/guarded-view");
 
 const navigate = (wc, name, url, isMainFrame = true) => {
   const event = fakeEvent({ url, isMainFrame });

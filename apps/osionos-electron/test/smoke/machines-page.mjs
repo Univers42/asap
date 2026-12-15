@@ -43,9 +43,13 @@ export function page(c, shots) {
       await c.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, clickCount });
     }
   };
+  // A person hovers before pressing, and a hover can reveal and move the target: a section's actions
+  // stay sr-only (1px) until the header is hovered. So hover, then aim again at where it now is.
   const press = async (finder) => {
-    const at = await until(() => centre(finder));
-    if (!at) return false;
+    const seen = await until(() => centre(finder));
+    if (!seen) return false;
+    await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: seen.x, y: seen.y });
+    const at = (await centre(finder)) ?? seen;
     await clickAt(at.x, at.y);
     return true;
   };

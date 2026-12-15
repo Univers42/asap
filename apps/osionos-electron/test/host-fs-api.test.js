@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const native = path.join(__dirname, "..", "native");
 const URL_API = "app://files/api/fs";
@@ -41,8 +42,8 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
   const open = (extra = {}) => createFsApi({ sessions, frameOf: () => frame, log: (reason) => refusals.push(reason), ...extra });
 
   beforeEach(async () => {
-    ({ createFsApi } = await import(path.join(native, "hostFsApi.mjs")));
-    ({ createFsSessions } = await import(path.join(native, "hostFsSessions.mjs")));
+    ({ createFsApi } = await import(pathToFileURL(path.join(native, "hostFsApi.mjs")).href));
+    ({ createFsSessions } = await import(pathToFileURL(path.join(native, "hostFsSessions.mjs")).href));
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-api-")));
     fs.writeFileSync(path.join(dir, "a.md"), "# a");
     performed = [];

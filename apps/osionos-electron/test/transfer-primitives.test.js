@@ -7,8 +7,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { writeNonUtf8Name } = require("./support/non-utf8-name.js");
 
-const native = (file) => import(path.join(__dirname, "..", "native", file));
+const native = (file) => import(pathToFileURL(path.join(__dirname, "..", "native", file)).href);
 const made = [];
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
 const tmp = (prefix) => {
@@ -169,12 +171,12 @@ describe("MW24 the walk", { skip }, () => {
     fs.writeFileSync(path.join(dir, "t", "sub", "b"), "67");
     fs.symlinkSync("a", path.join(dir, "t", "link"));
     fs.mkdirSync(path.join(dir, "t", ".git"));
-    fs.writeFileSync(Buffer.concat([Buffer.from(path.join(dir, "t") + "/"), Buffer.from([0x66, 0xff])]), "not UTF-8");
+    const named = writeNonUtf8Name(path.join(dir, "t"), [0x66, 0xff]) ? 1 : 0;
     require("node:child_process").execFileSync("mkfifo", [path.join(dir, "t", "pipe")]);
     const walked = await walkTransfer(path.join(dir, "t"), { platform: "linux", baseBytes: 10 });
     assert.deepEqual(walked.items.map((item) => [item.rel, item.kind]), [["a", "file"], ["sub", "dir"], ["sub/b", "file"]]);
     assert.equal(walked.bytes, 7);
-    assert.deepEqual(walked.skipped, { links: 1, specials: 1, git: 1, names: 1 });
+    assert.deepEqual(walked.skipped, { links: 1, specials: 1, git: 1, names: named });
     assert.equal(walked.holdsGit, true);
   });
 

@@ -5,6 +5,7 @@
 // is never meant to read an answer (LF1, LF3).
 import { isFsRel, readFsRequest } from "./.generated/hostfs/fs-wire.mjs";
 import { GateRefusal } from "./hostFsSessions.mjs";
+import { GIT_OPS, isGitCall } from "./hostFsGit.mjs";
 import { FILES_ORIGIN } from "./hostRoots.mjs";
 import guards from "../desktop-guards.js";
 
@@ -77,11 +78,13 @@ function readCall(message) {
   }
   if (op === "paste") return keysAre(fields, ["root", "toDir"]) && isRoot(fields.root) && isFsRel(fields.toDir) ? { op, session, fields } : null;
   // ADR 0109: the host actions name an entry, never a path; copyPath says which of its two texts.
-  if (op === "reveal" || op === "openTerminal" || op === "preview" || op === "open") return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && isFsRel(fields.rel) ? { op, session, fields } : null;
+  if (op === "reveal" || op === "openTerminal" || op === "preview" || op === "open" || op === "downloadCopy") return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && isFsRel(fields.rel) ? { op, session, fields } : null;
   if (op === "copyPath") {
     const shaped = keysAre(fields, ["root", "rel", "relative"]) && isRoot(fields.root) && isFsRel(fields.rel) && typeof fields.relative === "boolean";
     return shaped ? { op, session, fields } : null;
   }
+  // ADR 0109 U3: Source Control names entries by rel, never a path; hostFsGit owns the shapes.
+  if (GIT_OPS.has(op)) return isRoot(fields.root) && isGitCall(op, fields) ? { op, session, fields } : null;
   if (op === "events") return keysAre(fields, ["after"]) && isCursor(fields.after) ? { op, session, fields } : null;
   const checked = readFsRequest(JSON.stringify({ id: 1, op, ...fields }));
   if (!checked) return null;

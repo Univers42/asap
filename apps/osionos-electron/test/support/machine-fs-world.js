@@ -5,6 +5,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { sealedFiles } = require("../../desktop-seal.js");
 const { defer } = require("./defer.js");
 const { createFakeClock } = require("./fake-clock.js");
@@ -44,14 +45,15 @@ function fakeRegistry(links) {
 // hung-read tests (machine-fs-sshd.test.js, machine-fs-deadline.test.js). `edits`, `sensitive` and
 // `remove` answer the machine's Allow edits, sensitive-file and delete boxes (`remove` may be a
 // function of the box, for a test that changes the tree while the box is open); each box asked lands in `boxes`.
-// `host` is the host actions' deps (ADR 0109).
-async function setup(t, { confirm = true, limits, link: given, clock = createFakeClock(), edits = true, sensitive = true, remove = true, host = null } = {}) {
-  const { createFsApi } = await import(path.join(native, "hostFsApi.mjs"));
-  const { createFsSessions } = await import(path.join(native, "hostFsSessions.mjs"));
-  const { createMachineFs } = await import(path.join(native, "hostFsMachines.mjs"));
-  const { createPollHub, POLL_LIMITS } = await import(path.join(native, "remotePollHub.mjs"));
-  const { openMachineRoots } = await import(path.join(native, "machineRoots.mjs"));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-machines-"));
+// `host` is the host actions' deps (ADR 0109); `chooseSave` is Download a copy's save dialog (BF45).
+async function setup(t, { confirm = true, limits, link: given, clock = createFakeClock(), edits = true, sensitive = true, remove = true, host = null, chooseSave = null } = {}) {
+  const { createFsApi } = await import(pathToFileURL(path.join(native, "hostFsApi.mjs")).href);
+  const { createFsSessions } = await import(pathToFileURL(path.join(native, "hostFsSessions.mjs")).href);
+  const { createMachineFs } = await import(pathToFileURL(path.join(native, "hostFsMachines.mjs")).href);
+  const { createPollHub, POLL_LIMITS } = await import(pathToFileURL(path.join(native, "remotePollHub.mjs")).href);
+  const { openMachineRoots } = await import(pathToFileURL(path.join(native, "machineRoots.mjs")).href);
+  // The real host roots hand out realpaths (hostRoots.mjs); macOS tmpdir is a /var link to /private/var.
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-machines-")));
   defer(t, () => fs.rmSync(dir, { recursive: true, force: true }));
   const localDir = path.join(dir, "local");
   fs.mkdirSync(localDir);
@@ -77,7 +79,7 @@ async function setup(t, { confirm = true, limits, link: given, clock = createFak
     confirmSensitive: async (box) => { boxes.push({ kind: "sensitive", ...box }); return sensitive; },
     confirmDelete: async (box) => { boxes.push({ kind: "delete", ...box }); return typeof remove === "function" ? remove(box) : remove; },
   });
-  const sessions = createFsSessions({ roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true, machines, host });
+  const sessions = createFsSessions({ roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true, machines, host, chooseSave });
   const api = createFsApi({ sessions, frameOf: () => FRAME, log: () => {} });
   const seen = [];
   const answer = async (body) => {

@@ -137,30 +137,28 @@ test("cap9 (v): the token dying mid-read releases the reservation and issues no 
   assert.equal(w.link.state().state, "ready");
 });
 
-test("cap9 (vi): two previews on one machine never read at once", SKIP, async (t) => {
+test("cap9 (vi) BF34: two previews on one machine never read at once; the second waits in the lane", SKIP, async (t) => {
   const { createFakeClock } = require("./support/fake-clock.js");
   const clock = createFakeClock();
   const w = await world(t, { "a.pdf": pdf(MIB), "b.png": Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(1000)]) },
     { clock, pace: (send, data) => clock.setTimeout(() => send(data), 100) });
   const first = w.ask("a.pdf");
   await clock.advance(250);
-  assert.deepEqual(await w.ask("b.png"), { ok: true, viewer: "file", why: "busy" });
+  const second = w.ask("b.png");
   await clock.advance(10_000);
   assert.equal((await first).viewer, "browser");
-  const second = w.ask("b.png");
-  await clock.advance(1_000);
   assert.equal((await second).viewer, "browser");
   assert.equal(w.seen.peak, 1, "one preview file handle open at a time");
 });
 
-test("routing: non-browser types open as files, HTML is machine-html, private refuses, no web tab answers so", SKIP, async (t) => {
+test("routing: non-browser types open as files, private refuses, no web tab answers so for PDF, HTML and SVG alike", SKIP, async (t) => {
   const w = await setup(t);
   const session = await w.hello(MACHINE);
   const root = await addNotes(w, session);
   const ask = (rel) => w.answer({ op: "open", session, root, rel }).then((answer) => answer.body);
   assert.deepEqual(await ask("a.md"), { ok: true, viewer: "file", why: null });
-  assert.deepEqual(await ask("page.html"), { ok: true, viewer: "file", why: "machine-html" });
-  assert.deepEqual(await ask("pic.svg"), { ok: true, viewer: "file", why: "machine-html" });
+  assert.deepEqual(await ask("page.html"), { ok: true, viewer: "file", why: "no-web-tab" });
+  assert.deepEqual(await ask("pic.svg"), { ok: true, viewer: "file", why: "no-web-tab" });
   assert.deepEqual(await ask(".asap/x.pdf"), { error: "PermissionDenied", why: "private" });
   assert.deepEqual(await ask("x.pdf"), { ok: true, viewer: "file", why: "no-web-tab" });
 });

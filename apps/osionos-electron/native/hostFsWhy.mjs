@@ -22,6 +22,18 @@ const LOCAL_WHY = Object.freeze({
   "no-web-tab": "Unsupported",
   // ADR 0113 BF12: main's own bookkeeping or the engine logins, refused by name before any mint.
   private: "PermissionDenied",
+  // ADR 0113 BF45: a second "Download a copy" while one is running in the same frame.
+  busy: "Interrupted",
+  // Source Control (ADR 0109 U3, ruling WB24-WB36): a folder that is not its own repository (no
+  // `.git` directory, a gitfile, a symlink, another owner), no usable git, git's own failure, git past
+  // its deadline, no committer identity, a write on a read-only platform, a side that is turned off.
+  "not-a-repo": "Unsupported",
+  "git-missing": "Unsupported",
+  "git-failed": "Io",
+  timeout: "Interrupted",
+  "git-identity": "PermissionDenied",
+  "read-only": "ReadOnly",
+  "git-off": "Unsupported",
 });
 
 /** The refusal for `why`, with the code the contract pairs it with; an unknown why is a bug here. */

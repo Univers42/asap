@@ -12,7 +12,8 @@ const { trustedAbove } = require("./support/trusted-above.js");
 
 const load = (name) => import(pathToFileURL(path.join(__dirname, "..", "native", name)).href);
 const skip = sftpServerSkipReason() ?? false;
-const UID = process.getuid();
+// Windows has no POSIX uid; every test that reads UID skips there with sftp-server.
+const UID = process.getuid?.();
 
 async function server(t) {
   const { createSftpClient } = await load("sftpClient.mjs");

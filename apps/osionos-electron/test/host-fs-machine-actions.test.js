@@ -29,6 +29,20 @@ describe("host actions on a machine root (ADR 0109 WB8)", { skip: process.platfo
     assert.deepEqual([machine.copied, machine.called], [[], []]);
   });
 
+  // ADR 0109 U3: Source Control serves folders of this computer only; a machine root is never run on.
+  it("refuses every git op on a machine root", async (t) => {
+    const machine = await world(t);
+    const session = await machine.hello(MACHINE);
+    const root = await addNotes(machine, session);
+    const bodies = [
+      { op: "gitStatus" }, { op: "gitLog" }, { op: "gitDiff", rel: "a.md", staged: false },
+      { op: "gitStage", rels: ["a.md"] }, { op: "gitUnstage", rels: ["a.md"] }, { op: "gitCommit", message: "m" },
+    ];
+    for (const body of bodies) {
+      assert.deepEqual(await machine.answer({ ...body, session, root }), { status: 200, body: { error: "Unsupported", why: "machine" } }, body.op);
+    }
+  });
+
   it("copies a relative path of a machine root, refusing a control character", async (t) => {
     const machine = await world(t);
     const session = await machine.hello(MACHINE);

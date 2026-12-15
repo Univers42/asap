@@ -8,6 +8,7 @@ const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { fakeRoots } = require("./fake-roots");
 const { defer } = require("./support/defer.js");
 
@@ -21,8 +22,8 @@ describe("Make read-only on this computer (MW38)", { skip: process.platform === 
   let dir, roots, sessions, boxes, open;
 
   beforeEach(async (t) => {
-    const { createFsSessions } = await import(modulePath);
-    const { createWatchHub } = await import(hubPath);
+    const { createFsSessions } = await import(pathToFileURL(modulePath).href);
+    const { createWatchHub } = await import(pathToFileURL(hubPath).href);
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-read-only-")));
     defer(t, () => fs.rmSync(dir, { recursive: true, force: true }));
     fs.writeFileSync(path.join(dir, "a.md"), "# hello");

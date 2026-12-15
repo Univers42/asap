@@ -6,13 +6,14 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const modulePath = path.join(__dirname, "..", "native", "hostFsWrites.mjs");
 const HASH = "a".repeat(64);
 
 describe("hostFsWrites (ADR 0099)", { skip: process.platform === "win32" && "Windows is off this round (LF23)" }, () => {
   let writes;
-  before(async () => { writes = await import(modulePath); });
+  before(async () => { writes = await import(pathToFileURL(modulePath).href); });
 
   it("accepts a hash over an existing file or null for a new one, and nothing else (LF35)", () => {
     const table = [

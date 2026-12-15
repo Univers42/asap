@@ -4,7 +4,7 @@
 // Order: add (a–c), a folder and a file (d–f), the writes, deletes and the arm gate on it
 // (machines-steps-write/-hold/-delete/-arm), the decline (i) while only machine 1 is linked so
 // no other link's reconnect is mistaken for an ssh it started, roaming and needs-key (g, h), the
-// dark shots, copy and cut between Studio and Roam (machines-steps-clip), a browse-only machine read-only with its why (MW37), forget and the
+// dark shots, copy and cut between Studio and Roam (machines-steps-clip), a browse-only machine read-only with its why (MW37), a machine HTML page in the web tab (machines-steps-web), forget and the
 // totals (j, k). Verdicts: PASS|FAIL|INFO <check> — <evidence>.
 // Caveat: the page is awaited for 30 s after boot; a slower host reads FAIL at step a.
 import { writeFileSync } from "node:fs";
@@ -22,6 +22,7 @@ import { stepsDelete } from "./machines-steps-delete.mjs";
 import { stepsArm } from "./machines-steps-arm.mjs";
 import { stepsRoam } from "./machines-steps-roam.mjs";
 import { stepsClip } from "./machines-steps-clip.mjs";
+import { stepsWeb } from "./machines-steps-web.mjs";
 import { stepsDecline, stepsForget } from "./machines-steps-forget.mjs";
 
 const OUT = "/out";
@@ -29,6 +30,7 @@ const SHOTS = process.env.SMOKE_SHOTS || OUT;
 const verdicts = [];
 const say = (name, pass, detail) => verdicts.push(`${pass ? "PASS" : "FAIL"} ${name} — ${detail}`);
 const info = (name, detail) => verdicts.push(`INFO ${name} — ${detail}`);
+const skip = (name, detail) => verdicts.push(`SKIP ${name} — ${detail}`);
 
 const fx = await startMachines(`${OUT}/w-sshd.log`);
 let c = null;
@@ -42,7 +44,7 @@ try {
   fr = frames(p);
   const booted = await until(() => p.evaluate(`Boolean(${p.byName("Add a machine")})`), Boolean, 30_000);
   if (!booted) say("app-booted", false, "no Add a machine row within 30 s");
-  const ctx = { p, c, fr, fx, box: boxes(), say, info, shots: SHOTS };
+  const ctx = { p, c, fr, fx, box: boxes(), say, info, skip, shots: SHOTS };
   ctx.box.settle();
   await stepsAdd(ctx);
   await stepsFolder(ctx);
@@ -54,6 +56,7 @@ try {
   await stepsRoam(ctx);
   await stepsClip(ctx);
   await stepsViewer(ctx);
+  await stepsWeb(ctx);
   tail = await stepsForget(ctx);
 } catch (error) {
   say("driver", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`);

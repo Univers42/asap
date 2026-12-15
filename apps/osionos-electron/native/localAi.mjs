@@ -5,6 +5,7 @@
 import { ApiError } from "./pageFiles.mjs";
 import { validModel } from "./aiProvider.mjs";
 import { readEvent, sseParser, upstreamRequest } from "./aiWire.mjs";
+import { GUESS_LIMITS, guessRoutes } from "./localAiGuess.mjs";
 
 // Caveat: wall-clock bounds. A provider that thinks for over 15 s before its first byte (a large
 // reasoning model, a cold local model loading its weights) reads as provider_unreachable, and one
@@ -39,12 +40,16 @@ function validChat(body) {
   return { messages: messages.map(({ role, content }) => ({ role, content })), model };
 }
 
-// provider: aiProvider.mjs; readBody(request, maxBytes): localApi's body reader.
-export function aiRoutes({ provider, readBody, limits = LIMITS, fetch = globalThis.fetch }) {
+// provider: aiProvider.mjs; readBody(request, maxBytes): localApi's body reader;
+// guessCounter: localAiGuess's createDayCounter, file-backed in the app (LS38).
+export function aiRoutes({ provider, readBody, limits = LIMITS, fetch = globalThis.fetch, guessLimits = GUESS_LIMITS, guessCounter }) {
   let busy = false;
+  const guess = guessRoutes({ provider, readBody, counter: guessCounter, limits: guessLimits, fetch });
 
   async function chat(req) {
     const ask = validChat(await readBody(req, limits.bodyBytes));
+    // LS35: a chat outranks a guess, so the guess gives way and never holds the chat slot.
+    guess.abort();
     const creds = provider.credentials();
     if (!creds) return json(409, { error: "no_provider" });
     if (busy) return json(429, { error: "busy" });
@@ -97,9 +102,14 @@ export function aiRoutes({ provider, readBody, limits = LIMITS, fetch = globalTh
 
   return {
     "GET /api/ai/local/provider": () => json(200, provider.status()),
-    "PUT /api/ai/local/provider": async (req) => json(200, await provider.save(await readBody(req, limits.bodyBytes))),
+    "PUT /api/ai/local/provider": async (req) => {
+      const saved = await provider.save(await readBody(req, limits.bodyBytes));
+      guess.resume();
+      return json(200, saved);
+    },
     "DELETE /api/ai/local/provider": () => { provider.clear(); return new Response(null, { status: 204 }); },
     "POST /api/ai/local/chat": chat,
+    ...guess.routes,
   };
 }
 
