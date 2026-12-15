@@ -162,10 +162,22 @@ export async function pointerDrag(ctx, from, to, { alt = false, escape = false, 
   return over;
 }
 
+// Window points of rows `name` and `onto` of one frame. fr.at scrolls its row into view, so two
+// concurrent reads in one scroll area leave the first point stale by the second's scroll: the
+// two-frame same-frame probe pressed broken.json, four rows above its own (2026-12-15). Reads one
+// after the other, twice; with both rows in view the second pass scrolls nothing.
+// Caveat: rows that do not fit in view together (Local beside Roam shows 98 px) still answer a
+// stale point, and the drag lands on whatever row is there; pick rows that share one view.
+export async function rowPoints(ctx, frame, iframe, name, onto) {
+  const read = (row) => ctx.fr.at(frame, iframe, `${treeRow(row)}?.querySelector("div")`);
+  let points = [null, null];
+  for (let pass = 0; pass < 2; pass++) points = [await read(onto), await read(name)].reverse();
+  return points;
+}
+
 // Drags row `name` onto row `onto`; answers the way it went ("intercepted" | "pointer") or null.
 export async function dragRow(ctx, frame, iframe, name, onto, landed) {
-  const { fr } = ctx;
-  const [from, to] = await Promise.all([fr.at(frame, iframe, `${treeRow(name)}?.querySelector("div")`), fr.at(frame, iframe, `${treeRow(onto)}?.querySelector("div")`)]);
+  const [from, to] = await rowPoints(ctx, frame, iframe, name, onto);
   if (!from || !to) return null;
   if (await interceptDrag(ctx, from, to).catch(() => false) && await until(landed, Boolean, 4000)) return "intercepted";
   await pointerDrag(ctx, from, to);

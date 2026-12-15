@@ -2,13 +2,13 @@
 // MW83): an Alt copy from Local onto Roam's drop, a cut the same way, and an Alt copy from Roam
 // into Local's anchor, each through main's box. Then the negative: a drag called off with Escape
 // mid-way, whose nonce is replayed on Roam as a drop, must move nothing, ask nothing and say the drag
-// ended. Last, one plain drag inside Local's own frame, reported as INFO only (MW84: does X's blur
-// just after dragstart cost a same-frame drop its claim?).
+// ended. Last, one plain drag inside Local's own frame, beside Roam's: the frame claims that row
+// and main moves it into the anchor (MW84, MW89).
 // Caveat: a container with no working Trash proves only the cut's refusal before its box (MW30, U8),
 // as the files smoke's cut does; the cut's landing is then the unit tests' and the Mac run's. The
 // replay is a CDP drop (trusted to the page) carrying the nonce the source frame wrote; it proves
 // main refuses a spent nonce, not that no other route could reach main. The same-frame drag reads
-// its outcome after 6 s, so a slower move is reported as "did not move". Disk effects are read in
+// its outcome after 6 s, so a slower move reads FAIL. Disk effects are read in
 // bounded polls of 15 s; a slower link reads FAIL, never a pass.
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,14 +16,15 @@ import { sleep } from "./smoke-cdp.mjs";
 import { until } from "./machines-page.mjs";
 import { FILES_PAGE, treeRow } from "./machines-frames.mjs";
 import { toggleSections } from "./machines-steps-hold.mjs";
-import { pointerDrag } from "./machines-tree.mjs";
+import { pointerDrag, rowPoints } from "./machines-tree.mjs";
 import { DISK_ROOT } from "./files-disk-fixture.mjs";
 import { LINES } from "./files-steps-disk.mjs";
 import { MIME, NOTICE, RECORDER, LOG, carried, detail, drag } from "./machines-steps-drag.mjs";
+import { TRACE_RECORDER, TRACE_START, TRACE_LOG, brief } from "./files-steps-same-frame.mjs";
 
 const LOCAL_IFRAME = `document.querySelector('section[aria-label="This computer"] iframe')`;
 const ANCHOR = "anchor";
-const NAMES = { copyOut: "copy-to-machine.txt", out: "to-machine.txt", back: "to-computer.txt", escaped: "escaped.txt", same: "same-frame.txt" };
+const NAMES = { copyOut: "copy-to-machine.txt", out: "to-machine.txt", back: "to-computer.txt", escaped: "escaped.txt", same: "a-same-frame.txt" };
 const BODIES = { copyOut: "copied onto the machine\n", out: "cut from this computer\n", back: "copied onto this computer\n", escaped: "never moves\n", same: "moved inside one frame\n" };
 const ENDED = "This drag ended or timed out before it landed";
 const bytes = (file) => { try { return readFileSync(file, "utf8"); } catch { return null; } };
@@ -118,21 +119,29 @@ async function escapedThenReplayed(ctx, local, roam, dirs) {
     `nonce ${nonce ? "captured" : "missing"}, dragend ${JSON.stringify(ended)}, quiet after Escape ${quietAfterEscape}, notice ${JSON.stringify(notice)}, source kept ${bytes(source) === BODIES.escaped}, target ${existsSync(target)}, box quiet ${box.quiet()}`);
 }
 
-// MW84: one drag inside Local's own frame, measured, never judged.
+// MW84, MW89: one drag inside Local's own frame; the claim must name the dragged row. Local's tree
+// shows 98 px (3.5 rows) beside Roam (measured 2026-12-15), so the source is named to sort as the
+// first file, in view together with the anchor folder; a row further down cannot be aimed at.
 async function sameFrame(ctx, local) {
-  const { fr, box, info } = ctx;
+  const { fr, box, info, say } = ctx;
   const source = join(DISK_ROOT, NAMES.same);
   const target = join(DISK_ROOT, ANCHOR, NAMES.same);
   await box.pace();
   box.settle();
   await fr.evaluate(local.frame, RECORDER);
-  const [from, to] = await Promise.all([fr.at(local.frame, local.iframe, `${treeRow(NAMES.same)}?.querySelector("div")`), fr.at(local.frame, local.iframe, `${treeRow(ANCHOR)}?.querySelector("div")`)]);
-  if (!from || !to) return info("same-frame-drag-after-blur", "rows not found");
+  const found = await fr.evaluate(local.frame, TRACE_RECORDER(treeRow(ANCHOR)));
+  await fr.evaluate(local.frame, TRACE_START);
+  const [from, to] = await rowPoints(ctx, local.frame, local.iframe, NAMES.same, ANCHOR);
+  if (!from || !to) return say("same-frame-drag-after-blur", false, "rows not found");
   const retarget = () => fr.at(local.frame, local.iframe, `${treeRow(ANCHOR)}?.querySelector("div")`).catch(() => null);
   const over = await pointerDrag(ctx, from, to, { retarget });
   const moved = await settled(() => existsSync(target) && !existsSync(source), 6000);
   const seen = JSON.parse(await fr.evaluate(local.frame, LOG));
-  info("same-frame-drag-after-blur", `${moved ? "moved" : "did not move"}; aimed ${JSON.stringify(to)} released ${JSON.stringify(over)}, box ${box.quiet() ? "none" : "opened"}, frame saw ${JSON.stringify(seen)}, notice ${JSON.stringify(await fr.evaluate(local.frame, NOTICE))}`);
+  const trace = JSON.parse(await fr.evaluate(local.frame, TRACE_LOG));
+  const claimed = trace.find((e) => e.type === "claim")?.answer;
+  info("same-frame-drag-after-blur-trace", `found ${JSON.stringify(found)}; ${brief(trace)}`);
+  say("same-frame-drag-after-blur", moved && claimed === NAMES.same && box.quiet() && bytes(target) === BODIES.same,
+    `${moved ? "moved" : "did not move"}, claimed ${JSON.stringify(claimed)}; aimed ${JSON.stringify(to)} released ${JSON.stringify(over)}, box ${box.quiet() ? "none" : "opened"}, frame saw ${JSON.stringify(seen)}, notice ${JSON.stringify(await fr.evaluate(local.frame, NOTICE))}`);
 }
 
 // Runs with Roam and This computer open and Studio closed, so both frames get their height.

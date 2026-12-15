@@ -24,7 +24,7 @@ const here = (...parts) => existsSync(join(OTHER_ROOT, ...parts));
 const fold = (root, open) => `(() => { const b = [...document.querySelectorAll('button[aria-expanded="${!open}"]')].find((n) => n.innerText.trim().startsWith(${JSON.stringify(root)})); b?.click(); return b ? "clicked" : "none"; })()`;
 
 // Installed once per frame; LOG_START empties the log before each drag.
-const RECORDER = (row) => `(() => {
+export const TRACE_RECORDER = (row) => `(() => {
   const fiberOf = (n) => { const k = Object.keys(n ?? {}).find((key) => key.startsWith("__reactFiber$")); return k ? n[k] : null; };
   const fiberUp = (node, pick) => { for (let f = fiberOf(node); f; f = f.return) { if (pick(f.memoizedProps)) return f; } return null; };
   const start = ${row};
@@ -61,10 +61,10 @@ const RECORDER = (row) => `(() => {
   window.addEventListener("dragend", (e) => note("dragend", { effect: e.dataTransfer?.dropEffect }), true);
   return found;
 })()`;
-const LOG_START = "(() => { window.__sf = []; window.__sfT0 = performance.now(); return true; })()";
-const LOG = "JSON.stringify(window.__sf ?? [])";
+export const TRACE_START = "(() => { window.__sf = []; window.__sfT0 = performance.now(); return true; })()";
+export const TRACE_LOG = "JSON.stringify(window.__sf ?? [])";
 const FIELDS = ["trusted", "armed", "visible", "gate", "answer", "taken", "effect", "state"];
-const brief = (log) => log.map((e) => [`${e.at}ms ${e.type}`, ...FIELDS.filter((k) => e[k] !== undefined).map((k) => `${k}=${JSON.stringify(e[k])}`)].join(" ")).join("; ");
+export const brief = (log) => log.map((e) => [`${e.at}ms ${e.type}`, ...FIELDS.filter((k) => e[k] !== undefined).map((k) => `${k}=${JSON.stringify(e[k])}`)].join(" ")).join("; ");
 
 // A point in the empty space below the last row of `name`'s own scroll area, or null with no room.
 const spaceBelow = (ctx, name) => ctx.fr.pointIn(ctx.tree, IFRAME, `(() => {
@@ -78,10 +78,10 @@ const spaceBelow = (ctx, name) => ctx.fr.pointIn(ctx.tree, IFRAME, `(() => {
 
 async function traced(ctx, label, drag) {
   const { fr, tree, info } = ctx;
-  const found = await fr.evaluate(tree, RECORDER(treeRow(OTHER.tray)));
-  await fr.evaluate(tree, LOG_START);
+  const found = await fr.evaluate(tree, TRACE_RECORDER(treeRow(OTHER.tray)));
+  await fr.evaluate(tree, TRACE_START);
   const outcome = await drag();
-  const log = JSON.parse(await fr.evaluate(tree, LOG));
+  const log = JSON.parse(await fr.evaluate(tree, TRACE_LOG));
   info(`${label}-trace`, `found ${JSON.stringify(found)}; ${brief(log)}`);
   return outcome;
 }
