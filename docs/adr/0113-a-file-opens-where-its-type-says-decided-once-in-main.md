@@ -395,3 +395,16 @@ The packaged smoke container runs with `--no-sandbox`, so BD6 turns the web tab 
 machines smoke therefore checks the BF44 notice ("Open in editor", "Download a copy") for a
 machine page and SKIPs the render and `../` checks. Those two checks are covered by the
 fake-SFTP unit tests (`test/machine-html.test.js`) and by the S1 probe against the installed app.
+
+## Amendment: HTML opens as source (2026-12-15)
+
+The owner asked on 2026-12-15 for VS Code behaviour, because the page rendered before he could read
+or edit its markup. An Explorer click on `.html`, `.htm` or `.xhtml` (any case) now opens a file tab
+with the source, in local and machine roots alike. The click no longer asks main's `open` op
+(`clickOpenerOf`, osionos `src/editor-client/filePreview.ts`). PDF, images and SVG still open rendered,
+and Markdown is unchanged. The rendered page comes from "Open Preview to the Side", "Open Live
+Preview" and "Open Preview Full Size" in the Explorer row menu, or from the first two items in the
+editor's context menu. Those items still go through main's `open` and its preview token, so no code
+path gains privilege. The editor has no title-bar action area, so no title-bar button was added; the
+menus cover it. Smokes: `explorer-click-html-opens-source` (files) and
+`machine-page-opens-as-source` (machines).
