@@ -1,11 +1,13 @@
 // The gate in front of app://files/api/fs (ADR 0098 LF3): POST only, JSON only, from the files
 // origin and a files frame of the main window only, a body capped on the bytes that arrive, no CORS header
 // on any answer, and an events long-poll that ends by its deadline or its stream's cancel (U2).
-const { describe, it, beforeEach } = require("node:test");
+// `windowFocus` accepts only `{ op: "windowFocus", session }` (FP19).
+const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const native = path.join(__dirname, "..", "native");
 const URL_API = "app://files/api/fs";
@@ -41,8 +43,8 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
   const open = (extra = {}) => createFsApi({ sessions, frameOf: () => frame, log: (reason) => refusals.push(reason), ...extra });
 
   beforeEach(async () => {
-    ({ createFsApi } = await import(path.join(native, "hostFsApi.mjs")));
-    ({ createFsSessions } = await import(path.join(native, "hostFsSessions.mjs")));
+    ({ createFsApi } = await import(pathToFileURL(path.join(native, "hostFsApi.mjs")).href));
+    ({ createFsSessions } = await import(pathToFileURL(path.join(native, "hostFsSessions.mjs")).href));
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-api-")));
     fs.writeFileSync(path.join(dir, "a.md"), "# a");
     performed = [];
@@ -56,7 +58,24 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
     api = open();
   });
 
+  afterEach(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
+
   const hello = async () => (await (await api.handle(post({ op: "hello" }))).json()).session;
+
+  it("accepts only a single literal file and no page approval for permission changes", async () => {
+    const session = await hello();
+    for (const op of ["unlockable", "makeFileWritable", "makeFileReadOnly"]) {
+      const call = { session, op, root: ID_A, rel: "a.md" };
+      assert.equal((await api.handle(post(call))).status, 200);
+      for (const extra of [{ yes: true }, { recursive: true }, { mode: 420 }, { root: [] },
+        ...["", "../a", ["a"]].map((rel) => ({ rel }))]) {
+        assert.equal((await api.handle(post({ ...call, ...extra }))).status, 400);
+      }
+      // Main never expands a glob: `[`, `*` and `{` are part of a real file's name.
+      assert.equal((await api.handle(post({ ...call, rel: "notes [draft] *{1}.md" }))).status, 200);
+    }
+    assert.deepEqual(performed, ["unlockable", "unlockable", "makeFileWritable", "makeFileWritable", "makeFileReadOnly", "makeFileReadOnly"]);
+  });
 
   it("mints a session for the files frame and serves an op with it", async () => {
     const session = await hello();
@@ -159,6 +178,19 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
       { op: "duplicate", session, root: ID_A, rel: "a" },
     ];
     for (const body of good) assert.equal((await api.handle(post(body))).status, 200, JSON.stringify(body));
+  });
+
+  it("FP19 takes windowFocus with exactly a session, and nothing else", async () => {
+    const session = await hello();
+    for (const body of [{ op: "windowFocus" }, { op: "windowFocus", session: "x" }, { op: "windowFocus", session, extra: 1 }]) {
+      assert.equal((await api.handle(post(body))).status, 400, JSON.stringify(body));
+    }
+    assert.deepEqual(performed, []);
+    assert.equal((await api.handle(post({ op: "windowFocus", session: "0".repeat(32) }))).status, 403);
+    const response = await api.handle(post({ op: "windowFocus", session }));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, focused: false, sinceFocusMs: null });
+    assert.deepEqual(performed, ["windowFocus"]);
   });
 
   it("puts no Access-Control-Allow-* header on any answer (LF3)", async () => {

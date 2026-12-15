@@ -2,12 +2,13 @@
 // when main hands the handler a files API (LF5), its pages carry an enforced CSP with no network
 // source (LF6), only its exact index page may be framed, and only by the app (LF2), and main, not
 // the page, names the frame behind every api/fs request (LF4, files-origin spike RESULT (a)).
+// `windowFocus` tracks the app window's focus state and last focus timestamp (FP19).
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { resolveAppRequest, filesCsp, createAppHandler } = require("../desktop-app-protocol");
 const { isAllowedSubframeUrl, rendererCsp } = require("../desktop-guards");
-const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders, askOver, editsBox, machineEditsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox, machineDeleteBox, folderPicker } = require("../desktop-files-host");
+const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders, askOver, editsBox, machineEditsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox, machineDeleteBox, folderPicker, createWindowFocus, startFilesHost } = require("../desktop-files-host");
 
 const rendererDir = "/opt/osionos/renderer";
 const present = new Set(["index.html", "editor/index.html", "editor/assets/main.js", "terminal/index.html"].map((f) => path.join(rendererDir, f)));
@@ -283,5 +284,39 @@ describe("the boxes of a folder opened as a workspace are main's own (ADR 0100 L
     assert.equal(await askOver(dialogAnswering(1, seen), null, workspaceBox({ label: "a", path: "/a" })), false);
     assert.equal(await askOver(dialogAnswering(1, seen), null, trashFolderBox({ name: "a", count: 1 })), false);
     assert.deepEqual(seen, []);
+  });
+});
+
+describe("windowFocus tracks the app window for app://files (FP19)", () => {
+  it("reads isFocused() and ms since the last focus event, and fails closed without a window", async (t) => {
+    const { EventEmitter } = require("node:events");
+    const fs = require("node:fs");
+    const os = require("node:os");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "files-host-focus-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const mainFrame = { name: "top" };
+    let focused = false;
+    let clock = 1000;
+    let win = Object.assign(new EventEmitter(), { isDestroyed: () => false, isFocused: () => focused, webContents: { mainFrame } });
+    const frame = { origin: "app://files", url: "app://files/index.html", parent: mainFrame };
+    const started = await startFilesHost({
+      nativeDir: path.join(__dirname, "..", "native"), userDataDir: dir, home: dir, appPaths: [], asapDir: path.join(dir, "ASAP"),
+      workspaceDirs: () => [], session: { webRequest: { onBeforeSendHeaders: () => {} } }, webFrameMain: { fromId: () => frame },
+      dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) }, window: () => win, now: () => clock, log: () => {},
+    });
+    t.after(() => started.stop());
+    const call = async (body) => (await started.handle(new Request("app://files/api/fs", { method: "POST", headers: { "content-type": "application/json", [FRAME_HEADER]: "7:3" }, body: JSON.stringify(body) }))).json();
+    const { session } = await call({ op: "hello" });
+    assert.deepEqual(await call({ op: "windowFocus", session }), { ok: true, focused: false, sinceFocusMs: null });
+    focused = true;
+    win.emit("focus");
+    clock = 1250;
+    assert.deepEqual(await call({ op: "windowFocus", session }), { ok: true, focused: true, sinceFocusMs: 250 });
+    focused = false;
+    clock = 1500;
+    assert.deepEqual(await call({ op: "windowFocus", session }), { ok: true, focused: false, sinceFocusMs: 500 });
+    win = null;
+    assert.deepEqual(createWindowFocus(() => null, () => clock).read(), { focused: false, sinceFocusMs: null });
+    assert.equal((await started.handle(new Request("app://files/api/fs", { method: "POST", headers: { "content-type": "application/json", [FRAME_HEADER]: "7:3" }, body: JSON.stringify({ op: "windowFocus", session }) }))).status, 403);
   });
 });

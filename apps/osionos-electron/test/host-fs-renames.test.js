@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { fakeRoots } = require("./fake-roots");
 
 const modulePath = path.join(__dirname, "..", "native", "hostFsSessions.mjs");
@@ -30,8 +31,8 @@ describe("Rename inside a This computer root (LF53)", { skip: process.platform =
   const asWorkspace = { forRoot: (rootId) => (rootId === ID_A ? { id: "w1" } : null) };
 
   beforeEach(async () => {
-    ({ createFsSessions } = await import(modulePath));
-    fsOps = await import(opsPath);
+    ({ createFsSessions } = await import(pathToFileURL(modulePath).href));
+    fsOps = await import(pathToFileURL(opsPath).href);
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-renames-")));
     made.push(dir);
     write("a/x");

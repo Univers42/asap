@@ -6,10 +6,14 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { execFileSync } = require("node:child_process");
 
-const load = () => import(path.join(__dirname, "..", "native", "gitRunner.mjs"));
-const GIT = "/usr/bin/git";
+const load = () => import(pathToFileURL(path.join(__dirname, "..", "native", "gitRunner.mjs")).href);
+const { HOST_GIT: GIT, configPath } = require("./support/host-git.js");
+
+// The sh fakes and process-group kills are POSIX: Windows spawns no shebang and has no groups (gitRunner Caveat).
+const POSIX = { skip: process.platform === "win32" ? "a sh fake git and process groups are POSIX-only (gitRunner Caveat, WB32)" : false };
 const realGit = { resolve: async () => ({ path: GIT, version: [2, 43, 0] }) };
 let scratch;
 
@@ -41,7 +45,7 @@ async function runner(overrides = {}) {
   fs.writeFileSync(globalFile, "");
   return createGitRunner({
     binary: realGit, hooksDir: path.join(scratch, "no-hooks"), noProgram: path.join(scratch, "no-such-program"),
-    globalFile, home, platform: "linux", ...overrides,
+    globalFile, home, platform: process.platform, ...overrides,
   });
 }
 
@@ -66,7 +70,7 @@ describe("git runner (WB25-WB28, WB31, WB32)", () => {
     const env = gitEnv({ platform: "linux", home: "/home/u", env: { EVIL: "1", GIT_DIR: "/x" }, globalFile: "/g", root: "/r", pairs });
     assert.equal(env.EVIL, undefined);
     assert.equal(env.PATH, "/usr/bin:/bin");
-    assert.equal(env.GIT_DIR, "/r/.git");
+    assert.equal(env.GIT_DIR, path.join("/r", ".git"));
     assert.equal(env.GIT_WORK_TREE, "/r");
     assert.equal(env.GIT_CONFIG_NOSYSTEM, "1");
     assert.equal(env.GIT_CONFIG_GLOBAL, "/g");
@@ -99,7 +103,7 @@ describe("git runner (WB25-WB28, WB31, WB32)", () => {
   it("runs status in a real repo and never runs a filter named `a=b`", async () => {
     const root = makeRepo("plain");
     const marker = path.join(scratch, "ran-a-filter");
-    fs.appendFileSync(path.join(root, ".git", "config"), `[filter "a=b"]\n\tclean = touch ${marker}\n\trequired = true\n`);
+    fs.appendFileSync(path.join(root, ".git", "config"), `[filter "a=b"]\n\tclean = touch ${configPath(marker)}\n\trequired = true\n`);
     fs.writeFileSync(path.join(root, ".gitattributes"), "*.txt filter=a=b\n");
     fs.writeFileSync(path.join(root, "a.txt"), "two\n");
     const run = (await runner()).run;
@@ -123,22 +127,26 @@ describe("git runner (WB25-WB28, WB31, WB32)", () => {
     assert.doesNotMatch(text, /outside\.txt/);
   });
 
-  it("refuses a gitfile, a symlinked .git and a .git another user owns (WB31, WB28)", async () => {
+  it("refuses a gitfile and a symlinked .git (WB31)", async () => {
     const root = makeRepo("main-tree");
     const linked = path.join(scratch, "linked-tree");
     git(root, "worktree", "add", "-q", linked);
     const symlinked = path.join(scratch, "symlinked");
     fs.mkdirSync(symlinked);
-    fs.symlinkSync(path.join(root, ".git"), path.join(symlinked, ".git"));
+    fs.symlinkSync(path.join(root, ".git"), path.join(symlinked, ".git"), "junction");
     const run = (await runner()).run;
     await assert.rejects(run(linked, ["status"]), whyOf("not-a-repo"));
     await assert.rejects(run(symlinked, ["status"]), whyOf("not-a-repo"));
     await assert.rejects(run(path.join(scratch, "no-repo-here"), ["status"]), whyOf("not-a-repo"));
+  });
+
+  it("refuses a .git another user owns (WB28)", { skip: process.platform === "win32" ? "Windows has no POSIX owner uid (gitRunner checks it where getuid exists)" : false }, async () => {
+    const root = makeRepo("owned-tree");
     const foreign = (await runner({ getuid: () => process.getuid() + 1 })).run;
     await assert.rejects(foreign(root, ["status"]), whyOf("not-a-repo"));
   });
 
-  it("kills the whole process group at the deadline (WB32)", async () => {
+  it("kills the whole process group at the deadline (WB32)", POSIX, async () => {
     const root = makeRepo("sleeper");
     const pidFile = path.join(scratch, "sleeper.pid");
     const binary = fakeGit("sleeper.sh", `sleep 30 &\necho $! > '${pidFile}'\nwait`);
@@ -148,7 +156,7 @@ describe("git runner (WB25-WB28, WB31, WB32)", () => {
     assert.equal(await gone(pid), true, "the forked sleeper outlived the deadline");
   });
 
-  it("kills every live process group on stop, as main does when the app quits", async () => {
+  it("kills every live process group on stop, as main does when the app quits", POSIX, async () => {
     const root = makeRepo("quitter");
     const pidFile = path.join(scratch, "quitter.pid");
     const binary = fakeGit("quitter.sh", `sleep 30 &\necho $! > '${pidFile}'\nwait`);
@@ -163,9 +171,11 @@ describe("git runner (WB25-WB28, WB31, WB32)", () => {
 
   it("refuses output over the cap (WB32)", async () => {
     const root = makeRepo("loud");
-    const binary = fakeGit("loud.sh", "head -c 8192 /dev/zero");
-    const run = (await runner({ binary, capBytes: 4096 })).run;
-    await assert.rejects(run(root, ["log"]), whyOf("git-failed"));
+    fs.writeFileSync(path.join(root, "big.txt"), "x".repeat(8192));
+    git(root, "add", "big.txt");
+    git(root, "commit", "-q", "-m", "big");
+    const run = (await runner({ capBytes: 4096 })).run;
+    await assert.rejects(run(root, ["show", "HEAD:big.txt"]), whyOf("git-failed"));
   });
 
   it("keeps git's stderr in main's log", async () => {
@@ -177,7 +187,7 @@ describe("git runner (WB25-WB28, WB31, WB32)", () => {
     assert.ok(lines.some((line) => /no-such-flag/.test(line)));
   });
 
-  it("answers busy past eight runs queued on one root", async () => {
+  it("answers busy past eight runs queued on one root", POSIX, async () => {
     const root = makeRepo("queue");
     const binary = fakeGit("slow.sh", "sleep 0.05");
     const run = (await runner({ binary })).run;
@@ -193,7 +203,7 @@ describe("git runner (WB25-WB28, WB31, WB32)", () => {
     fs.mkdirSync(home);
     fs.writeFileSync(path.join(home, ".gitconfig"), "[user]\n\tname = Owner Name\n\temail = owner@example.test\n");
     const { createGitRunner } = await load();
-    const options = { binary: realGit, hooksDir: "/x", noProgram: "/x", globalFile: "/dev/null", platform: "linux" };
+    const options = { binary: realGit, hooksDir: "/x", noProgram: "/x", globalFile: "/dev/null", platform: process.platform };
     assert.deepEqual(await createGitRunner({ ...options, home }).ownerValues(root),
       { name: "Owner Name", email: "owner@example.test", excludesFile: "" });
     const bare = path.join(scratch, "bare-home");

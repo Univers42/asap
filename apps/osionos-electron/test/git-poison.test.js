@@ -10,17 +10,20 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { gitWorld } = require("./support/git-world.js");
 
-const skip = process.platform === "win32" && "Windows is off this round (LF23)";
-const GIT = "/usr/bin/git";
+const { HOST_GIT: GIT, configPath, plainGitEnv } = require("./support/host-git.js");
+
+// Windows refuses git writes (hostFsGit), and ADR 0109 holds U3 write there until this canary is green
+// on Windows too: the ops gate speaks as linux so every write still reaches the real runner and git.
+const OPS_PLATFORM = process.platform === "win32" ? "linux" : process.platform;
 
 function poison(world) {
   const marks = path.join(world.scratch, "marks");
   const canary = path.join(world.scratch, "canary.sh");
   fs.mkdirSync(marks);
-  fs.writeFileSync(canary, `#!/bin/sh\necho "$0 $*" >> "${marks}/$(basename "$0")"\ncat >/dev/null 2>&1 || true\nexit 0\n`, { mode: 0o755 });
-  const mk = (name) => { const link = path.join(world.scratch, name); fs.symlinkSync(canary, link); return link; };
+  fs.writeFileSync(canary, `#!/bin/sh\necho "$0 $*" >> "${configPath(marks)}/$(basename "$0")"\ncat >/dev/null 2>&1 || true\nexit 0\n`, { mode: 0o755 });
+  const mk = (name) => { const copy = path.join(world.scratch, name); fs.copyFileSync(canary, copy); fs.chmodSync(copy, 0o755); return configPath(copy); };
   const home = path.join(world.scratch, "home");
-  const env = { HOME: home, PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1" };
+  const env = plainGitEnv(home);
   const git = (cwd, ...args) => execFileSync(GIT, ["-c", "user.name=a", "-c", "user.email=a@b", ...args], { cwd, env, encoding: "utf8" });
   const repo = world.dir;
 
@@ -57,13 +60,13 @@ function poison(world) {
   const include = path.join(world.scratch, "inc.cfg");
   fs.writeFileSync(include, `[filter "incevil"]\n\tclean = ${mk("inc-filter-clean")}\n\tprocess = ${mk("inc-filter-process")}\n`);
   fs.appendFileSync(path.join(repo, ".git", "config"), [
-    `[core]\n\tfsmonitor = ${mk("fsmonitor")}\n\thooksPath = ${hooks}\n\tpager = ${mk("core-pager")}\n\teditor = ${mk("core-editor")}\n\tsshCommand = ${mk("ssh")}\n\taskPass = ${mk("askpass")}`,
+    `[core]\n\tfsmonitor = ${mk("fsmonitor")}\n\thooksPath = ${configPath(hooks)}\n\tpager = ${mk("core-pager")}\n\teditor = ${mk("core-editor")}\n\tsshCommand = ${mk("ssh")}\n\taskPass = ${mk("askpass")}`,
     `[pager]\n\tstatus = ${mk("pager-status")}\n\tlog = ${mk("pager-log")}\n\tdiff = ${mk("pager-diff")}`,
     `[diff]\n\texternal = ${mk("diff-external")}\n[diff "evil"]\n\ttextconv = ${mk("diff-textconv")}\n\tcommand = ${mk("diff-command")}`,
     `[filter "evil"]\n\tclean = ${mk("filter-clean")}\n\tsmudge = ${mk("filter-smudge")}\n\tprocess = ${mk("filter-process")}\n\trequired = true`,
     `[gpg]\n\tprogram = ${mk("gpg-program")}\n[gpg "ssh"]\n\tprogram = ${mk("gpg-ssh-program")}\n\tdefaultKeyCommand = ${mk("gpg-ssh-defkey")}`,
     `[commit]\n\tgpgsign = true\n[log]\n\tshowSignature = true\n[credential]\n\thelper = ${mk("cred-helper")}`,
-    `[gc]\n\tauto = 1\n\tautoDetach = false\n[include]\n\tpath = ${include}\n`,
+    `[gc]\n\tauto = 1\n\tautoDetach = false\n[include]\n\tpath = ${configPath(include)}\n`,
   ].join("\n"));
   fs.appendFileSync(path.join(home, ".gitconfig"), `[core]\n\tfsmonitor = ${mk("global-fsmonitor")}\n\tpager = ${mk("global-pager")}\n[filter "gevil"]\n\tclean = ${mk("global-filter-clean")}\n`);
   for (const name of ["a.txt", "b.inc", "c.g"]) fs.appendFileSync(path.join(repo, name), "more\n");
@@ -72,9 +75,9 @@ function poison(world) {
 
 const fired = (marks) => fs.readdirSync(marks);
 
-describe("WB30 poison-repo canary", { skip }, () => {
+describe("WB30 poison-repo canary", () => {
   it("runs every Source Control op on a hostile repository without one of its programs", async (t) => {
-    const world = await gitWorld(t, { write: true, edits: true });
+    const world = await gitWorld(t, { write: true, edits: true, platform: OPS_PLATFORM });
     const { marks } = poison(world);
     t.diagnostic(execFileSync(GIT, ["--version"], { encoding: "utf8" }).trim());
     const ops = [

@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { fakeRoots } = require("./fake-roots");
 
 const modulePath = path.join(__dirname, "..", "native", "hostFsSessions.mjs");
@@ -12,7 +13,7 @@ const ID_A = "a".repeat(16);
 let createFsSessions, dir;
 
 beforeEach(async () => {
-  ({ createFsSessions } = await import(modulePath));
+  ({ createFsSessions } = await import(pathToFileURL(modulePath).href));
   dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-win32-")));
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));

@@ -3,7 +3,7 @@
 // cannot leave the folder (F5), durable atomic writes (F1) that refuse to overwrite an outside
 // edit (F2), and a scan that keeps every file sharing a page id (F3).
 import { createHash } from "node:crypto";
-import { lstatSync, statSync, openSync, fsyncSync, closeSync, writeFileSync, renameSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { accessSync, constants, lstatSync, statSync, openSync, fchmodSync, fsyncSync, closeSync, writeFileSync, renameSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve, sep, isAbsolute } from "node:path";
 
 const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
@@ -101,10 +101,22 @@ export function writePage(abs, text, { expectHash } = {}) {
     try { current = readPage(abs).hash; } catch (e) { if (e.code !== "ENOENT") throw e; }
     if (current !== expectHash) throw new ConflictError(abs);
   }
-  const tmp = join(dirname(abs), `.${process.pid}.${Date.now()}.asap-tmp`);
+  // Temp-then-rename only needs folder write permission, so enforce the target file's own write permission first.
+  // Caveat: chmod between access and rename is missed. Root passes W_OK except on
+  // read-only filesystems or immutable files.
+  let mode;
   try {
-    writeFileSync(tmp, clean, { encoding: "utf8", flag: "wx" });
-    fsyncPath(tmp, "r+");
+    accessSync(abs, constants.W_OK);
+    mode = statSync(abs).mode & 0o7777;
+  } catch (e) { if (e.code !== "ENOENT") throw e; }
+  const tmp = join(dirname(abs), `.${process.pid}.${Date.now()}.asap-tmp`);
+  const fd = openSync(tmp, "wx", mode);
+  try {
+    try {
+      writeFileSync(fd, clean);
+      if (mode !== undefined) fchmodSync(fd, mode);
+      fsyncSync(fd);
+    } finally { closeSync(fd); }
     renameWithRetry(tmp, abs);
   } catch (e) {
     rmSync(tmp, { force: true });
@@ -185,7 +197,7 @@ export function scanWorkspace(root, { reuse = () => null, derive = () => ({}), c
       return null;
     }
     return { key: st.mtimeNs > passStart - RACY_NS ? null : key, hash: page.hash, id: pageIdOf(page.text),
-      mtime: new Date(Number(st.mtimeMs)).toISOString(), ...derive(page.text) };
+      mtime: new Date(Number(st.mtimeMs)).toISOString(), ...derive(page.text, abs) };
   };
   const walk = (dir, depth = 0) => {
     if (depth > MAX_DEPTH) return;

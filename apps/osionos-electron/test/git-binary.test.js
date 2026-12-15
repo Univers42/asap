@@ -3,8 +3,9 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
-const load = () => import(path.join(__dirname, "..", "native", "gitBinary.mjs"));
+const load = () => import(pathToFileURL(path.join(__dirname, "..", "native", "gitBinary.mjs")).href);
 
 function fakes({ files, versions = {}, xcode = { code: 2, stdout: "" } }) {
   const ran = [];

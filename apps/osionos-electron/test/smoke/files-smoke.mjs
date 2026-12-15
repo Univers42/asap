@@ -8,7 +8,7 @@
 // Caveat: the page is created through the app's /api from inside the page (the real origin
 // and headers), not by clicking the sidebar; the UI check is that the sidebar then lists it.
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { cdp, pageTarget, pick, report, sleep } from "./smoke-cdp.mjs";
 import { checkTerminalView } from "./terminal-view-check.mjs";
@@ -17,7 +17,9 @@ import { checkWebTabPreview } from "./web-tab-preview-check.mjs";
 import { page } from "./machines-page.mjs";
 import { frames } from "./machines-frames.mjs";
 import { boxes } from "./machines-boxes.mjs";
+import { DISK, DISK_ROOT } from "./files-disk-fixture.mjs";
 import { stepsDisk } from "./files-steps-disk.mjs";
+import { stepsPerms } from "./files-steps-perms.mjs";
 import { stepsProblems } from "./files-steps-problems.mjs";
 import { stepsScm } from "./files-steps-scm.mjs";
 import { stepsRun } from "./files-steps-run.mjs";
@@ -27,6 +29,22 @@ const TITLE = "Smoke page";
 const TOUR = process.env.SMOKE_TOUR === "1";
 const verdicts = [];
 const verdict = (ok, name, evidence) => verdicts.push(`${ok ? "PASS" : "FAIL"} ${name} — ${evidence}`);
+
+async function stepsArm(p) {
+  const script = join(import.meta.dirname, "disk-arm-smoke.mjs");
+  const args = [script, "9222", DISK.arm, join(DISK_ROOT, DISK.arm)];
+  // Caveat: a slow host can exceed two minutes even if the remaining rows would pass.
+  const child = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 120000 });
+  const lines = (child.stdout ?? "").split(/\r?\n/).filter((line) => /^(PASS|FAIL|SKIP|INFO U1) /.test(line));
+  verdicts.push(...lines);
+  if (!lines.some((line) => line.startsWith("FAIL ")) && (child.status !== 0 || !lines.some((line) => line.startsWith("PASS ")))) {
+    verdict(false, "disk-arm-smoke", `exit ${child.status ?? child.signal ?? "unknown"} without a failure verdict`);
+  }
+  // The Problems memory baseline excludes editors opened by the permission checks.
+  const title = await p.evaluate(`[...document.querySelectorAll("[data-tab-id]")].map(t => t.title)
+    .find(t => t === "${DISK.arm}" || t.endsWith("/${DISK.arm}"))`);
+  if (title) await p.press(`document.querySelector(${JSON.stringify(`button[aria-label="Close ${title}"]`)})`);
+}
 
 const target = await pageTarget();
 const c = cdp(target.webSocketDebuggerUrl);
@@ -88,6 +106,11 @@ const kidFiles = existsSync(kidsDir) ? readdirSync(kidsDir).filter((n) => n.ends
 verdict(new Set(names?.kids).size === TRICKY.length && kidFiles.length === TRICKY.length, "portable-names-distinct-files", `${kidFiles.length} files for ${TRICKY.length} titles: ${JSON.stringify(kidFiles)}`);
 verdict(JSON.stringify(names?.back) === JSON.stringify(TRICKY), "portable-names-titles-kept", JSON.stringify(names?.back));
 
+// WHY wait: a reload while the Explorer's app://files frame was still loading cancelled that load,
+// and the tour failed on its own ERR_ABORTED (release dry run 49495341731, Linux). If a load is
+// still in flight after 15 s the reload goes ahead and the abort is reported, never hidden.
+// Caveat: only loads seen after Network.enable count; one already in flight at attach is not waited on.
+for (let i = 0; i < 30 && c.documentsInFlight().length; i++) await sleep(500);
 await c.send("Page.reload", { ignoreCache: true });
 await sleep(10000);
 const listed = await evaluate(`document.body.innerText.includes(${JSON.stringify(TITLE)})`);
@@ -106,6 +129,7 @@ let seen = false;
 while (!seen && Date.now() - droppedAt < 5000) { await sleep(100); seen = await evaluate(`document.body.innerText.includes(${JSON.stringify(DROPPED)})`); }
 verdict(seen === true && Date.now() - droppedAt <= 2000, "outside-file-appears-live", `${seen ? `${Date.now() - droppedAt} ms` : "not shown in 5 s"}`);
 // This computer's writes (SMOKE_DISK=1, native-smoke.sh files): the host tour has no granted folder.
+const permissionResult = (name, pass, detail) => pass === null ? verdicts.push(`SKIP ${name} (${detail})`) : verdict(pass, name, detail);
 if (process.env.SMOKE_DISK === "1") {
   const p = page(c, process.env.SMOKE_SHOTS);
   const fr = frames(p);
@@ -115,6 +139,8 @@ if (process.env.SMOKE_DISK === "1") {
   ctx.box.settle();
   try { await stepsRun(ctx); } catch (error) { say("run-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
   try { await stepsDisk(ctx); } catch (error) { say("disk-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
+  try { await stepsPerms({ ...ctx, say: permissionResult }); } catch (error) { say("perms-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
+  try { await stepsArm(p); } catch (error) { say("arm-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
   try { await stepsProblems(ctx); } catch (error) { say("problems-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
   try { await stepsScm(ctx); } catch (error) { say("scm-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
   const frameCsp = fr.events().map(pick).filter((l) => l && /Content Security Policy|Content-Security-Policy/i.test(l));
@@ -122,6 +148,8 @@ if (process.env.SMOKE_DISK === "1") {
   const frameErrors = fr.events().filter((e) => e.method === "Runtime.exceptionThrown" || (e.method === "Runtime.consoleAPICalled" && e.params?.type === "error"));
   say("this-computer-frames-no-errors", frameErrors.length === 0, `${frameErrors.length} in the files frames${frameErrors.length ? `: ${JSON.stringify(frameErrors.slice(0, 2).map((e) => e.params?.exceptionDetails?.exception?.description ?? e.params?.args?.[0]?.value))}` : ""}`);
   fr.close();
+} else if (process.platform === "win32") {
+  await stepsPerms({ say: permissionResult });
 }
 // The window's buttons. macOS keeps the system's own, which CDP cannot see or click: there the
 // check is that the bar draws none and leaves their corner empty.

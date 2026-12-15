@@ -8,6 +8,7 @@
 // delete that only moves an entry to the system Trash after main's own box, into or from a folder
 // whose owner allowed edits in main's own box, past the rules in hostFsWrites (LF32-LF37),
 // hostFsFolders (LF49-LF52), hostFsMoves (LF53, LF65-LF67) and hostFsDeletes (LF56-LF59, MW3).
+// `windowFocus` answers whether main's window is focused and since when without queueing (FP19).
 import { randomBytes } from "node:crypto";
 import * as fsOps from "./.generated/hostfs/fs-ops.mjs";
 import { createStagedSaves, save as fsSave } from "./.generated/hostfs/fs-save.mjs";
@@ -17,6 +18,7 @@ import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { createBoxLimiter } from "./hostFsBoxes.mjs";
 import { createFolderOps } from "./hostFsFolders.mjs";
 import { createWorkspaceOps } from "./hostFsWorkspaces.mjs";
+import { createModeOps } from "./hostFsModeOps.mjs";
 import { createEditOps } from "./hostFsEdits.mjs";
 import { createTransfers } from "./transferEngine.mjs";
 import { refusalOf } from "./hostFsWhy.mjs";
@@ -25,7 +27,6 @@ import { createDownloads } from "./hostFsDownload.mjs";
 import { GIT_OPS } from "./hostFsGit.mjs";
 import { TASK_OPS } from "./hostFsTasks.mjs";
 import { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
-
 export { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
 // The Connector browses $HOME by relative path; the desktop asks the OS dialog instead (chooseRoot).
@@ -34,7 +35,7 @@ const CONNECTOR_ONLY = new Set(["pick", "addRoot"]);
 const readOnlyOn = (platform, listed) => (platform === "win32" ? listed.map((root) => ({ ...root, readOnly: true })) : listed);
 
 export function createFsSessions({
-  roots, chooseFolder, confirmEdits = async () => false, confirmSensitive = async () => false, isFocused, isLive,
+  roots, chooseFolder, confirmWritable = async () => false, confirmEdits = async () => false, confirmSensitive = async () => false, isFocused, isLive,
   // The files edition's workspace registry and the owner's yes to a folder as workspace (ADR 0100).
   workspaces = null, confirmWorkspace = async () => false,
   ops = { ...fsOps, save: fsSave }, hub = createWatchHub(),
@@ -60,6 +61,8 @@ export function createFsSessions({
   git = null,
   // Run panel (ADR 0109 U4): `({ rootOf, inOneBox }) => ops`; null: Unsupported.
   tasks = null,
+  // FP19: main's own focus state (`{ focused, sinceFocusMs }`), fail-closed when not wired.
+  windowFocus = () => ({ focused: false, sinceFocusMs: null }),
 }) {
   const sessions = new Map();
   const limiter = createLimiter(nodeWide);
@@ -92,6 +95,7 @@ export function createFsSessions({
   const broadcast = (message) => { for (const session of sessions.values()) push(session, message); };
   const spaces = createWorkspaceOps({ roots, workspaces, confirmWorkspace, inOneBox, broadcast });
   const { allowEdits, makeReadOnly, sensitiveRefusal, editable, write, inTurnFile } = createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue });
+  const modes = createModeOps({ roots, spaces, editable, sensitiveRefusal, inOneBox, confirmSensitive, confirmWritable, enqueue, inTurnFile, platform, now: monotonic });
   // A download runs outside the session queue: its 10 s answer deadline would cut a long copy (BF45).
   const downloads = createDownloads({ inOneBox, chooseSave });
   const remote = machines?.({ inOneBox, broadcast, enqueue, copyText: host?.copyText ?? null, previewBuffer: host?.previewBuffer ?? null, previewSource: host?.previewSource ?? null, download: downloads.copy }) ?? null;
@@ -252,7 +256,9 @@ export function createFsSessions({
   /** One op for a session; resolves to the wire answer, rejects with GateRefusal (403, 429). */
   async function call(id, frameKey, request) {
     const session = sessionOf(id, frameKey);
+    if (request.op === "windowFocus") return { ok: true, ...windowFocus() };
     if (typeof request.root === "string" && !inScope(session, request.root)) return { error: "NotFound" };
+    if (Object.hasOwn(modes, request.op)) return modes[request.op](session, request);
     const routed = remote ? await remote.route(session, request) : null;
     if (routed) return routed;
     if (request.op === "chooseRoot") return choose();

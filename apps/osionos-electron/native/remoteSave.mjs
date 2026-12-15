@@ -10,6 +10,7 @@ import { FS_LIMITS } from "./.generated/hostfs/fs-wire.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { target } from "./remoteFsOps.mjs";
 import { checkChain, checkLanding, checkNames, inspectOrNull, landingOf, quietly } from "./remoteLanding.mjs";
+import { remoteRefusal } from "./remoteWritable.mjs";
 import { tempName } from "./remoteNames.mjs";
 import { refused } from "./remoteTrust.mjs";
 
@@ -84,14 +85,16 @@ async function replaceFile(machine, { real, node, bytes, expect }) {
   if (node.kind === "dir") throw fsFail("IsADirectory");
   if (node.kind !== "file") throw fsFail("Unsupported");
   if (typeof expect !== "string") throw fsFail("Conflict");
-  if (node.uid !== machine.uid) throw refused("ReadOnly", "not-yours");
+  // Caveat: chmod before rename is missed. Root normally passes OS access checks,
+  // but SFTP rename checks only the folder, so even root meets our owner and mode rule.
+  const refusal = remoteRefusal(node, machine.uid);
+  if (refusal) throw refused(refusal.code, refusal.why);
   if (!(await client.advertised("posix-rename"))) throw refused("Unsupported", "no-atomic-replace");
   const dir = posix.dirname(real);
   await checkChain(machine, dir);
   if (!(await matches(client, { real, node, expect }))) throw fsFail("Conflict");
   await checkRoom(client, dir, bytes.length);
-  // Caveat: a server that sends no permissions makes the file 0o644, the mode a new one gets.
-  const temp = await writeTemp(machine, { dir, bytes, mode: (node.mode ?? NEW_FILE_MODE) & PERMISSION_BITS });
+  const temp = await writeTemp(machine, { dir, bytes, mode: node.mode & PERMISSION_BITS });
   try {
     // MW10: posix-rename replaces whatever is at the name, so it is only sent over a regular file.
     if ((await inspectOrNull(client, real))?.kind !== "file") throw fsFail("Conflict");

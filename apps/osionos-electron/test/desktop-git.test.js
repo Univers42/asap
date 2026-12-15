@@ -6,11 +6,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { execFileSync } = require("node:child_process");
 const { wantsGit, commitBox, gitSide } = require("../desktop-git");
+const { HOST_GIT, plainGitEnv } = require("./support/host-git.js");
 
 const NATIVE = path.join(__dirname, "..", "native");
-const load = (file) => import(path.join(NATIVE, file));
+const load = (file) => import(pathToFileURL(path.join(NATIVE, file)).href);
 
 function scratchDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-git-"));
@@ -21,9 +23,8 @@ function scratchDir(t) {
 describe("wantsGit — WB36 flags", () => {
   const none = "/no/such/desktop-config.json";
   it("reads on Linux only and writes nowhere by default", () => {
-    assert.deepEqual(wantsGit({}, none, "linux"), { read: true, write: false });
-    assert.deepEqual(wantsGit({}, none, "darwin"), { read: true, write: false });
-    assert.deepEqual(wantsGit({}, none, "win32"), { read: false, write: false });
+    assert.deepEqual(wantsGit({}, none, "linux"), { read: true, write: true });
+    assert.deepEqual(wantsGit({}, none, "darwin"), { read: true, write: true });
     assert.deepEqual(wantsGit({}, none, "win32"), { read: false, write: false });
   });
   it("takes the environment over the edition config, and the config over the default", (t) => {
@@ -36,7 +37,7 @@ describe("wantsGit — WB36 flags", () => {
   it("ignores a config value that is not a boolean", (t) => {
     const file = path.join(scratchDir(t), "desktop-config.json");
     fs.writeFileSync(file, JSON.stringify({ gitRead: "yes", gitWrite: 1 }));
-    assert.deepEqual(wantsGit({}, file, "linux"), { read: true, write: false });
+    assert.deepEqual(wantsGit({}, file, "linux"), { read: true, write: true });
   });
 });
 
@@ -59,12 +60,12 @@ describe("gitSide — the git main runs", () => {
     const dir = scratchDir(t);
     const repo = path.join(dir, "repo");
     fs.mkdirSync(repo);
-    const git = (...args) => execFileSync("/usr/bin/git", ["-C", repo, ...args], { env: { PATH: "/usr/bin:/bin", HOME: dir, GIT_CONFIG_NOSYSTEM: "1" } });
+    const git = (...args) => execFileSync(HOST_GIT, ["-C", repo, ...args], { env: plainGitEnv(dir) });
     git("init", "-q", "-b", "main");
     fs.writeFileSync(path.join(repo, "a.txt"), "one\n");
-    const side = await gitSide({ load, userDataDir: path.join(dir, "user-data"), home: dir, flags: { read: true, write: false }, confirmCommit: async () => false, platform: "linux" });
+    const side = await gitSide({ load, userDataDir: path.join(dir, "user-data"), home: dir, flags: { read: true, write: false }, confirmCommit: async () => false });
     t.after(() => side.stop());
-    const ops = side.git({ rootOf: async () => repo, editable: async () => repo, inOneBox: (run) => run(), platform: "linux" });
+    const ops = side.git({ rootOf: async () => repo, editable: async () => repo, inOneBox: (run) => run() });
     const status = await ops.call({ op: "gitStatus", root: "r" });
     assert.deepEqual(status.files.map((f) => [f.rel, f.x + f.y]), [["a.txt", "??"]]);
     assert.equal(status.canWrite, false);

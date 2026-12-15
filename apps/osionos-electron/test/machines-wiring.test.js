@@ -11,9 +11,10 @@ const { watchMachines } = require("../desktop-files-edition");
 const { bootMachines: boot } = require("./support/machines-edition.js");
 
 const ID = "1b2c3d4e-0000-4000-8000-000000000001";
+const NO_MACHINES = { skip: process.platform === "win32" ? "the files edition makes no machines on win32 (MS27)" : false };
 const office = { kind: "ssh", label: "Studio", user: "alice", routes: [{ name: "Office", host: "10.0.0.5" }] };
 
-test("the files edition reaps the last launch's orphans, then serves the machines with h6Machines (MS10, DESIGN §4.4)", { skip: process.platform === "win32" ? "h6Machines is off on win32 (MS27)" : false }, async (t) => {
+test("the files edition reaps the last launch's orphans, then serves the machines with h6Machines (MS10, DESIGN §4.4)", NO_MACHINES, async (t) => {
   const stale = (dataDir) => {
     fs.mkdirSync(path.join(dataDir, "machines"), { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(dataDir, "machines", `${ID}.pids`), "4194305\n", { mode: 0o600 });
@@ -25,7 +26,7 @@ test("the files edition reaps the last launch's orphans, then serves the machine
   assert.equal(typeof edition.machines.stopAll, "function");
 });
 
-test("the machine boxes wait their turn in the box limiter: an unfocused window opens none and scans nothing (429 busy)", async (t) => {
+test("the machine boxes wait their turn in the box limiter: an unfocused window opens none and scans nothing (429 busy)", NO_MACHINES, async (t) => {
   const asked = [];
   const machine = {
     isFocused: () => false,
@@ -40,7 +41,7 @@ test("the machine boxes wait their turn in the box limiter: an unfocused window 
   assert.deepEqual(asked, []);
 });
 
-test("both machine boxes reach the owner through startFilesEdition's machine option", async (t) => {
+test("both machine boxes reach the owner through startFilesEdition's machine option", NO_MACHINES, async (t) => {
   const asked = [];
   const machine = {
     isFocused: () => true,

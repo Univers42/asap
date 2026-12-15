@@ -13,12 +13,13 @@ const { trustedAbove } = require("./support/trusted-above.js");
 
 const load = (name) => import(pathToFileURL(path.join(__dirname, "..", "native", name)).href);
 const skip = sftpServerSkipReason() ?? false;
-const UID = process.getuid();
+// The stubs stand for a machine owned by us; Windows has no POSIX uid of its own, so they take 1000.
+const UID = process.getuid?.() ?? 1000;
 
 test("WRITES-CONTRACT: a machine why is one of a closed set and always travels with its own code", async () => {
   const { refused, MACHINE_WHY } = await load("remoteTrust.mjs");
   assert.deepEqual({ ...MACHINE_WHY }, {
-    git: "PermissionDenied", "too-large": "TooLarge", "shared-path": "PermissionDenied", "not-yours": "ReadOnly",
+    os: "PermissionDenied", git: "PermissionDenied", "too-large": "TooLarge", "shared-path": "PermissionDenied", "not-yours": "ReadOnly",
     "unsafe-rename": "ReadOnly", "no-atomic-replace": "Unsupported", name: "Unsupported", "server-read-only": "ReadOnly",
   });
   assert.ok(Object.isFrozen(MACHINE_WHY));

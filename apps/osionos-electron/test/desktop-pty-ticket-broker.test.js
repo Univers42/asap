@@ -21,7 +21,8 @@ function world() {
     createChannel: () => ({ port1: "h", port2: "p" }),
     tickets,
   });
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pty-broker-")));
+  // The tickets compare against the native realpath, which expands Windows 8.3 names (RUNNER~1).
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pty-broker-")));
   const creates = () => hostMsgs.filter((m) => m.op === "create");
   return { broker, view, page, tickets, root, creates, ev: (sender = view) => ({ sender }) };
 }

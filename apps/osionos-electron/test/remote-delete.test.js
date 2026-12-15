@@ -8,11 +8,13 @@ const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { startProxied, sftpServerSkipReason } = require("./support/fake-sftp-server.js");
+const { writeNonUtf8Name, nonUtf8SkipReason } = require("./support/non-utf8-name.js");
 const { trustedAbove } = require("./support/trusted-above.js");
 
 const load = (name) => import(pathToFileURL(path.join(__dirname, "..", "native", name)).href);
 const skip = sftpServerSkipReason() ?? false;
-const UID = process.getuid();
+// Windows has no POSIX uid; every test that reads UID skips there with sftp-server.
+const UID = process.getuid?.();
 
 async function server(t) {
   const { createSftpClient } = await load("sftpClient.mjs");
@@ -62,7 +64,7 @@ test("contract delete: a file is REMOVEd; a folder needs recursive:true, else Is
 });
 
 test("MW15: a folder's exact counts come from the walk, and its children go before it", { skip }, async (t) => {
-  const { machine, at, dir, requests } = await server(t);
+  const { machine, at, dir, requests, base } = await server(t);
   dir("box/inner/deeper");
   fs.writeFileSync(at("box/one.md"), "1");
   fs.writeFileSync(at("box/inner/two.md"), "2");
@@ -70,7 +72,14 @@ test("MW15: a folder's exact counts come from the walk, and its children go befo
   const result = await deleted(machine, { rel: "box", recursive: true });
   assert.deepEqual(result, { counts: { files: 3, folders: 2, skipped: 0 }, removed: 6, total: 6 });
   assert.equal(fs.existsSync(at("box")), false);
-  assert.deepEqual(changes(requests), ["remove", "rmdir", "remove", "rmdir", "remove", "rmdir"]);
+  // Siblings come in the server's readdir order, which is the filesystem's (ext4 hashes names);
+  // the contract is only that every entry goes before the folder holding it.
+  const order = requests.filter((req) => ["remove", "rmdir"].includes(req.op)).map((req) => [req.op, path.relative(base, req.text)]);
+  assert.deepEqual(order.map(([op, rel]) => `${op} ${rel}`).sort(), [
+    "remove box/inner/deeper/three.md", "remove box/inner/two.md", "remove box/one.md",
+    "rmdir box", "rmdir box/inner", "rmdir box/inner/deeper",
+  ]);
+  order.forEach(([, rel], i) => assert.equal(order.slice(i + 1).some(([, later]) => later.startsWith(`${rel}/`)), false, rel));
 });
 
 test("MW15, F7: a link to an outside folder is REMOVEd as a link, and what it leads to is never listed nor touched", { skip }, async (t) => {
@@ -133,12 +142,12 @@ test("MW15: an entry added to a folder after the walk is never removed unseen; t
   assert.equal(fs.readFileSync(at("box/inner/new.md"), "utf8"), "new");
 });
 
-test("MW12: an entry whose name cannot be shown is counted, left, and the folder holding it stops the delete with why name", { skip }, async (t) => {
+test("MW12: an entry whose name cannot be shown is counted, left, and the folder holding it stops the delete with why name", { skip: skip || nonUtf8SkipReason() }, async (t) => {
   const { createDeletion } = await load("remoteDelete.mjs");
   const { machine, at, dir } = await server(t);
   dir("box/odd");
   fs.writeFileSync(at("box/ok.md"), "ok");
-  fs.writeFileSync(Buffer.concat([Buffer.from(`${at("box/odd")}/`), Buffer.from([0x6e, 0xff])]), "x");
+  writeNonUtf8Name(at("box/odd"), [0x6e, 0xff]);
   const { plan, walk } = await prepared(machine, { rel: "box", recursive: true });
   assert.deepEqual(walk.counts, { files: 1, folders: 1, skipped: 1 });
   const deletion = createDeletion(plan, walk);

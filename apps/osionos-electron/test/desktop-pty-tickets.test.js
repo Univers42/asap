@@ -6,7 +6,8 @@ const path = require("node:path");
 const { createPtyTickets, TICKET_LIFETIME_MS } = require("../desktop-pty-tickets");
 
 const tree = () => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pty-ticket-")));
+  // The tickets compare against the native realpath, which expands Windows 8.3 names (RUNNER~1).
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pty-ticket-")));
   fs.mkdirSync(path.join(root, "a", "b"), { recursive: true });
   fs.writeFileSync(path.join(root, "a", "f.md"), "x");
   return root;

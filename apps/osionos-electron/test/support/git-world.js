@@ -3,10 +3,11 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { execFileSync } = require("node:child_process");
 
 const native = path.join(__dirname, "..", "..", "native");
-const GIT = "/usr/bin/git";
+const { HOST_GIT: GIT } = require("./host-git.js");
 const ID_A = "a".repeat(16);
 
 function git(cwd, ...args) {
@@ -23,10 +24,10 @@ function post(body, { headers = {}, initiator = "app://files", method = "POST" }
 
 /** options: read, write (flags), edits (allowEdits), commitAnswer, focused, platform, identity, empty. */
 async function gitWorld(t, options = {}) {
-  const { createFsApi } = await import(path.join(native, "hostFsApi.mjs"));
-  const { createFsSessions } = await import(path.join(native, "hostFsSessions.mjs"));
-  const { createGitOps } = await import(path.join(native, "hostFsGit.mjs"));
-  const { createGitRunner } = await import(path.join(native, "gitRunner.mjs"));
+  const { createFsApi } = await import(pathToFileURL(path.join(native, "hostFsApi.mjs")).href);
+  const { createFsSessions } = await import(pathToFileURL(path.join(native, "hostFsSessions.mjs")).href);
+  const { createGitOps } = await import(pathToFileURL(path.join(native, "hostFsGit.mjs")).href);
+  const { createGitRunner } = await import(pathToFileURL(path.join(native, "gitRunner.mjs")).href);
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "git-world-")));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const dir = path.join(scratch, "repo");
@@ -46,7 +47,7 @@ async function gitWorld(t, options = {}) {
   const world = { dir, scratch, boxes: [], spawned: [], flags: { read: options.read ?? true, write: options.write ?? false } };
   const realRunner = createGitRunner({
     binary: { resolve: async () => ({ path: GIT, version: [2, 43, 0] }) },
-    hooksDir: path.join(scratch, "no-hooks"), noProgram: path.join(scratch, "no-such-program"), globalFile, home, platform: "linux",
+    hooksDir: path.join(scratch, "no-hooks"), noProgram: path.join(scratch, "no-such-program"), globalFile, home, platform: process.platform,
   });
   const runner = {
     run: (root, args, extra) => { world.spawned.push(args); return realRunner.run(root, args, extra); },

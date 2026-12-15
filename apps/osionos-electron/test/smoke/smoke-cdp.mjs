@@ -26,11 +26,12 @@ export function cdp(wsUrl) {
   let id = 0;
   let closed = false;
   const pending = new Map();
+  const requests = new Map();
   const events = [];
   const gone = (method) => new Error(`the app's page closed while waiting for ${method}`);
   ws.onmessage = (m) => {
     const msg = JSON.parse(m.data);
-    if (msg.id && pending.has(msg.id)) { pending.get(msg.id).resolve(msg); pending.delete(msg.id); } else if (msg.method) events.push(msg);
+    if (msg.id && pending.has(msg.id)) { pending.get(msg.id).resolve(msg); pending.delete(msg.id); } else if (msg.method) { joinRequests(requests, msg); events.push(msg); }
   };
   ws.onclose = () => {
     closed = true;
@@ -44,7 +45,7 @@ export function cdp(wsUrl) {
     pending.set(n, { resolve, reject, method });
     ws.send(JSON.stringify({ id: n, method, params }));
   });
-  return { ready, send, events, close: () => ws.close() };
+  return { ready, send, events, documentsInFlight: () => documentsInFlight(requests), close: () => ws.close() };
 }
 
 export function pssByProcess() {
@@ -73,12 +74,29 @@ export function report(label) {
   return `[mem] ${label}\n${lines.join("\n")}\n  ${"PACKAGE TOTAL".padEnd(31)} PSS ${(total / 1024).toFixed(1).padStart(7)} MiB`;
 }
 
+// Network.loadingFailed carries only a requestId; its url and frame came in requestWillBeSent.
+// Copies them onto the failure (params.request) and drops settled ids so the map stays small.
+export function joinRequests(requests, msg) {
+  const p = msg.params || {};
+  if (msg.method === "Network.requestWillBeSent") requests.set(p.requestId, { url: p.request?.url, frameId: p.frameId, type: p.type });
+  else if (msg.method === "Network.loadingFinished") requests.delete(p.requestId);
+  else if (msg.method === "Network.loadingFailed") { p.request = requests.get(p.requestId); requests.delete(p.requestId); }
+}
+
+export const documentsInFlight = (requests) => [...requests.values()].filter((r) => r.type === "Document").map((r) => r.url);
+
+const failedLine = (p) => [
+  "network failed:", p.errorText, p.type,
+  p.request ? `${p.request.url} frame ${p.request.frameId}` : "(url unseen)",
+  p.canceled ? "canceled" : "", p.blockedReason, p.corsErrorStatus?.corsError,
+].filter(Boolean).join(" ");
+
 // One line per console message, exception, log entry, HTTP error or failed load; null otherwise.
 export const pick = (e) => {
   if (e.method === "Runtime.consoleAPICalled") return `console.${e.params.type}: ${e.params.args.map((a) => a.value ?? a.description ?? "").join(" ").slice(0, 220)}`;
   if (e.method === "Runtime.exceptionThrown") return `exception: ${(e.params.exceptionDetails.exception?.description || e.params.exceptionDetails.text).slice(0, 220)}`;
   if (e.method === "Log.entryAdded") return `log.${e.params.entry.level} [${e.params.entry.source}]: ${e.params.entry.text.slice(0, 220)}`;
   if (e.method === "Network.responseReceived" && e.params.response.status >= 400) return `http ${e.params.response.status}: ${e.params.response.url.replace(/^https?:\/\/[^/]+/, "").slice(0, 120)}`;
-  if (e.method === "Network.loadingFailed") return `network failed: ${e.params.errorText} ${e.params.blockedReason || ""} ${e.params.corsErrorStatus?.corsError || ""}`;
+  if (e.method === "Network.loadingFailed") return failedLine(e.params);
   return null;
 };
