@@ -278,3 +278,32 @@ Design consequences:
   (user- or workspace-added, private address) is reached **because** the owner or their admin named it;
   how that exception sits beside BM1 is for the ruling.
 - Every unit branches from origin/develop, never from a stale local checkout.
+
+## Amendment 2 — S0 spike, measured 2026-12-15 (agy unit `apps-os-spike`)
+
+Electron 44.8.0, sandbox on. Harness, raw jsonl and summary:
+`/mnt/storage/dlesieur/wt/cli-apps-os-spike/{harness,results}` (contract
+`/mnt/storage/dlesieur/research/cli-units/apps-os-spike.md`). Mac = arm64 macOS 27.2.1 real display; Linux =
+xvfb software compositing (no GPU, no vsync: NOT display latency). "Show" = main's call → the page's first
+`requestAnimationFrame` after it (Caveat: a frame produced, not yet scanned out; add up to one vsync).
+
+| Measure (p95, n=30) | Mac | Linux xvfb |
+|---|---|---|
+| hidden view kept attached, `setVisible(false→true)`, default throttling | **1.29 ms** | 34.18 ms |
+| never-attached view → `addChildView` + `setBounds` | 35.57 ms | 82.54 ms |
+| off-window bounds → on-window | 35.67 ms | 63.01 ms |
+| frozen (`Page.setWebLifecycleState`), attached, resume + show | **4.41 ms** | 55.38 ms |
+| pre-captured snapshot `<img>.decode()` → paint | **15.76 ms** | 19.97 ms |
+| capture + JPEG encode at click time | 34.26 ms | 32.44 ms |
+| probe, LAN / loopback, every stage | ≤ 0.71 ms | ≤ 1.52 ms |
+| probe, example.com: DNS / TCP / TLS / `session.fetch` headers | 1.98 / 53.42 / 68.69 / 71.39 ms | 0.67 / 5.43 / 14.63 / 21.52 ms |
+
+Freeze stops a page's timers (1 tick in 3 s vs ~30) and works on an unattached view (5/5 both OSes).
+
+Design consequences:
+- Warm apps stay **attached and hidden** (`setVisible(false)`); never-attached and off-window strategies fail
+  20 ms. Idle warm apps are **frozen**, not detached (resume fits). A discarded app shows a snapshot
+  **captured at hide/evict time** (capture at click time fails 20 ms; JPEG is ~540 KB on Retina).
+- Health probes are always off the interaction path (remote TLS + fetch ≈ 70 ms on the Mac).
+- Open measurements (UNKNOWN = FAIL until measured): Linux on a real GPU display; Mac after 60 s hidden
+  (the Mac locked mid-run); a heavy SPA instead of the synthetic 5 000-node page.
