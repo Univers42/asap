@@ -114,3 +114,14 @@ test("a watch the platform refuses leaves the tab without live reload, never thr
   assert.deepEqual(reports, ["ENOENT"]);
   previews.killAll();
 });
+
+test("reload answers true for a preview tab and false for a web page, so the toolbar can fall back", async () => {
+  const w = world();
+  assert.equal(w.live.reload(w.tab), true);
+  await w.clock.advance(1000);
+  assert.equal(w.wc.reloads, 1);
+  w.wc.url = "https://example.com/";
+  assert.equal(w.live.reload(w.tab), false);
+  w.wc.destroyed = true;
+  assert.equal(w.live.reload(w.tab), false);
+});

@@ -48,7 +48,9 @@ function createPreviewLive({ previews, contentsOf, timers = globalThis, now = Da
   function reload(tab) {
     const wc = contentsOf(tab);
     const token = wc ? tokenOf(wc.getURL()) : null;
-    if (token) gate.request(token, () => (wc.isDestroyed() ? null : reloadNow(tab, wc)));
+    if (!token) return false;
+    gate.request(token, () => (wc.isDestroyed() ? null : reloadNow(tab, wc)));
+    return true;
   }
 
   function forget(tabId) {
