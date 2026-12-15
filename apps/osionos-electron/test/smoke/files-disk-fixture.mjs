@@ -10,7 +10,7 @@ import { writeRepo } from "./files-scm-fixture.mjs";
 const HOME = process.env.HOME;
 export const DISK_ROOT = join(HOME ?? "/tmp/home", "Local");
 export const DISK = {
-  osLocked: "os-locked.txt", osLockedDir: "os-locked-dir", osImmutable: "os-immutable.txt",
+  arm: "arm-target.txt", osLocked: "os-locked.txt", osLockedDir: "os-locked-dir", osImmutable: "os-immutable.txt",
   anchor: "anchor", renameMenu: "rename-menu.txt", renameF2: "rename-f2.txt", trash: "trash-me.txt", save: "save-me.txt",
   link: "link.txt", linkTarget: "target-of-link.txt", git: "with-git", copy: "copy-me.txt", cut: "cut-me.txt",
 };
@@ -26,6 +26,8 @@ function write() {
   writeFileSync(join(DISK_ROOT, DISK.git, "README.txt"), "a repository\n");
   mkdirSync(join(OTHER_ROOT, OTHER.inbox), { recursive: true });
   for (const name of [DISK.renameMenu, DISK.renameF2, DISK.trash, DISK.save, DISK.copy, DISK.cut]) writeFileSync(join(DISK_ROOT, name), `${name}\n`);
+  writeFileSync(join(DISK_ROOT, DISK.arm), "arm target\n");
+  chmodSync(join(DISK_ROOT, DISK.arm), 0o644);
   writeFileSync(join(DISK_ROOT, DISK.linkTarget), LINK_TARGET_BODY);
   symlinkSync(DISK.linkTarget, join(DISK_ROOT, DISK.link));
   writeProblemFiles(DISK_ROOT);

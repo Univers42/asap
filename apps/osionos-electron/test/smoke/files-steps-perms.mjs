@@ -9,7 +9,8 @@ import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sleep } from "./smoke-cdp.mjs";
 import { until } from "./machines-page.mjs";
-import { button, FILES_PAGE, paneIframe, tabTitles, treeRow } from "./machines-frames.mjs";
+import { button, FILES_PAGE, tabTitles, treeRow } from "./machines-frames.mjs";
+import { markOwnerWith, ownerIframe } from "./disk-cdp.mjs";
 import { DISK, DISK_ROOT } from "./files-disk-fixture.mjs";
 import { IFRAME } from "./files-steps-disk.mjs";
 
@@ -40,7 +41,9 @@ async function openFile({ fr, tree }, name) {
 }
 
 async function type({ fr, p, c }, pane, text) {
-  if (!pane || !await fr.press(pane, paneIframe, editor)) return false;
+  if (!pane) return false;
+  await markOwnerWith((method, params) => c.send(method, params).then((msg) => { if (msg.error) throw new Error(`${method}: ${msg.error.message}`); return msg.result; }), pane.id, "perms-pane");
+  if (!await fr.press(pane, ownerIframe("perms-pane"), editor)) return false;
   if (text === "y") await p.key("End");
   await c.send("Input.insertText", { text });
   return true;
@@ -96,6 +99,8 @@ export async function stepsPerms(ctx) {
   const immutable = join(DISK_ROOT, DISK.osImmutable);
   try {
     if (ctx.tree) await ctx.fr.press(ctx.tree, IFRAME, rowOf(DISK.osLockedDir));
+    // The folder lists its files after a round trip to main: wait for the row before pressing it.
+    if (ctx.tree) await until(() => ctx.fr.evaluate(ctx.tree, `Boolean(${treeRow("inside.txt")})`), Boolean, 6000);
     await checkLocked(ctx, "inside.txt", join(dir, "inside.txt"), FOLDER);
     if (process.platform === "darwin") await checkLocked(ctx, DISK.osImmutable, immutable, IMMUTABLE);
     else ctx.say(IMMUTABLE, null, "macOS only");

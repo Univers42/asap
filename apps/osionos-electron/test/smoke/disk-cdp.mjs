@@ -8,6 +8,20 @@ const WAIT_MS = 250;
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The page's <iframe> that hosts one files frame target. With two panes up, "the first visible files
+// iframe" can be the other pane, so a row would press or attack the wrong file. main's DevTools knows
+// the owner of a frame target (its target id is its frame id); the page then finds it by a mark.
+export const ownerIframe = (tag) => `document.querySelector(${JSON.stringify(`iframe[data-smoke-pane="${tag}"]`)})`;
+export async function markOwnerWith(send, frameId, tag) {
+  const { backendNodeId } = await send("DOM.getFrameOwner", { frameId });
+  const { object } = await send("DOM.resolveNode", { backendNodeId });
+  await send("Runtime.callFunctionOn", {
+    objectId: object.objectId, arguments: [{ value: tag }],
+    functionDeclaration: "function (tag) { for (const f of document.querySelectorAll('iframe')) if (f.dataset.smokePane === tag) delete f.dataset.smokePane; this.dataset.smokePane = tag; }",
+  });
+}
+export const markOwner = (page, frame, tag) => withSocket(page, (send) => markOwnerWith(send, frame.id, tag));
+
 export function connect(port) {
   const targets = async () => (await fetch(`http://127.0.0.1:${port}/json`)).json();
   return {
@@ -17,24 +31,28 @@ export function connect(port) {
   };
 }
 
-// One protocol call on its own socket: nothing stays attached to the app between calls.
-export async function call(target, method, params = {}) {
+// One socket per use: nothing stays attached to the app between calls.
+async function withSocket(target, use) {
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.addEventListener("open", resolve, { once: true }); socket.addEventListener("error", reject, { once: true }); });
-  try {
-    return await new Promise((resolve, reject) => {
-      socket.addEventListener("message", (message) => {
-        const answer = JSON.parse(message.data);
-        if (answer.id !== 1) return;
-        if (answer.error) reject(new Error(`${method}: ${answer.error.message}`));
-        else resolve(answer.result);
-      });
-      socket.send(JSON.stringify({ id: 1, method, params }));
-    });
-  } finally {
-    socket.close();
-  }
+  let next = 0;
+  const pending = new Map();
+  socket.addEventListener("message", (message) => {
+    const answer = JSON.parse(message.data);
+    const waiting = pending.get(answer.id);
+    if (!waiting) return;
+    pending.delete(answer.id);
+    if (answer.error) waiting.reject(new Error(`${waiting.method}: ${answer.error.message}`));
+    else waiting.resolve(answer.result);
+  });
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    pending.set(++next, { resolve, reject, method });
+    socket.send(JSON.stringify({ id: next, method, params }));
+  });
+  try { return await use(send); } finally { socket.close(); }
 }
+
+export const call = (target, method, params = {}) => withSocket(target, (send) => send(method, params));
 
 export async function evaluate(target, expression) {
   const result = await call(target, "Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
