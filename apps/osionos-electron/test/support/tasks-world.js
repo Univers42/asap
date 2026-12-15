@@ -4,6 +4,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { post, ID_A } = require("./git-world.js");
 
 const native = path.join(__dirname, "..", "..", "native");
@@ -11,10 +12,10 @@ const SCRIPTS = { prebuild: "echo pre", build: "echo built > out.txt", test: "ec
 
 /** options: focused, platform, enabled, answer ({run, remember}), started, now, scripts. */
 async function tasksWorld(t, options = {}) {
-  const { createFsApi } = await import(path.join(native, "hostFsApi.mjs"));
-  const { createFsSessions } = await import(path.join(native, "hostFsSessions.mjs"));
-  const { createTaskOps } = await import(path.join(native, "hostFsTasks.mjs"));
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "tasks-world-")));
+  const { createFsApi } = await import(pathToFileURL(path.join(native, "hostFsApi.mjs")).href);
+  const { createFsSessions } = await import(pathToFileURL(path.join(native, "hostFsSessions.mjs")).href);
+  const { createTaskOps } = await import(pathToFileURL(path.join(native, "hostFsTasks.mjs")).href);
+  const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "tasks-world-")));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const dir = path.join(scratch, "proj");
   fs.mkdirSync(dir);

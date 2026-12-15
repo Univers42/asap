@@ -3,9 +3,10 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { execFileSync } = require("node:child_process");
 
-const load = () => import(path.join(__dirname, "..", "native", "shellQuote.mjs"));
+const load = () => import(pathToFileURL(path.join(__dirname, "..", "native", "shellQuote.mjs")).href);
 const skip = process.platform === "win32" && "sh is not on Windows";
 
 /** The argv sh builds from `printf '%s\0' <word>`, split on NUL. */
