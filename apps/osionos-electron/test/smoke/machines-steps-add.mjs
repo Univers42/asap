@@ -27,9 +27,9 @@ export async function postOutcome(c, mark, timeoutMs = 30_000) {
 
 // Opens the form and fills it: `hosts` are route 1, route 2 … in the order typed. Returns null, or
 // what could not be filled.
-export async function fillForm({ p }, { label, port, hosts }) {
+export async function fillForm({ p }, { label, port, hosts, user = "node" }) {
   if (!(await p.press(p.byName("Add a machine")))) return "no Add a machine row";
-  const filled = { name: await p.fill(p.byLabel("Name"), label), user: await p.fill(p.byLabel("User (optional)"), "node"), port: await p.fill(p.byLabel("Port"), String(port)) };
+  const filled = { name: await p.fill(p.byLabel("Name"), label), user: await p.fill(p.byLabel("User (optional)"), user), port: await p.fill(p.byLabel("Port"), String(port)) };
   for (const [index, host] of hosts.entries()) {
     if (index > 0 && !(await p.press(p.byName("Add a fallback route")))) return "no Add a fallback route button";
     filled[`route${index + 1}`] = await p.fill(p.byAria(`Address of route ${index + 1} (${KINDS[index]})`), host);

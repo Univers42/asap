@@ -15,6 +15,7 @@ const { isFilesPage } = require("./desktop-guards");
 const { sealedFiles } = require("./desktop-seal");
 const { askOwner } = require("./desktop-confirms");
 const { transferBox } = require("./desktop-transfer-box");
+const { showHidden } = require("./desktop-mounts");
 const { commitBox, gitSide } = require("./desktop-git");
 
 const FRAME_HEADER = "x-asap-frame";
@@ -101,6 +102,25 @@ const machineEditsBox = ({ label, machine }) => ({
   buttons: ["Cancel", "Allow edits"],
   message: `Allow edits in “${label}” on “${machine}”?`,
   detail: "ASAP will be able to change files in that folder on that machine; nothing changes until you do. Removing the folder from the Explorer turns this off.",
+});
+
+const machinePrivateBox = ({ label, machine, folders, group }) => ({
+  buttons: ["Cancel", "Make private"],
+  message: `Make the folders on the way to “${label}” private on “${machine}”?`,
+  detail: folders.map(({ path, before, after }) => `${showHidden(path)}  ${before} → ${after}`).join("\n") +
+    `\n\nOther accounts on that machine, and anyone who uses ${group}, will no longer be able to change these folders.`,
+});
+const machineCannotRepairBox = ({ machine, path, repair }) => ({
+  type: "info", buttons: ["OK"],
+  message: `Cannot make “${showHidden(path)}” private on “${machine}”.`,
+  detail: {
+    admin: "This connection uses the root account.",
+    root: "The filesystem root and folders owned by root cannot be changed here.",
+    other: "This entry is not a folder owned by your account.",
+    "still-shared": "The path would still be shared after the change.",
+    server: "This machine does not allow opening a folder for this change.",
+    special: "It is set up for sharing (setuid, setgid or sticky), so ASAP leaves it as it is.",
+  }[repair],
 });
 
 // MW15, MW12: the counts are main's own walk; an entry whose name cannot be shown is never removed.
@@ -237,6 +257,8 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   const side = await machineSide({
     load, userDataDir, registry, systems, safeStorage, rootIds: () => roots.ids(),
     confirms: {
+      confirmPrivate: (box) => askOver(dialog, live(), machinePrivateBox(box)),
+      tellCannotRepair: (box) => askOver(dialog, live(), machineCannotRepairBox(box)),
       confirmShow: (box) => askOver(dialog, live(), showBox(box)),
       confirmEdits: (box) => askOver(dialog, live(), machineEditsBox(box)),
       confirmSensitive: (box) => askOver(dialog, live(), sensitiveBox(box)),
@@ -278,4 +300,4 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   };
 }
 
-module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, writableBox, editsBox, machineEditsBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, folderPicker, createWindowFocus, startFilesHost };
+module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, writableBox, editsBox, machineEditsBox, machinePrivateBox, machineCannotRepairBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, folderPicker, createWindowFocus, startFilesHost };
