@@ -9,7 +9,7 @@
 // as `asap_content` with the hash of the body they belong to; an outside edit of that body
 // changes the hash and the edited Markdown wins.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { posix } from "node:path";
 import { ConflictError, TooLargeError, hashOf, portableName, readPage, resolveInside, scanWorkspace, sweepTemps, uniqueName, writePage } from "./workspaceFs.mjs";
 import { parsePage, summaryOf } from "./pageSummary.mjs";
@@ -25,6 +25,7 @@ const PAGE_FIELDS = ["title", "icon", "cover", "coverPosition", "coverHeight", "
 
 const childDirOf = (rel) => rel.slice(0, -".omd".length);
 const parentRelOf = (rel) => (posix.dirname(rel) === "." ? null : `${posix.dirname(rel)}.omd`);
+const isWritable = (abs) => { try { accessSync(abs, constants.W_OK); return true; } catch { return false; } };
 
 // external: externalPages.mjs rules for a folder the owner attached (ADR 0100); nothing swept there.
 export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = () => new Date().toISOString(), external = null }) {
@@ -44,7 +45,10 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
   // a fresh array per request held 648 MiB RSS at 100 000 rows (rows bench, 2026-12-09).
   let listed = null;
   const ensureFresh = () => { if (!fresh) reconcile(); };
-  const derive = external?.derive ?? ((text) => summaryOf(parsePage(codec, text)));
+  // Caveat: a chmod alone changes neither mtime nor size, so the list row's flag can lag until
+  // the page is opened (getPage re-checks) or its content changes.
+  const baseDerive = external?.derive ?? ((text) => summaryOf(parsePage(codec, text)));
+  const derive = (text, abs) => ({ ...baseDerive(text), writable: isWritable(abs) });
 
   // F3: a page id found in several files keeps every file; the extras are served under their
   // own ids so both stay visible, and their own file keeps the id it was written with.
@@ -99,7 +103,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       const adopted = codec.joinFrontMatter({ ...(split.meta || {}), id, title }, split.body);
       const written = writePage(abs, adopted, { expectHash: hash });
       into.set(id, { id, fileId: id, rel, hash: written });
-      files.set(rel, { ...files.get(rel), key: null, hash: written, id, ...derive(adopted) });
+      files.set(rel, { ...files.get(rel), key: null, hash: written, id, ...derive(adopted, abs) });
     } catch (e) { if (!(e instanceof ConflictError)) throw e; }
   }
 
@@ -116,13 +120,14 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
     entry.hash = hash;
     entries.set(entry.id, entry);
     byRel.set(entry.rel, entry.id);
-    files.set(entry.rel, { key: null, hash, id: entry.fileId, mtime: now(), ...derive(text) });
+    files.set(entry.rel, { key: null, hash, id: entry.fileId, mtime: now(), ...derive(text, resolveInside(root, entry.rel)) });
   }
 
   // The file as it is on disk now, parsed whole (get, patch, search).
   function readFull(entry) {
-    const { text, hash } = readPage(resolveInside(root, entry.rel));
-    return { text, hash, ...parsePage(codec, text) };
+    const abs = resolveInside(root, entry.rel);
+    const { text, hash } = readPage(abs);
+    return { text, hash, writable: isWritable(abs), ...parsePage(codec, text) };
   }
 
   // A change no pass has seen (a dropped event): serve it, report it, stop trusting the cache.
@@ -146,7 +151,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       contentVersion: Number.isInteger(meta.version) ? meta.version : 0,
     };
     if (full) page.content = full.content ?? [];
-    if (external) page.fileReadOnly = file?.lossy ? "lossy_file" : null;
+    page.fileReadOnly = file?.lossy ? "lossy_file" : (full ? full.writable : file?.writable !== false) ? null : "os_read_only";
     return page;
   }
 
@@ -154,6 +159,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
     const entry = entryOf(id);
     const full = readFull(entry);
     if (full.hash !== entry.hash) missed(entry, full);
+    else if (files.get(entry.rel)?.writable !== full.writable) { files.get(entry.rel).writable = full.writable; listed = null; }
     return pageOf(entry, full);
   }
 
@@ -237,6 +243,7 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
         throw new ApiError(409, { code: "version_conflict", details: { version: pageOf(entry, full).contentVersion, content: full.content ?? [] } });
       }
       if (files.get(entry.rel)?.lossy) throw new ApiError(409, { error: "lossy_file" });
+      if (!full.writable) throw new ApiError(409, { error: "os_read_only" });
       const page = pageOf(entry, full);
       if (body.content !== undefined) {
         if (!Array.isArray(body.content)) throw new ApiError(400, { error: "content_not_array" });

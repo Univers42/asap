@@ -3,7 +3,7 @@
 // cannot leave the folder (F5), durable atomic writes (F1) that refuse to overwrite an outside
 // edit (F2), and a scan that keeps every file sharing a page id (F3).
 import { createHash } from "node:crypto";
-import { lstatSync, statSync, openSync, fsyncSync, closeSync, writeFileSync, renameSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { accessSync, constants, lstatSync, statSync, openSync, fsyncSync, closeSync, writeFileSync, renameSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve, sep, isAbsolute } from "node:path";
 
 const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
@@ -101,6 +101,8 @@ export function writePage(abs, text, { expectHash } = {}) {
     try { current = readPage(abs).hash; } catch (e) { if (e.code !== "ENOENT") throw e; }
     if (current !== expectHash) throw new ConflictError(abs);
   }
+  // Temp-then-rename only needs folder write permission, so enforce the target file's own write permission first.
+  try { accessSync(abs, constants.W_OK); } catch (e) { if (e.code !== "ENOENT") throw e; }
   const tmp = join(dirname(abs), `.${process.pid}.${Date.now()}.asap-tmp`);
   try {
     writeFileSync(tmp, clean, { encoding: "utf8", flag: "wx" });
@@ -185,7 +187,7 @@ export function scanWorkspace(root, { reuse = () => null, derive = () => ({}), c
       return null;
     }
     return { key: st.mtimeNs > passStart - RACY_NS ? null : key, hash: page.hash, id: pageIdOf(page.text),
-      mtime: new Date(Number(st.mtimeMs)).toISOString(), ...derive(page.text) };
+      mtime: new Date(Number(st.mtimeMs)).toISOString(), ...derive(page.text, abs) };
   };
   const walk = (dir, depth = 0) => {
     if (depth > MAX_DEPTH) return;

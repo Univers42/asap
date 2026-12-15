@@ -77,7 +77,12 @@ export async function list(client, root, { rel }) {
 
 // Caveat: SFTP v3 times are whole seconds and some servers omit size or time; a missing one reads
 // 0, so an editor's "changed on disk" check sees no change within the same second.
-const shape = (info) => ({ kind: info.kind, size: info.size ?? 0, mtimeMs: Math.floor(info.mtimeMs ?? 0) });
+const shape = (info) => ({
+  kind: info.kind,
+  size: info.size ?? 0,
+  mtimeMs: Math.floor(info.mtimeMs ?? 0),
+  readOnly: typeof info.mode === "number" && (info.mode & 0o200) === 0,
+});
 
 async function statOf(client, path) {
   try { return shape(await client.stat(path)); } catch (error) { throw fsFail(error); }

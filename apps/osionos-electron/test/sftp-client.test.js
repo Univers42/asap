@@ -105,7 +105,7 @@ test("a good session lists, stats, reads and realpaths through the fake server",
   const listing = await client.list("/r");
   assert.deepEqual(listing.entries.map((e) => [e.name, e.kind]), [["a.txt", "file"], ["sub", "dir"]]);
   assert.deepEqual([listing.skipped, listing.truncated], [0, false]);
-  assert.deepEqual(await client.stat("/r/a.txt"), { kind: "file", size: 15, mtimeMs: 1_700_000_000_000 });
+  assert.deepEqual(await client.stat("/r/a.txt"), { kind: "file", size: 15, mtimeMs: 1_700_000_000_000, mode: 0o644 });
   assert.equal((await client.read("/r/a.txt", 6, 4)).toString(), "over");
   assert.equal((await client.read("/r/a.txt", 0, 1000)).toString(), "hello over sftp");
   assert.deepEqual(fatals, []);

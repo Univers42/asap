@@ -96,7 +96,7 @@ describe("one kind per root (MS19)", { skip: process.platform === "win32" && "Wi
   });
 
   it("serves a machine root from its own session without asking the local roots", async () => {
-    assert.deepEqual((await world.answer({ op: "stat", session, root, rel: "a.md" })).body, { ok: true, kind: "file", size: 11, mtimeMs: 1700000000000 });
+    assert.deepEqual((await world.answer({ op: "stat", session, root, rel: "a.md" })).body, { ok: true, kind: "file", size: 11, mtimeMs: 1700000000000, readOnly: false });
     assert.equal(world.link.runs, 1);
     assert.deepEqual(world.resolved, []);
   });

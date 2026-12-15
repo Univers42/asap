@@ -85,6 +85,9 @@ async function replaceFile(machine, { real, node, bytes, expect }) {
   if (node.kind !== "file") throw fsFail("Unsupported");
   if (typeof expect !== "string") throw fsFail("Conflict");
   if (node.uid !== machine.uid) throw refused("ReadOnly", "not-yours");
+  // Caveat: SFTP gives mode and uid, not the user's groups or ACLs, so this is the owner bit only
+  // (VS Code's own rule); the server still has the last word on the rename.
+  if (typeof node.mode === "number" && (node.mode & 0o200) === 0) throw fsFail("PermissionDenied");
   if (!(await client.advertised("posix-rename"))) throw refused("Unsupported", "no-atomic-replace");
   const dir = posix.dirname(real);
   await checkChain(machine, dir);

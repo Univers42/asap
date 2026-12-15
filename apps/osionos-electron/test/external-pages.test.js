@@ -127,12 +127,52 @@ describe("an external page whose body a save would change is read-only (ADR 0100
     assert.equal(open().get(derivedId("w1", "bullets.omd")).fileReadOnly, "lossy_file");
   });
 
-  it("LF43 an ASAP workspace (not external) never marks a page read-only", () => {
+  it("LF43 an ASAP workspace (not external) never marks a page lossy_file", () => {
     const root = tempDir("asap-own-");
     fs.writeFileSync(path.join(root, "lossy.omd"), LOSSY);
     const store = openWorkspace({ root, workspaceId: "w1", ownerId: "u1", codec, trash: async () => {} });
-    assert.equal("fileReadOnly" in store.list()[0], false);
-    assert.equal("fileReadOnly" in store.get(store.list()[0]._id), false);
+    assert.equal(store.list()[0].fileReadOnly, null);
+    assert.equal(store.get(store.list()[0]._id).fileReadOnly, null);
+  });
+
+  it("0o444 external and lossy files report os_read_only vs lossy_file and refuse PATCH", (t) => {
+    if (process.platform === "win32" || process.getuid?.() === 0) return t.skip("chmod 0o444 does not block writes");
+    const { root, open, put } = rig();
+    put("locked.omd", EDITABLE);
+    put("lossy-locked.omd", LOSSY);
+    fs.chmodSync(path.join(root, "locked.omd"), 0o444);
+    fs.chmodSync(path.join(root, "lossy-locked.omd"), 0o444);
+    const store = open();
+    const lockedId = derivedId("w1", "locked.omd");
+    const lossyId = derivedId("w1", "lossy-locked.omd");
+    assert.equal(store.list().find((r) => r._id === lockedId).fileReadOnly, "os_read_only");
+    assert.equal(store.get(lockedId).fileReadOnly, "os_read_only");
+    assert.equal(store.list().find((r) => r._id === lossyId).fileReadOnly, "lossy_file");
+    assert.equal(store.get(lossyId).fileReadOnly, "lossy_file");
+    const before = tree(root);
+    assert.throws(() => store.patch(lockedId, { content: [] }), refusal({ error: "os_read_only" }));
+    assert.throws(() => store.patch(lockedId, { title: "Renamed" }), refusal({ error: "os_read_only" }));
+    assert.throws(() => store.patch(lossyId, { content: [] }), refusal({ error: "lossy_file" }));
+    assert.equal(tree(root), before);
+  });
+
+  it("0o444 own-workspace page reports os_read_only, refuses PATCH, and clears after chmod 0o644", (t) => {
+    if (process.platform === "win32" || process.getuid?.() === 0) return t.skip("chmod 0o444 does not block writes");
+    const root = tempDir("asap-own-ro-");
+    const file = path.join(root, "own.omd");
+    fs.writeFileSync(file, "---\nid: \"p1\"\ntitle: \"Own\"\n---\n\nbody\n");
+    fs.chmodSync(file, 0o444);
+    const store = openWorkspace({ root, workspaceId: "w1", ownerId: "u1", codec, trash: async () => {} });
+    assert.equal(store.list()[0].fileReadOnly, "os_read_only");
+    assert.equal(store.get("p1").fileReadOnly, "os_read_only");
+    const before = tree(root);
+    assert.throws(() => store.patch("p1", { content: [] }), refusal({ error: "os_read_only" }));
+    assert.throws(() => store.patch("p1", { title: "Renamed" }), refusal({ error: "os_read_only" }));
+    assert.equal(tree(root), before);
+    fs.chmodSync(file, 0o644);
+    assert.equal(store.get("p1").fileReadOnly, null);
+    assert.equal(store.list()[0].fileReadOnly, null);
+    assert.equal(store.patch("p1", { title: "Renamed" }).ok, true);
   });
 });
 
