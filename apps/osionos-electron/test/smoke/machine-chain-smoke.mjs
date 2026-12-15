@@ -4,7 +4,10 @@
 // whether the file landed or the shared-path sentence came back. The caller prepares the folders and
 // their modes on the machine and removes them after; this script only presses what a person presses.
 // usage: SMOKE_CDP_PORT=<port> node machine-chain-smoke.mjs <label> <user> <host> <ssh port> <home-relative
-//   folder> <row>=<sub|.>:<lands|refused>... --box-yes CMD --box-no CMD
+//   folder> <row>=<sub|.>:<lands|refused|private-no|private-yes>... --box-yes CMD --box-no CMD [--box-ok CMD]
+// private-no / private-yes (ADR 0116 B, rows a7/a8/b3): the create is refused, then the notice's
+// "Make private…" is pressed and main's box answered Cancel or Make private; the caller reads the
+// folder's mode on the machine afterwards. --box-ok answers main's "Cannot make … private" box.
 // Caveat: "lands" is read from the tree listing the new file within 12 s and "refused" from the
 // explorer's notice sentence; a slow machine reads FAIL, never PASS. Rows run in the given order.
 import { exec } from "node:child_process";
@@ -20,11 +23,12 @@ const argv = process.argv.slice(2);
 const flag = (name) => { const at = argv.indexOf(name); return at < 0 ? null : argv.splice(at, 2)[1]; };
 const yes = flag("--box-yes");
 const no = flag("--box-no");
+const ok = flag("--box-ok") ?? yes;
 const [label, user, host, sshPort, folder, ...specs] = argv;
 const SHARED = /can be changed by other accounts on that machine/;
 const rows = `[...document.querySelectorAll("[role=treeitem]")].map((n) => n.getAttribute("aria-label"))`;
-if (!yes || !no || !folder || !specs.length || specs.some((s) => !/^[\w-]+=[^:]+:(lands|refused)$/.test(s))) {
-  console.error("usage: node machine-chain-smoke.mjs <label> <user> <host> <port> <folder> <row>=<sub|.>:<lands|refused>... --box-yes CMD --box-no CMD");
+if (!yes || !no || !folder || !specs.length || specs.some((s) => !/^[\w-]+=[^:]+:(lands|refused|private-no|private-yes)$/.test(s))) {
+  console.error("usage: node machine-chain-smoke.mjs <label> <user> <host> <port> <folder> <row>=<sub|.>:<lands|refused|private-no|private-yes>... --box-yes CMD --box-no CMD [--box-ok CMD]");
   process.exit(2);
 }
 
@@ -38,7 +42,7 @@ const box = {
   async pace() {},
   quiet: () => true,
   async answer(keys) {
-    const command = keys === YES_SECOND ? yes : keys === CANCEL ? no : null;
+    const command = keys === YES_SECOND ? yes : keys === CANCEL ? no : keys === "ok" ? ok : null;
     if (!command) return { answered: false };
     try { await run(command, { timeout: 15_000 }); return { answered: true }; } catch { return { answered: false }; }
   },
@@ -83,6 +87,24 @@ async function createIn(ctx, tree, iframe, sub, name) {
   return seen ?? "neither within 12 s";
 }
 
+// After a refused create: "Make private…" in the notice, main's box answered, then what the tree shows.
+async function makePrivateIn(ctx, tree, iframe, name, accept) {
+  const { fr } = ctx;
+  if (!(await until(() => fr.evaluate(tree, `Boolean(${button("Make private…")})`), Boolean, 5000))) return "no Make private… button";
+  await fr.press(tree, iframe, button("Make private…"));
+  const asked = await box.answer(accept ? YES_SECOND : CANCEL);
+  // A repair main cannot do opens its OK box instead of the question.
+  if (!asked.answered && accept) info("cannot-repair-box", JSON.stringify(await box.answer("ok")));
+  const seen = await until(async () => {
+    const [listed, body] = await Promise.all([fr.evaluate(tree, rows), fr.evaluate(tree, "document.body.innerText")]);
+    if (listed?.includes(name)) return "private";
+    return accept ? null : SHARED.test(body ?? "") ? "kept" : null;
+  }, Boolean, accept ? 15_000 : 4000);
+  if (seen) return seen;
+  const notice = await fr.evaluate(tree, `[...document.querySelectorAll('[role="alert"], [role="status"]')].map((n) => n.innerText.trim()).filter(Boolean).join(" | ").slice(0, 200)`);
+  return `not landed: ${notice || "no notice"}`;
+}
+
 const c = cdp((await pageTarget()).webSocketDebuggerUrl);
 await c.ready;
 for (const domain of ["Runtime", "Log", "Network", "Page"]) await c.send(`${domain}.enable`);
@@ -99,11 +121,15 @@ try {
   say("folder-shown", Boolean(tree), tree ? `~/${folder}` : shown.problem);
   for (const spec of tree ? specs : []) {
     const [, row, sub, want] = /^([\w-]+)=([^:]+):(\w+)$/.exec(spec);
-    const got = await createIn(ctx, tree, machineIframe(added.id), sub, `chain-${row}.txt`);
-    say(row, got === want, `${sub === "." ? "the folder itself" : sub}: want ${want}, got ${got}`);
+    const name = `chain-${row}.txt`;
+    const created = await createIn(ctx, tree, machineIframe(added.id), sub, name);
+    const repairs = want.startsWith("private-");
+    const got = repairs && created === "refused" ? await makePrivateIn(ctx, tree, machineIframe(added.id), name, want === "private-yes") : created;
+    const expected = { "private-no": "kept", "private-yes": "private" }[want] ?? want;
+    say(row, got === expected, `${sub === "." ? "the folder itself" : sub}: want ${expected}, got ${got}`);
     // A file that landed opens in a tab, and that tab takes focus from the next row's name input.
     // Caveat: a fixed 1.5 s; a tab slower to open than that still eats the next input (reads FAIL).
-    if (got === "lands") await new Promise((resolve) => setTimeout(resolve, 1500));
+    if (got === "lands" || got === "private") await new Promise((resolve) => setTimeout(resolve, 1500));
   }
 } catch (error) {
   say("driver", false, `threw: ${String(error?.stack ?? error).split("\n").slice(0, 2).join(" ")}`);
