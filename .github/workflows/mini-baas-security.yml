@@ -248,7 +248,7 @@ jobs:
 
       - name: TruffleHog OSS
 
-        uses: trufflesecurity/trufflehog@188766766fd81cde66e5500b0db0379235637134 # main at 2026-11-04
+        uses: trufflesecurity/trufflehog@3bb6ee84a8fda40a3d28fef276d91059cf6bf388 # main at 2026-11-04
 
         with:
           path: ./
