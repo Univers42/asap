@@ -1,9 +1,9 @@
 // The files edition's terminal (ADR 0097): a view on app://terminal, with its own preload, laid
 // over the main window's panel. The app's page holds no shell; through three guarded channels it
 // can only say where the panel is (or that it is hidden), ask for the view to be shown, and give
-// it the app's code theme. main.js registers those channels and the view's clipboard read, so this
-// file listens to no IPC; it sends the view terminal:open, carrying a cwd ticket (ADR 0109 WB13),
-// and terminal:theme.
+// it the app's code theme. main.js registers those channels, the view's clipboard read and its
+// menu, so this file listens to no IPC; it sends the view terminal:open, carrying a cwd ticket
+// (ADR 0109 WB13), and terminal:theme.
 const path = require("node:path");
 const { senderAllowed } = require("./desktop-guards");
 const { viewBounds } = require("./desktop-view-bounds");
@@ -162,9 +162,20 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
     return typeof text === "string" ? text : "";
   }
 
+  // The view's right-click (terminalMenu.mjs) pops in main so it is not clipped to the view. Only the
+  // shown view's own top frame asks; the popup checks the fields against main's own label table.
+  let menus = null;
+  function popMenu(event, fields, makePop) {
+    const wc = view && !view.webContents.isDestroyed() ? view.webContents : null;
+    if (!wc || !visible || !senderAllowed(event, wc, "terminal")) return Promise.resolve({ error: "Unsupported" });
+    menus ??= makePop();
+    return menus.then((pop) => pop(fields));
+  }
+
   return {
     open,
     readClipboard,
+    popMenu,
     contents: () => (view && !view.webContents.isDestroyed() ? view.webContents : null),
     // allowed(event) is the C12 sender check: the main window's top frame on the app's own page.
     placeFromApp: (event, rect) => { if (allowed(event)) place(rect); },

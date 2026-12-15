@@ -87,9 +87,9 @@ describe("the files edition's terminal view", () => {
     assert.equal(s.terminal.placeFromApp({ ...event(s.app), reply: () => assert.fail("no reply") }, RECT), undefined);
     assert.deepEqual(s.view().bounds, { x: 0, y: 500, width: 1280, height: 300 });
     const main = source("main.js");
-    assert.deepEqual(main.match(/ipcMain\.(?:on|handle)\("terminal[^"]*"/g), ['ipcMain.on("terminal:place"', 'ipcMain.on("terminal:show"', 'ipcMain.on("terminal:theme"', 'ipcMain.handle("terminal:clipboard-read"']);
+    assert.deepEqual(main.match(/ipcMain\.(?:on|handle)\("terminal[^"]*"/g), ['ipcMain.on("terminal:place"', 'ipcMain.on("terminal:show"', 'ipcMain.on("terminal:theme"', 'ipcMain.handle("terminal:clipboard-read"', 'ipcMain.handle("terminal:menu"']);
     assert.doesNotMatch(source("desktop-terminal-view.js"), /ipcMain/);
-    assert.doesNotMatch(source("terminal-preload.js"), /invoke\("(?!pty:create"|terminal:clipboard-read"\))/);
+    assert.doesNotMatch(source("terminal-preload.js"), /invoke\("(?!pty:create"|terminal:clipboard-read"\)|terminal:menu", fields\))/);
   });
 
   it("TP5: bounds become integer DIP inside the content area, or a hide", () => {

@@ -146,14 +146,14 @@ const ptyBroker = PTY_ENABLED || TERMINAL_VIEW ? createPtyBroker({
   senderAllowed: TERMINAL_VIEW ? (event, contents) => senderAllowed(event, contents, "terminal") : senderAllowed,
   mainContents: TERMINAL_VIEW ? terminalView.contents : () => mainWindow && mainWindow.webContents,
   startHost: startPtyHost,
-  randomId: () => crypto.randomUUID(),
-  createChannel: () => new MessageChannelMain(),
+  randomId: () => crypto.randomUUID(), createChannel: () => new MessageChannelMain(),
 }) : null;
 if (terminalView) {
   ipcMain.on("terminal:place", terminalView.placeFromApp);
   ipcMain.on("terminal:show", terminalView.showFromApp);
   ipcMain.on("terminal:theme", terminalView.themeFromApp);
   ipcMain.handle("terminal:clipboard-read", (event) => terminalView.readClipboard(event, () => clipboard.readText()));
+  ipcMain.handle("terminal:menu", (event, fields) => terminalView.popMenu(event, fields, () => import("./native/terminalMenu.mjs").then((m) => m.createTerminalMenu({ Menu, window: () => mainWindow }))));
 }
 const webTab = startWebTab({ edition: EDITION, remote: Boolean(PROFILE.origin), noSandbox: app.commandLine.hasSwitch("no-sandbox"), ipcMain, allowed: appTopFrame, mainWindow: () => mainWindow, session, shell, app, historyDir: path.join(app.getPath("userData"), "browsing-history"), profile: PROFILE.name });
 function startPtyHost() {

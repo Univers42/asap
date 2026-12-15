@@ -26,37 +26,52 @@ export const MENU_HELD = Object.freeze({
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const keysAre = (value, keys) => Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
-const isItem = (value) => isObject(value) && keysAre(value, ["id", "disabled"]) && ROWS.has(value.id) && typeof value.disabled === "boolean";
-const isHeld = (value) => value === null || (typeof value === "string" && Object.hasOwn(MENU_HELD, value));
 
-/** `{ items, held }` as the wire sent it, or null: known ids, each once, and a known reason or none. */
-export function readMenuFields(fields) {
-  if (!isObject(fields) || !keysAre(fields, ["items", "held"]) || !isHeld(fields.held)) return null;
-  const { items } = fields;
-  if (!Array.isArray(items) || items.length === 0 || items.length > ROWS.size || !items.every(isItem)) return null;
-  if (new Set(items.map((entry) => entry.id)).size !== items.length) return null;
-  return { items: items.map(({ id, disabled }) => ({ id, disabled })), held: fields.held };
+/**
+ * A reader for one table: `{ items, held }` as the wire sent it, or null. Known ids, each once, and a
+ * reason from `heldTable` or none.
+ */
+export function fieldsReader(rows, heldTable = {}) {
+  const isItem = (value) => isObject(value) && keysAre(value, ["id", "disabled"]) && rows.has(value.id) && typeof value.disabled === "boolean";
+  const isHeld = (value) => value === null || (typeof value === "string" && Object.hasOwn(heldTable, value));
+  return (fields) => {
+    if (!isObject(fields) || !keysAre(fields, ["items", "held"]) || !isHeld(fields.held)) return null;
+    const { items } = fields;
+    if (!Array.isArray(items) || items.length === 0 || items.length > rows.size || !items.every(isItem)) return null;
+    if (new Set(items.map((entry) => entry.id)).size !== items.length) return null;
+    return { items: items.map(({ id, disabled }) => ({ id, disabled })), held: fields.held };
+  };
 }
 
-const labelOf = (id, platform) => ROWS.get(id)[0] ?? REVEAL[platform] ?? "Open Containing Folder";
+export const readMenuFields = fieldsReader(ROWS, MENU_HELD);
 
-/** Electron's template: a line between groups, and the reason last when something waits on it. */
-export function menuTemplate({ items, held }, platform, choose) {
-  const template = [];
-  items.forEach(({ id, disabled }, index) => {
-    if (index > 0 && ROWS.get(items[index - 1].id)[1] !== ROWS.get(id)[1]) template.push({ type: "separator" });
-    template.push(disabled ? { label: labelOf(id, platform), enabled: false } : { label: labelOf(id, platform), enabled: true, click: () => choose(id) });
-  });
-  if (held !== null && items.some((entry) => entry.disabled)) template.push({ type: "separator" }, { label: MENU_HELD[held], enabled: false });
-  return template;
+/**
+ * A template builder for one table of id -> [label, group, accelerator?]: a line between groups, and the
+ * held reason last when something waits on it. An accelerator is only shown, never registered.
+ */
+export function templateFrom(rows, labelOf = (id) => rows.get(id)[0], heldTable = {}) {
+  return ({ items, held }, platform, choose) => {
+    const template = [];
+    items.forEach(({ id, disabled }, index) => {
+      if (index > 0 && rows.get(items[index - 1].id)[1] !== rows.get(id)[1]) template.push({ type: "separator" });
+      const row = { label: labelOf(id, platform), enabled: !disabled };
+      const accelerator = rows.get(id)[2]?.[platform === "darwin" ? 1 : 0];
+      if (accelerator) Object.assign(row, { accelerator, registerAccelerator: false });
+      template.push(disabled ? row : { ...row, click: () => choose(id) });
+    });
+    if (held !== null && items.some((entry) => entry.disabled)) template.push({ type: "separator" }, { label: heldTable[held], enabled: false });
+    return template;
+  };
 }
+
+export const menuTemplate = templateFrom(ROWS, (id, platform) => ROWS.get(id)[0] ?? REVEAL[platform] ?? "Open Containing Folder", MENU_HELD);
 
 /**
  * `(fields) => Promise<answer>`: one menu at a time over `window()`, only while it is focused.
  * The answer is the wire's: `{ ok, chosen: id | null }`, or Unsupported when nothing could pop, so
  * the frame draws its own menu instead of losing the right-click.
  */
-export function createMenuPopup({ Menu, window, platform = process.platform, closeDelayMs = 100 }) {
+export function createMenuPopup({ Menu, window, platform = process.platform, closeDelayMs = 100, template = menuTemplate }) {
   let open = null;
   return (fields) => new Promise((resolve) => {
     const win = window();
@@ -69,7 +84,7 @@ export function createMenuPopup({ Menu, window, platform = process.platform, clo
       if (open && open.settle === settle) open = null;
       resolve({ ok: true, chosen: id });
     };
-    const menu = Menu.buildFromTemplate(menuTemplate(fields, platform, settle));
+    const menu = Menu.buildFromTemplate(template(fields, platform, settle));
     open = { settle, close: () => { menu.closePopup(win); settle(null); } };
     // Caveat: on some platforms the close callback runs before the chosen item's click; the null waits
     // closeDelayMs for a click. A click later than that (a stalled main) is lost and reads as Escape.
