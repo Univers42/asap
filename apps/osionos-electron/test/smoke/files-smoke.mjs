@@ -22,6 +22,7 @@ import { stepsDisk } from "./files-steps-disk.mjs";
 import { stepsPerms } from "./files-steps-perms.mjs";
 import { stepsProblems } from "./files-steps-problems.mjs";
 import { stepsScm } from "./files-steps-scm.mjs";
+import { stepsRun } from "./files-steps-run.mjs";
 
 const OUT = process.env.SMOKE_OUT || "/out";
 const TITLE = "Smoke page";
@@ -136,6 +137,7 @@ if (process.env.SMOKE_DISK === "1") {
   const info = (name, detail) => verdicts.push(`INFO ${name} — ${detail}`);
   const ctx = { p, c, fr, box: boxes(), say, info };
   ctx.box.settle();
+  try { await stepsRun(ctx); } catch (error) { say("run-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
   try { await stepsDisk(ctx); } catch (error) { say("disk-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
   try { await stepsPerms({ ...ctx, say: permissionResult }); } catch (error) { say("perms-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
   try { await stepsArm(p); } catch (error) { say("arm-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }

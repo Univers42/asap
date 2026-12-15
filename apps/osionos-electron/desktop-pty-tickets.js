@@ -24,10 +24,11 @@ function createPtyTickets({ now = Date.now } = {}) {
     for (const [id, ticket] of live) if (ticket.expires <= now()) live.delete(id);
   };
 
-  function mint({ windowId, viewId, cwdReal }) {
+  // input is a Run Task line main already confirmed (WB40); the view never sees it.
+  function mint({ windowId, viewId, cwdReal, input }) {
     sweep();
     const id = randomBytes(16).toString("hex");
-    live.set(id, { windowId, viewId, cwdReal, expires: now() + TICKET_LIFETIME_MS });
+    live.set(id, { windowId, viewId, cwdReal, input, expires: now() + TICKET_LIFETIME_MS });
     return id;
   }
 
@@ -38,7 +39,8 @@ function createPtyTickets({ now = Date.now } = {}) {
     const ticket = typeof id === "string" ? live.get(id) : undefined;
     if (ticket) live.delete(id);
     if (!ticket || ticket.expires <= now() || ticket.viewId !== viewId) return null;
-    return (await isSameDirectory(ticket.cwdReal)) ? { cwd: ticket.cwdReal } : null;
+    if (!(await isSameDirectory(ticket.cwdReal))) return null;
+    return typeof ticket.input === "string" ? { cwd: ticket.cwdReal, input: ticket.input } : { cwd: ticket.cwdReal };
   }
 
   return { mint, take, size: () => live.size };

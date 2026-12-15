@@ -25,6 +25,7 @@ import { refusalOf } from "./hostFsWhy.mjs";
 import { ACTION_OPS, createHostActions } from "./hostFsActions.mjs";
 import { createDownloads } from "./hostFsDownload.mjs";
 import { GIT_OPS } from "./hostFsGit.mjs";
+import { TASK_OPS } from "./hostFsTasks.mjs";
 import { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 export { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
@@ -58,6 +59,8 @@ export function createFsSessions({
   chooseSave = null,
   // Source Control (ADR 0109 U3): `({ rootOf, editable, inOneBox, platform }) => ops`; null: Unsupported.
   git = null,
+  // Run panel (ADR 0109 U4): `({ rootOf, inOneBox }) => ops`; null: Unsupported.
+  tasks = null,
   // FP19: main's own focus state, fail-closed; main's row menu, `(fields) => answer` (hostMenu; null: Unsupported).
   windowFocus = () => ({ focused: false, sinceFocusMs: null }), menu = null,
 }) {
@@ -164,6 +167,7 @@ export function createFsSessions({
 
   const actions = createHostActions({ rootOf, ...host });
   const gitOps = git?.({ rootOf, editable, inOneBox, platform }) ?? null;
+  const taskOps = tasks?.({ rootOf, inOneBox }) ?? null;
 
   const PERFORM = {
     // LF49: every structural write on a Windows folder answers ReadOnly, so the menu offers none.
@@ -271,6 +275,7 @@ export function createFsSessions({
     if (request.op === "downloadCopy") return download(session, request);
     // Outside the session queue: git has its own deadline and per-root queue (WB32).
     if (GIT_OPS.has(request.op)) return gitOps ? gitOps.call(request) : { error: "Unsupported" };
+    if (TASK_OPS.has(request.op)) return taskOps ? taskOps.call(request) : { error: "Unsupported" };
     if (ACTION_OPS.has(request.op)) return enqueue(session, () => actions[request.op](request));
     if (CONNECTOR_ONLY.has(request.op) || !Object.hasOwn(PERFORM, request.op)) return { error: "Unsupported" };
     return enqueue(session, () => PERFORM[request.op](session, request));

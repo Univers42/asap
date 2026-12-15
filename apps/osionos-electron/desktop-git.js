@@ -66,4 +66,4 @@ async function gitSide({ load, userDataDir, home, flags, confirmCommit, platform
   };
 }
 
-module.exports = { wantsGit, commitBox, gitSide };
+module.exports = { configOf, flagOf, wantsGit, commitBox, gitSide };

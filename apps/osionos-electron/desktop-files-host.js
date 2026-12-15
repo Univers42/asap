@@ -6,8 +6,7 @@
 // the two boxes that guard a save (ADR 0099, LF32, LF37): main draws them over its own window, the
 // button a stray Return or Escape presses changes nothing, and the folder's path is shown by main
 // and never sent to a page. A delete is asked the same way and reaches only the Trash handed in
-// (LF56, LF57). `windowFocus` reports whether the app window is focused and since when (FP19), and
-// `Menu` (null: the frame draws its own) is how main pops a row menu over the whole window.
+// (LF56, LF57). `windowFocus` is main's focus state (FP19); `Menu` (null: frame-drawn) pops row menus.
 const path = require("node:path");
 const { readFileSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
@@ -17,6 +16,7 @@ const { askOwner } = require("./desktop-confirms");
 const { transferBox } = require("./desktop-transfer-box");
 const { showHidden } = require("./desktop-mounts");
 const { commitBox, gitSide } = require("./desktop-git");
+const { wantsTasks, tasksSide } = require("./desktop-tasks");
 
 const FRAME_HEADER = "x-asap-frame";
 const FILES_API = "app://files/api/fs";
@@ -225,13 +225,12 @@ function createWindowFocus(live, now = Date.now) {
 // shell.trashItem; null leaves every delete answering no-trash (LF56). host is main's
 // { copyText, reveal, openTerminal } (ADR 0109); null answers every host action Unsupported.
 // gitFlags is wantsGit's { read, write } (ADR 0109 U3, WB36); null answers every git op Unsupported.
-async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, inOneBox = null, trash = null, host = null, gitFlags = null, session, webFrameMain, dialog, window, Menu = null, now = Date.now, log = console.error }) {
+async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, inOneBox = null, trash = null, host = null, gitFlags = null, tasksOn = false, session, webFrameMain, dialog, window, Menu = null, now = Date.now, log = console.error }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const { openHostRoots } = await load("hostRoots.mjs");
   const { createFsSessions } = await load("hostFsSessions.mjs");
   const { createFsApi } = await load("hostFsApi.mjs");
   const { openJournal } = await load("transferJournal.mjs");
-  const { createMenuPopup } = await load("hostMenu.mjs");
   // MW29: what a crash left mid-paste is cleaned before any new paste can start.
   const journal = await openJournal({ file: path.join(userDataDir, "files-edition", "transfers.journal") });
   const recovered = await journal.recover();
@@ -266,6 +265,7 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
     },
   });
   const scm = gitFlags ? await gitSide({ load, userDataDir, home, flags: gitFlags, confirmCommit: (box) => askOver(dialog, live(), commitBox(box)), log }) : null;
+  const tasks = host && host.startTask ? await tasksSide({ load, enabled: tasksOn, dialog, live, startTask: host.startTask }) : null;
   roots = openHostRoots({ userData: userDataDir, home, appPaths, asapDir, workspaceDirs, isTaken: side.isTaken });
   const sessions = createFsSessions({
     roots, chooseFolder, chooseSave, workspaces, machines: side.machines, inOneBox,
@@ -276,9 +276,9 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
     confirmDelete: (entry) => askOver(dialog, live(), deleteBox(entry)),
     confirmTransfer: (box) => askOver(dialog, live(), transferBox(box)),
     journal,
-    trash, host, git: scm && scm.git,
+    trash, host, git: scm && scm.git, tasks,
     isFocused: () => Boolean(live() && live().isFocused()),
-    windowFocus: focus.read, menu: Menu ? createMenuPopup({ Menu, window: live }) : null,
+    windowFocus: focus.read, menu: Menu ? (await load("hostMenu.mjs")).createMenuPopup({ Menu, window: live }) : null,
     isLive: (key) => frameOf(key) !== null,
   });
   const api = createFsApi({ sessions, frameOf: (request) => frameOf(request.headers.get(FRAME_HEADER)), log });
@@ -300,4 +300,4 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   };
 }
 
-module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, writableBox, editsBox, machineEditsBox, machinePrivateBox, machineCannotRepairBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, folderPicker, createWindowFocus, startFilesHost };
+module.exports = { FRAME_HEADER, wantsLocalFolders, wantsTasks, stampFrame, filesFrameKey, askOver, writableBox, editsBox, machineEditsBox, machinePrivateBox, machineCannotRepairBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, folderPicker, createWindowFocus, startFilesHost };

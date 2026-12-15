@@ -6,6 +6,7 @@ import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeProblemFiles } from "./files-problems-fixture.mjs";
 import { writeRepo } from "./files-scm-fixture.mjs";
+import { writeBuild } from "./files-run-fixture.mjs";
 
 const HOME = process.env.HOME;
 export const DISK_ROOT = join(HOME ?? "/tmp/home", "Local");
@@ -38,7 +39,7 @@ function write() {
   mkdirSync(store, { recursive: true, mode: 0o700 });
   const root = { id: "5a0c1e7d2b3f4a69", realpath: DISK_ROOT, appOrigin: "app://files", addedAt: Date.now() };
   const other = { id: "7b1d2e8f3c4a5b60", realpath: OTHER_ROOT, appOrigin: "app://files", addedAt: Date.now(), allowEdits: true };
-  writeFileSync(join(store, "folders.json"), `${JSON.stringify({ roots: [root, other, writeRepo()] }, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(join(store, "folders.json"), `${JSON.stringify({ roots: [root, other, writeRepo(), writeBuild()] }, null, 2)}\n`, { mode: 0o600 });
   if (process.platform === "win32") return;
   const file = join(DISK_ROOT, DISK.osLocked);
   const dir = join(DISK_ROOT, DISK.osLockedDir);

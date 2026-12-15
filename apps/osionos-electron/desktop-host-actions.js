@@ -5,13 +5,21 @@
 // file (ADR 0113 BF13-cap3); previewSource mints a token that reads a machine page's assets on demand (BF31);
 // without them the files op answers no-web-tab.
 
-function hostActionsFor({ clipboard, shell, terminalView, tickets, windowId, preview, previewBuffer, previewSource }) {
+// startTask (WB40 WB43) opens a new tab whose ticket carries the confirmed line: "full" when the
+// view already holds maxPerWindow shells, "refused" when there is no view or it would not open.
+function hostActionsFor({ clipboard, shell, terminalView, tickets, windowId, preview, previewBuffer, previewSource, hasRoom = () => true }) {
   return {
     copyText: (text) => clipboard.writeText(text),
     reveal: (real) => shell.showItemInFolder(real),
     openTerminal: async (dir) => {
       if (!terminalView || !tickets) return false;
       return terminalView.open((viewId) => tickets.mint({ windowId: windowId(), viewId, cwdReal: dir }));
+    },
+    startTask: async (dir, line) => {
+      if (!terminalView || !tickets) return "refused";
+      if (!hasRoom(terminalView.contents ? terminalView.contents() : null)) return "full";
+      const opened = await terminalView.open((viewId) => tickets.mint({ windowId: windowId(), viewId, cwdReal: dir, input: line }));
+      return opened ? "opened" : "refused";
     },
     preview: typeof preview === "function" ? preview : null,
     previewBuffer: typeof previewBuffer === "function" ? previewBuffer : null,
