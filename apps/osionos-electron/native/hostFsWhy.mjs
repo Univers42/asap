@@ -34,6 +34,10 @@ const LOCAL_WHY = Object.freeze({
   "git-identity": "PermissionDenied",
   "read-only": "ReadOnly",
   "git-off": "Unsupported",
+  // Run panel (ADR 0109 U4, WB37 WB41): the list changed since it was shown, Windows, a side turned off.
+  "task-changed": "Unsupported",
+  platform: "Unsupported",
+  "tasks-off": "Unsupported",
 });
 
 /** The refusal for `why`, with the code the contract pairs it with; an unknown why is a bug here. */
