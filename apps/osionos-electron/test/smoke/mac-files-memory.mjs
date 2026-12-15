@@ -18,9 +18,9 @@ import { TS_FILES, writeProblemFiles } from "./files-problems-fixture.mjs";
 import { openFile } from "./files-problems-probe.mjs";
 import { countAndReveal, tenTabs, treeAndOneTs } from "./files-steps-problems.mjs";
 import { stepsUnparkSpeed, writeLongTs } from "./files-steps-unpark-speed.mjs";
+import { KEYS, measuresOf, stats } from "./memory-medians.mjs";
 
 const SPREAD_MIB = 40;
-const KEYS = ["B0", "B1", "B10", "dTS1", "d10", "X", "parked"];
 
 function fixture(userData) {
   if (!userData?.includes(".asap-test") || !process.env.HOME?.includes(".asap-test")) throw new Error("refusing: the data dir and HOME must both be under ~/.asap-test");
@@ -79,25 +79,14 @@ async function drive(mode) {
   process.exit(verdicts.some((v) => v.startsWith("FAIL")) ? 1 : 0);
 }
 
-const median = (values) => {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-};
-
 // One row per run that printed its measures line, then the median and spread of each value (WB59).
 function medians(logs) {
-  const runs = logs.map((log) => {
-    const line = readFileSync(log, "utf8").split("\n").find((l) => l.includes("wb60-memory-measures"));
-    return line && Object.fromEntries(KEYS.map((k) => [k, Number(new RegExp(`\\b${k}=([\\d.]+)`).exec(line)?.[1])]));
-  });
+  const runs = logs.map((log) => measuresOf(readFileSync(log, "utf8").split("\n").find((l) => l.includes("wb60-memory-measures"))));
   runs.forEach((run, n) => console.log(`${logs[n]}: ${run ? KEYS.map((k) => `${k}=${run[k]}`).join(" ") : "no measures line (not counted)"}`));
   const counted = runs.filter(Boolean);
   if (!counted.length) return process.exit(1);
-  for (const k of KEYS) {
-    const values = counted.map((run) => run[k]).filter(Number.isFinite);
-    const spread = Math.round((Math.max(...values) - Math.min(...values)) * 10) / 10;
-    console.log(`${k.padEnd(6)} median ${median(values)} spread ${spread}${k !== "parked" && spread > SPREAD_MIB ? ` > ${SPREAD_MIB}: run 2 more (WB59)` : ""} over ${values.length} runs`);
+  for (const [k, s] of Object.entries(stats(counted))) {
+    if (s) console.log(`${k.padEnd(6)} median ${s.median} spread ${s.spread}${k !== "parked" && s.spread > SPREAD_MIB ? ` > ${SPREAD_MIB}: run 2 more (WB59)` : ""} over ${s.n} runs`);
   }
 }
 

@@ -3,8 +3,9 @@
 // file with one error makes the status bar say 1, a click on that problem brings its tab back at its
 // line, the fixed text written to disk clears it, the workers come from app://files only and start
 // with the first file, a hidden TS tab parks its worker (files-steps-park.mjs), and the package's PSS
-// meets amendment 2's deltas: WB61 one TS tab over the tree, WB62 ten TS tabs over the tree and the
-// B10 ceiling, WB63 per parked frame; WB54 ten JSON tabs, WB52 once every tab is closed again.
+// meets amendment 2's deltas: WB61 one TS tab over the tree, WB62 ten TS tabs over the tree, WB63 per
+// parked frame; amendment 3's B10 ceilings: WB69 over develop's tree, WB70 the hard stop; WB54 ten
+// JSON tabs, WB52 once every tab is closed again.
 // Caveat: "first open" is timed from the press on the tree row to the editor drawn in the new frame,
 // and to the status bar's count, by polling every 250 ms (until()), on Linux under xvfb: it is not
 // the Mac's number and it is up to 250 ms late.
@@ -17,16 +18,13 @@ import { DISK_ROOT } from "./files-disk-fixture.mjs";
 import { BROKEN_JSON, BROKEN_LINE, BROKEN_TS, FIXED_TEXT, JSON_FILES, TS_FILES } from "./files-problems-fixture.mjs";
 import { activeTab, aliveIn, aliveInPanes, chip, collected, languageWorkers, openFile, paneFrames, problemRow, pss, settle, sleep, startedIn, watchWorkers, workers } from "./files-problems-probe.mjs";
 import { stepsPark } from "./files-steps-park.mjs";
+import { B10_HARD_STOP_MIB, MIN_PARKED, OVER_DEV_TREE_MIB, PER_PARKED_MIB, TEN_DELTA_MIB, TS1_DELTA_MIB } from "./memory-medians.mjs";
 
-// Amendment 2 (workbench ruling), PSS in MiB: WB61 ΔTS1 = B1 − B0, WB62 Δ10 = B10 − B0 and B10,
+// Amendment 2 (workbench ruling), PSS in MiB: WB61 ΔTS1 = B1 − B0, WB62 Δ10 = B10 − B0,
 // WB63 X = (B10 − B1) / parked frames over at least MIN_PARKED; WB54 ten JSON tabs; WB52 the
-// return to B0 once every tab is closed. B0 alone is INFO (WB60).
+// return to B0 once every tab is closed. B0 alone is INFO (WB60). Amendment 3: B10 ≤ develop's B0
+// + OVER_DEV_TREE_MIB (WB69, develop's B0 handed in by the paired driver) and ≤ B10_HARD_STOP_MIB (WB70).
 const B0_INFO_MIB = 720;
-const TS1_DELTA_MIB = 130;
-const TEN_DELTA_MIB = 200;
-const B10_MIB = 920;
-const PER_PARKED_MIB = 30;
-const MIN_PARKED = 3;
 const JSON_BUDGET_MIB = 850;
 const RETURN_MIB = 60;
 const PARK_AFTER_MS = 30_000;
@@ -106,7 +104,8 @@ export async function tenTabs(ctx) {
   say("wb21-ten-ts-tabs-open", tabs?.length === TS_FILES.length, `${tabs?.length} TS tabs, ${panes.length} pane frames live, ${parked} parked, ${alive} TS workers alive in them`);
   const delta = Math.round((b10 - b0) * 10) / 10;
   say("wb62-ten-ts-tabs-within-200-mib-of-the-tree", delta <= TEN_DELTA_MIB, `B10 ${b10} − B0 ${b0} = ${delta} MiB, budget ${TEN_DELTA_MIB}`);
-  say("wb62-ten-ts-tabs-within-920-mib", b10 <= B10_MIB, `${b10} MiB PSS, ceiling ${B10_MIB} (GC, 5 s settle)`);
+  wb69OverDevelopTree(ctx, b10);
+  say("wb70-ten-ts-tabs-within-1000-mib", b10 <= B10_HARD_STOP_MIB, `${b10} MiB PSS, hard stop ${B10_HARD_STOP_MIB} (GC, 5 s settle)`);
   const perParked = parked > 0 ? Math.round(((b10 - ctx.b1) / parked) * 10) / 10 : null;
   if (parked < MIN_PARKED) say("wb63-x-per-parked-frame-within-30-mib", false, `FAIL to measure: ${parked} parked frames (${panes.length} live), need ${MIN_PARKED}; raise the tab or pane count, never the budget`);
   else say("wb63-x-per-parked-frame-within-30-mib", perParked <= PER_PARKED_MIB, `(B10 ${b10} − B1 ${ctx.b1}) / ${parked} parked = ${perParked} MiB per parked frame, budget ${PER_PARKED_MIB}; ${panes.length} pane frames live`);
@@ -114,6 +113,18 @@ export async function tenTabs(ctx) {
 }
 
 // WB54: ten JSON tabs, then PSS 150 s after the last switch, once every JSON worker has idled out.
+// WB69 compares medians of one paired window, which one run cannot see: the paired driver hands in
+// develop's B0 median as FILES_DEV_B0_MIB, and judges the 5-run medians itself. Without it (a lone
+// run, the Mac) the line is INFO; a value that is not a number is a FAIL, never a guess.
+function wb69OverDevelopTree({ say, info }, b10) {
+  const given = process.env.FILES_DEV_B0_MIB ?? "";
+  const name = "wb69-ten-ts-tabs-within-200-mib-of-develops-tree";
+  if (given === "") return info(name, `not judged in this run: no FILES_DEV_B0_MIB from a paired driver (B10 ${b10} MiB)`);
+  const devB0 = Number(given);
+  if (!Number.isFinite(devB0) || devB0 <= 0) return say(name, false, `FILES_DEV_B0_MIB=${given} is not a MiB figure`);
+  say(name, b10 <= devB0 + OVER_DEV_TREE_MIB, `B10 ${b10} ≤ develop B0 ${devB0} + ${OVER_DEV_TREE_MIB} = ${Math.round((devB0 + OVER_DEV_TREE_MIB) * 10) / 10} MiB`);
+}
+
 async function tenJsonTabs(ctx) {
   const { say, info } = ctx;
   let last = Date.now();

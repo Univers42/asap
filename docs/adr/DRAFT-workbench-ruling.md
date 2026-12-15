@@ -42,9 +42,12 @@
 - **U2: PwC** (WB17–WB23).
   - One worker router, no network, and the 2307/2792 suppression carries a Caveat.
   - Memory: hidden code frames park their TS worker after 30 s. Gated as deltas inside one run, on the
-    median of 3 quiet runs (Amendment 2, WB58–WB68): one TS tab only ≤ tree + 130, ten TS tabs ≤ tree
-    + 200 and ≤ 920 MiB PSS, ≤ 30 per parked frame over ≥ 3. Tree-only B0 is INFO, held within
-    15 MiB of develop's by alternating runs; revert = drop the `typescript/register` import.
+    medians of 5 quiet runs paired with develop's in one window (Amendments 2 and 3, WB58–WB72): one
+    TS tab only ≤ tree + 130, ten TS tabs ≤ tree + 200 and ≤ develop's tree median + 200 (WB69), with a
+    hard stop at 1000 MiB PSS for any run (WB70), ≤ 30 per parked frame over ≥ 3. Tree-only B0 is INFO,
+    held within 15 MiB of develop's; develop's tree above 770 stops the batch until WB67 is resolved
+    (WB72). `test/smoke/memory-medians.mjs paired` judges the batch; revert = drop the
+    `typescript/register` import.
 - **U3 read: PwC** (WB24–WB32, WB35).
   - Absolute git paths only, never `/usr/bin/git` or `xcrun` on a Mac. CLT is detected with
     `xcode-select -p`. The floor is 2.32.
