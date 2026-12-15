@@ -22,7 +22,7 @@ const rowOf = (name) => `${treeRow(name)}?.querySelector("div")`;
 const MONACO_DEFAULTS = ["Go to Definition", "Peek", "Change All Occurrences", "Format Document", "Command Palette", "Cut", "Copy", "Paste"];
 
 // The enabled items of the open Monaco/VS Code menu in this document, through its shadow roots.
-const MENU_ITEMS = `(() => {
+export const MENU_ITEMS = `(() => {
   const found = [];
   const walk = (root) => {
     for (const node of root.querySelectorAll("*")) if (node.shadowRoot) walk(node.shadowRoot);
@@ -32,7 +32,7 @@ const MENU_ITEMS = `(() => {
   return found;
 })()`;
 const menuLabels = `${MENU_ITEMS}.map((n) => n.querySelector(".action-label")?.textContent.trim()).filter(Boolean)`;
-const menuEntry = (label) => `${MENU_ITEMS}.find((n) => n.querySelector(".action-label")?.textContent.trim() === ${JSON.stringify(label)})`;
+export const menuEntry = (label) => `${MENU_ITEMS}.find((n) => n.querySelector(".action-label")?.textContent.trim() === ${JSON.stringify(label)})`;
 const paneFrames = `[...document.querySelectorAll("iframe")].filter((f) => f.src.startsWith("app://files/") && !f.closest("aside") && !f.closest("section") && f.closest("[data-tab-visible]")).length`;
 const tabOf = (name) => `[...document.querySelectorAll("[data-tab-id]")].find((t) => t.getAttribute("title") === ${JSON.stringify(name)})`;
 const tabItem = (label) => `[...document.querySelectorAll('[aria-label="Tab actions"] [role=menuitem]')].find((n) => n.textContent.trim() === ${JSON.stringify(label)})`;

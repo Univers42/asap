@@ -5,7 +5,7 @@
 # Prerequisites: native/.generated/omdCodec.mjs (native/build-codec.mjs) and the image
 # osionos-electron-frontend:files (VITE_API_URL=app://osionos), and the folder view app://files
 # serves, as build.sh step 2c builds it (scripts/docker-run.sh build-editor in the app).
-# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh [files|files-db|rows|profile|machines]   (exit 1 if any check FAILs)
+# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh [files|files-db|rows|profile|machines|menus]   (exit 1 if any check FAILs)
 #   files (default): no backend, pages as .omd in ~/Documents/ASAP, the RAM budget.
 #   files-db: a Postgres sidecar attached through Ctrl+Shift+D (F14 D2/D3). Also needs the router:
 #     router-runtime/data-plane-router (build-router.sh) or SMOKE_ROUTER.
@@ -14,6 +14,8 @@
 #   machines: machines over SSH against private sshds beside the app (ruling machines-ssh, row S).
 #     Needs the router too (machines are served only with it); screenshots go to NATIVE_SMOKE_SHOTS
 #     (default $OUT/shots).
+#   menus: main's native right-click menus at the X pointer (no ASAP_FRAME_MENUS; the files and
+#     machines modes set it so their CDP presses keep the frames' own menus), and Monaco's Paste.
 set -euo pipefail
 EL="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="${NATIVE_SMOKE_WORK:-${TMPDIR:-/tmp}/asap-native-smoke}"
@@ -55,7 +57,7 @@ fi
 case "$MODE" in
 files)
   shots="${NATIVE_SMOKE_SHOTS:-$OUT/shots}" && mkdir -p "$shots"
-  set -- -v "$shots":/shots -e SMOKE_SHOTS=/shots -e SMOKE_DISK=1 -e SMOKE_SCRIPT=files-smoke.mjs -e ASAP_LOCAL_STORE=files -e ASAP_GIT_WRITE=1 ;;
+  set -- -v "$shots":/shots -e SMOKE_SHOTS=/shots -e SMOKE_DISK=1 -e SMOKE_SCRIPT=files-smoke.mjs -e ASAP_LOCAL_STORE=files -e ASAP_GIT_WRITE=1 -e ASAP_FRAME_MENUS=1 ;;
 files-db)
   install_router
   pg=asap-files-db-pg; pass="$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
@@ -71,8 +73,11 @@ profile) set -- -e SMOKE_SCRIPT=native-profile-smoke.mjs -e SMOKE_SERVE_PORT=809
 machines)
   install_router
   shots="${NATIVE_SMOKE_SHOTS:-$OUT/shots}" && mkdir -p "$shots"
-  set -- -v "$shots":/shots -e SMOKE_SHOTS=/shots -e SMOKE_SCRIPT=machines-smoke.mjs -e ASAP_LOCAL_STORE=files ;;
-*) echo "usage: $0 [files|files-db|rows|profile|machines]" >&2; exit 2 ;;
+  set -- -v "$shots":/shots -e SMOKE_SHOTS=/shots -e SMOKE_SCRIPT=machines-smoke.mjs -e ASAP_LOCAL_STORE=files -e ASAP_FRAME_MENUS=1 ;;
+menus)
+  shots="${NATIVE_SMOKE_SHOTS:-$OUT/shots}" && mkdir -p "$shots"
+  set -- -v "$shots":/shots -e SMOKE_SHOTS=/shots -e SMOKE_DISK=1 -e SMOKE_SCRIPT=menus-smoke.mjs -e ASAP_LOCAL_STORE=files ;;
+*) echo "usage: $0 [files|files-db|rows|profile|machines|menus]" >&2; exit 2 ;;
 esac
 # In the background so a TERM reaches the trap at once instead of after the container ends.
 # /support sits beside /smoke because machines-fixture.mjs loads ../support/sshd-fixture.js.

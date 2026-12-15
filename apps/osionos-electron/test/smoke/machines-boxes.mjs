@@ -13,17 +13,23 @@ import { sleep } from "./smoke-cdp.mjs";
 export const xdotool = (...args) => {
   try { return execFileSync("xdotool", args, { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
 };
-const visible = () => new Set(xdotool("search", "--onlyvisible", "--name", "").split("\n").filter(Boolean));
-const heightOf = (id) => Number(/Geometry: \d+x(\d+)/.exec(xdotool("getwindowgeometry", id))?.[1] ?? 0);
+export const visibleWindows = () => new Set(xdotool("search", "--onlyvisible", "--name", "").split("\n").filter(Boolean));
+// A window's place and size on the X screen, or null once it is gone.
+export function geometryOf(id) {
+  const out = xdotool("getwindowgeometry", id);
+  const at = /Position: (-?\d+),(-?\d+)/.exec(out); const size = /Geometry: (\d+)x(\d+)/.exec(out);
+  return at && size ? { x: Number(at[1]), y: Number(at[2]), w: Number(size[1]), h: Number(size[2]) } : null;
+}
+const heightOf = (id) => geometryOf(id)?.h ?? 0;
 const TOOLTIP_MAX_HEIGHT = 60;
 
 // Main refuses a box while one is up or after three in 10 s (hostFsBoxes.mjs createBoxLimiter).
 const BOX_SPACING_MS = 3600;
 
-const newWindows = (known) => [...visible()].filter((id) => !known.has(id) && heightOf(id) >= TOOLTIP_MAX_HEIGHT);
+const newWindows = (known) => [...visibleWindows()].filter((id) => !known.has(id) && heightOf(id) >= TOOLTIP_MAX_HEIGHT);
 
 export function boxes() {
-  let known = visible();
+  let known = visibleWindows();
   let lastBox = 0;
   const awaitBox = async () => {
     for (let waited = 0; waited <= 10_000; waited += 200) {
@@ -35,7 +41,7 @@ export function boxes() {
   };
   return {
     // The windows open now are the app's own; every later one is a box.
-    settle() { known = visible(); },
+    settle() { known = visibleWindows(); },
     // Waits until the last box is far enough back for main to draw the next one.
     async pace() { while (Date.now() - lastBox < BOX_SPACING_MS) await sleep(200); },
     // Waits out main's box cap (3 boxes per 10 s, native/hostFsLimits.mjs picks/pickWindowMs): an add
@@ -51,14 +57,14 @@ export function boxes() {
       xdotool("windowfocus", "--sync", id);
       await sleep(300);
       for (const key of keys) { xdotool("key", key); await sleep(150); }
-      for (let waited = 0; waited <= 5000 && visible().has(id); waited += 200) await sleep(200);
+      for (let waited = 0; waited <= 5000 && visibleWindows().has(id); waited += 200) await sleep(200);
       return name || "(no name)";
     },
     async open() { return Boolean(await awaitBox()); },
     // True when no window opened since settle(): a step that must ask nothing reads it at once.
     quiet() { return newWindows(known).length === 0; },
     // Whether a box is up right now, without waiting for one.
-    isUp() { return [...visible()].some((id) => !known.has(id)); },
+    isUp() { return [...visibleWindows()].some((id) => !known.has(id)); },
   };
 }
 

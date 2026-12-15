@@ -1,0 +1,187 @@
+// Right-click menus as main pops them (ctxmenu audit 2026-12-15), run by `native-smoke.sh menus`
+// with no ASAP_FRAME_MENUS: a real X right-click (xdotool) on a tree row and in the terminal makes
+// main pop a native menu, which is its own X window. The checks read that window's place: at the
+// pointer, wholly on the screen even at its bottom-right edge, and gone after Escape or a press
+// elsewhere. The header menu and Monaco's Paste are the page's and the editor's own menus.
+// Caveat: a native menu is "a new visible X window at least 60 px tall" (machines-boxes.mjs), so a
+// box opened at the same moment would be taken for the menu; its items are not read, only its place.
+// The second right-click's outcome is recorded as INFO: GTK closes its menu on that press and does
+// not hand it to the page (measured 2026-12-15), which is the platform's rule, not ours.
+import { writeFileSync } from "node:fs";
+import { cdp, pageTarget, sleep } from "./smoke-cdp.mjs";
+import { page, until } from "./machines-page.mjs";
+import { FILES_PAGE, frames, paneIframe, treeRow } from "./machines-frames.mjs";
+import { geometryOf, visibleWindows, xdotool } from "./machines-boxes.mjs";
+import { stopApp } from "./machines-procs.mjs";
+import { DISK } from "./files-disk-fixture.mjs";
+import { IFRAME, treeOfThisComputer } from "./files-steps-disk.mjs";
+import { MENU_ITEMS, menuEntry } from "./files-steps-menus.mjs";
+import { clipboardWrite } from "./files-clipboard.mjs";
+import { SLOT, evaluator, openFromMenu, terminalTarget } from "./terminal-view-check.mjs";
+
+const OUT = "/out";
+const SCREEN = { w: 1440, h: 900 };
+const NEAR_PX = 4;
+const verdicts = [];
+const say = (name, pass, detail) => verdicts.push(`${pass ? "PASS" : "FAIL"} ${name} — ${detail}`);
+const info = (name, detail) => verdicts.push(`INFO ${name} — ${detail}`);
+const rowOf = (name) => `${treeRow(name)}?.querySelector("div")`;
+const DOM_ROW_MENU = `Boolean(document.querySelector('[aria-label="Explorer actions"]'))`;
+const HEADER_MENU = `[aria-label="This computer actions"]`;
+// The sidebar's "Explorer" title: a press there changes nothing, where the header's would fold the section.
+const EXPLORER_LABEL = `[...document.querySelectorAll("aside *, nav *, div")].find((n) => n.childElementCount === 0 && n.textContent.trim() === "Explorer")`;
+const HEADER = `[...document.querySelectorAll('section[aria-label="This computer"] button')].find((n) => n.textContent.trim() === "This computer")`;
+
+const tall = (id) => (geometryOf(id)?.h ?? 0) >= 60;
+const onScreen = (g) => g && g.x >= 0 && g.y >= 0 && g.x + g.w <= SCREEN.w && g.y + g.h <= SCREEN.h;
+// A corner of the menu at the pointer: GTK flips the menu left or up when it would leave the screen.
+const atPointer = (g, at) => g && [g.x, g.x + g.w].some((x) => Math.abs(x - at.x) <= NEAR_PX) && [g.y, g.y + g.h].some((y) => Math.abs(y - at.y) <= NEAR_PX);
+// Or slid along the screen edge: GTK clamps on x rather than flipping (measured 2026-12-15), so one
+// edge is at the pointer and the pointer is within the menu's span on the other axis.
+const within = (lo, span, v) => v >= lo - NEAR_PX && v <= lo + span + NEAR_PX;
+const byPointer = (g, at) => atPointer(g, at) || (g && ((within(g.x, g.w, at.x) && [g.y, g.y + g.h].some((y) => Math.abs(y - at.y) <= NEAR_PX)) || (within(g.y, g.h, at.y) && [g.x, g.x + g.w].some((x) => Math.abs(x - at.x) <= NEAR_PX))));
+
+// A press with the X pointer, which is the one main's menu.popup() places a menu at.
+async function xPress(ctx, point, button) {
+  const place = await ctx.p.evaluate("({ x: window.screenX, y: window.screenY })");
+  const at = { x: Math.round(place.x + point.x), y: Math.round(place.y + point.y) };
+  xdotool("mousemove", "--sync", String(at.x), String(at.y));
+  await sleep(150);
+  xdotool("click", String(button));
+  return at;
+}
+
+// Right-clicks at `point` (window coordinates); the menu window that opened, or null after 4 s.
+async function popAt(ctx, point) {
+  const known = visibleWindows();
+  const at = await xPress(ctx, point, 3);
+  const id = await until(async () => [...visibleWindows()].find((w) => !known.has(w) && tall(w)) ?? null, Boolean, 4000);
+  return { at, id, box: id ? geometryOf(id) : null };
+}
+
+const goneIn = (id, ms = 3000) => until(async () => !visibleWindows().has(id), Boolean, ms);
+const rowPoint = (ctx, name) => until(() => ctx.fr.at(ctx.tree, IFRAME, rowOf(name)));
+
+async function rowMenuAtPointer(ctx) {
+  const menu = await popAt(ctx, await rowPoint(ctx, DISK.renameMenu));
+  const domMenu = await ctx.fr.evaluate(ctx.tree, DOM_ROW_MENU);
+  if (menu.id) ctx.p.screen("native-row-menu");
+  say("row-menu-native-at-pointer", Boolean(menu.id) && atPointer(menu.box, menu.at) && onScreen(menu.box) && !domMenu,
+    `pointer ${JSON.stringify(menu.at)}, menu window ${JSON.stringify(menu.box)}, frame's own menu ${domMenu ? "drawn" : "absent"}`);
+  if (!menu.id) return false;
+  xdotool("key", "Escape");
+  say("row-menu-escape-closes", await goneIn(menu.id), `window ${menu.id} after Escape: ${visibleWindows().has(menu.id) ? "still up" : "gone"}`);
+  return true;
+}
+
+// A left press in another frame (the file pane) or on the main page closes the menu.
+async function pressElsewhereCloses(ctx, name, where) {
+  const menu = await popAt(ctx, await rowPoint(ctx, DISK.renameMenu));
+  const point = menu.id ? await where() : null;
+  if (point) await xPress(ctx, point, 1);
+  say(name, Boolean(menu.id && point) && await goneIn(menu.id), `menu ${menu.id ? "opened" : "not opened"}, pressed at ${JSON.stringify(point)}, after: ${menu.id && visibleWindows().has(menu.id) ? "still up" : "gone"}`);
+}
+
+async function secondRightClick(ctx) {
+  const first = await popAt(ctx, await rowPoint(ctx, DISK.renameMenu));
+  if (!first.id) return say("row-menu-second-right-click", false, "the first menu did not open");
+  const known = visibleWindows();
+  const at = await xPress(ctx, await rowPoint(ctx, DISK.renameF2), 3);
+  await sleep(1000);
+  const fresh = [...visibleWindows()].filter((w) => !known.has(w) && tall(w)).map(geometryOf);
+  const firstUp = visibleWindows().has(first.id);
+  info("row-menu-second-right-click", `first menu ${firstUp ? "still up" : "closed"}, new menus ${JSON.stringify(fresh)} for the press at ${JSON.stringify(at)}`);
+  say("row-menu-second-right-click-leaves-one", !firstUp && fresh.length <= 1, `first ${firstUp ? "up" : "closed"}, ${fresh.length} new`);
+  for (const id of visibleWindows()) if (!known.has(id) && tall(id)) xdotool("key", "Escape");
+}
+
+async function headerMenu(ctx) {
+  const at = await ctx.p.centre(HEADER);
+  if (at) await ctx.p.clickAt(at.x, at.y, 1, "right");
+  const shown = at ? await until(() => ctx.p.evaluate(`(() => { const m = document.querySelector(${JSON.stringify(HEADER_MENU)}); if (!m) return null; const r = m.getBoundingClientRect(); const last = [...m.querySelectorAll("[role=menuitem]")].at(-1)?.getBoundingClientRect(); return { x: r.x, y: r.y, items: [...m.querySelectorAll("[role=menuitem]")].map((n) => n.textContent.trim()), onTop: [[r.x + 12, r.y + 12], [last.x + 12, last.y + last.height / 2]].every(([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest(${JSON.stringify(HEADER_MENU)}))) }; })()`), Boolean, 4000) : null;
+  await sleep(400);
+  await ctx.p.shot("this-computer-header-menu");
+  const want = ["Add Folder…", "Refresh", "Collapse All"];
+  // onTop: its first and last items are what a press there hits, not the tree frame drawn beside it.
+  say("header-menu-offers-add-refresh-collapse", Boolean(shown) && want.every((l) => shown.items.includes(l)) && shown.onTop, `pressed at ${JSON.stringify(at)}, menu ${JSON.stringify(shown)}`);
+  await ctx.p.key("Escape");
+  say("header-menu-escape-closes", Boolean(await until(() => ctx.p.evaluate(`!document.querySelector(${JSON.stringify(HEADER_MENU)})`), Boolean, 2000)), "after Escape");
+}
+
+// Monaco's own Paste in a file pane: before its frame was granted clipboard-read (DesktopFileTab
+// allow=), the read threw NotAllowedError and nothing was pasted.
+async function monacoPaste(ctx, pane) {
+  const marker = `smoke-monaco-paste-${Date.now()}`;
+  const written = await clipboardWrite(ctx.c, marker);
+  const lines = `document.querySelector(".monaco-editor .view-lines")`;
+  const spot = await ctx.fr.press(pane, paneIframe, lines) && await ctx.fr.rightPress(pane, paneIframe, lines);
+  const pasteAt = `(() => { const r = ${menuEntry("Paste")}?.getBoundingClientRect(); return r && r.width ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`;
+  const shown = spot ? await until(() => ctx.fr.evaluate(pane, pasteAt), Boolean, 4000) : null;
+  if (shown) await sleep(300);
+  const chosen = shown ? await ctx.fr.press(pane, paneIframe, menuEntry("Paste")) : false;
+  const text = chosen ? await until(() => ctx.fr.evaluate(pane, `${lines}?.innerText ?? ""`), (t) => String(t).includes(marker), 5000) : null;
+  const refused = ctx.fr.events().map((e) => JSON.stringify(e.params ?? "")).filter((t) => t.includes("NotAllowedError")).length;
+  say("monaco-paste-reads-the-clipboard", written === true && Boolean(text) && refused === 0, `clipboard set ${JSON.stringify(written)}, Paste ${shown ? (chosen ? "chosen" : "not pressed") : `not shown (items ${await ctx.fr.evaluate(pane, `${MENU_ITEMS}.length`)})`}, marker ${text ? "in the editor" : "absent"}, NotAllowedError logged ${refused}`);
+  if (text) await ctx.p.key("z", "KeyZ", 2);
+  else await ctx.p.key("Escape");
+}
+
+// The terminal's menu opened at the slot's bottom-right corner, where a menu at the pointer would
+// run off the window: it must stay wholly on the screen.
+async function terminalMenuAtEdge(ctx) {
+  const why = await openFromMenu(ctx.c);
+  const target = why ? null : await terminalTarget();
+  if (!target) return say("terminal-menu-native-on-screen", false, why || "no terminal view");
+  await sleep(1500);
+  const corner = await ctx.p.evaluate(`(() => { const r = ${SLOT}?.getBoundingClientRect(); return r && { x: r.right - 30, y: r.bottom - 30 }; })()`);
+  const win = await ctx.p.evaluate(`({ x: screenX, y: screenY, w: outerWidth, h: outerHeight })`);
+  const term = cdp(target.webSocketDebuggerUrl);
+  await term.ready;
+  const inView = evaluator(term);
+  await inView(`(() => { window.__presses = []; for (const type of ["mousedown", "contextmenu"]) window.addEventListener(type, (e) => window.__presses.push([type, e.button, e.clientX, e.clientY, String(e.target?.className).slice(0, 40)]), true); })()`);
+  const menu = corner ? await popAt(ctx, corner) : { id: null };
+  if (menu.id) ctx.p.screen("native-terminal-menu-at-edge");
+  // When main drew nothing: whether VS Code drew its own menu, and what the press landed on in the view.
+  const seen = menu.id ? "" : `, view: ${JSON.stringify(await inView(`({ pop: typeof window.osionosTerminal?.popMenu, domMenu: Boolean(document.querySelector(".context-view .monaco-menu")), xterm: Boolean(document.querySelector(".xterm")), presses: window.__presses, size: innerWidth + "x" + innerHeight })`))}`;
+  term.close();
+  say("terminal-menu-native-on-screen", Boolean(menu.id) && onScreen(menu.box) && byPointer(menu.box, menu.at),
+    `window ${JSON.stringify(win)}, pointer ${JSON.stringify(menu.at)}, menu window ${JSON.stringify(menu.box)}${seen}`);
+  if (menu.id) { xdotool("key", "Escape"); await goneIn(menu.id); }
+}
+
+let c; let fr;
+try {
+  await sleep(8000);
+  c = cdp((await pageTarget()).webSocketDebuggerUrl);
+  await c.ready;
+  for (const domain of ["Runtime", "Log", "Page"]) await c.send(`${domain}.enable`);
+  const p = page(c, process.env.SMOKE_SHOTS || OUT);
+  fr = frames(p);
+  const ctx = { p, c, fr, say, info };
+  ctx.tree = await treeOfThisComputer(ctx);
+  if (ctx.tree) {
+    const before = new Set((await fr.live()).map((f) => f.id));
+    await fr.press(ctx.tree, IFRAME, rowOf(DISK.save));
+    const pane = await fr.find((u, f) => u.startsWith(FILES_PAGE) && !before.has(f.id), `Boolean(document.querySelector(".monaco-editor .view-lines"))`, 15_000);
+    say("file-pane-opens", Boolean(pane), pane ? pane.url : "no editor frame in 15 s");
+    if (await rowMenuAtPointer(ctx)) {
+      if (pane) await pressElsewhereCloses(ctx, "row-menu-press-in-another-frame-closes", () => fr.at(pane, paneIframe, `document.querySelector(".monaco-editor .view-lines")`));
+      await pressElsewhereCloses(ctx, "row-menu-press-on-the-page-closes", () => p.centre(EXPLORER_LABEL));
+      await secondRightClick(ctx);
+    }
+    await headerMenu(ctx);
+    if (pane) await monacoPaste(ctx, pane);
+  }
+  await terminalMenuAtEdge(ctx);
+} catch (error) {
+  say("driver", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`);
+} finally {
+  fr?.close();
+  c?.close();
+}
+
+const summary = verdicts.join("\n");
+writeFileSync(`${OUT}/menus-summary.txt`, summary);
+console.log(summary);
+stopApp();
+process.exit(verdicts.some((line) => line.startsWith("FAIL")) ? 1 : 0);

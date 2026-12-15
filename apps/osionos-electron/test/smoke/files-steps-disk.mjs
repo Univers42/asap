@@ -41,7 +41,7 @@ export function trashed(name) {
 }
 
 // The Explorer's section opened, and its files frame drawn with the fixture's rows.
-async function treeOfThisComputer(ctx) {
+export async function treeOfThisComputer(ctx) {
   const { p, fr, say } = ctx;
   await p.evaluate(`(() => {
     const section = document.querySelector('section[aria-label="This computer"]');
