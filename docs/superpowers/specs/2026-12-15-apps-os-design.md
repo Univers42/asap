@@ -249,3 +249,32 @@ diff review, on-screen checks on Linux + the Mac, releases. Code is written by t
 - Desktop end-to-end on the packaged app (Linux isolated look + the Mac): add a LAN app by dropping a
   URL → health shows DNS/TCP/TLS/HTTP stages with IPv4/IPv6 → launch → background then shown in
   ≤ 20 ms → switch apps ≤ 20 ms → remove deletes its partition after confirm; terminal unchanged.
+
+## Amendment 1 — facts at origin/develop (2026-12-15, before the ruling)
+
+The plan was explored on a checkout 334 commits behind origin/develop (groot `26945989f`, osionos
+`e5d3f26bc`). Corrections, each read with `git show origin/develop:<path>`:
+
+- The web tab **is built** (ADR 0111, plus 0112/0117 previews): `apps/osionos-electron/desktop-browser.js`
+  (registry, `MAX_LIVE = 3` live views per WM2/WM5 at ~250 MB each, `IDLE_MS` 5 min idle close),
+  `desktop-browser-view.js` (guards on one view), `desktop-browser-partition.js` (`openPartition`:
+  deny-all handlers + private-request filter on the fixed `persist:osionos-browser`),
+  `desktop-browser-network.js` (the one own-network judge, BM1/BM2), `desktop-browser-url.js`
+  (`isBrowsableUrl`), `desktop-view-bounds.js` (rect → bounds, shared with the terminal).
+  App side: `src/shared/lib/dom/nativeViewSlot.ts` (the slot library §4 meant to extract **exists**),
+  `src/shared/lib/webTab/{browserBackend,webBackend,privateAddress}.ts`, `src/widgets/browser-pane/`.
+- Measured for ADR 0111 (2026-12-14): 110–230 MB RSS per real page, hidden views free nothing; a public
+  page in a partition reaches loopback/LAN whatever the permission handler, blocked only by the
+  `session.resolveHost` filter — the S0 spike does not re-measure these.
+- ASAP Local still serves no `/api/marketplace/*` route on origin/develop.
+
+Design consequences:
+- §3 AppHost is **the web tab's registry generalised**, not new code beside it: reuse
+  `desktop-browser-view.js` guards, the own-network judge and `isBrowsableUrl`; `openPartition` takes the
+  partition name (per (scope, app)). Background-first and the warm-pool size must be ruled against the
+  WM2/WM5 ceiling of 3 live views; a frozen or discarded app keeps its snapshot.
+- §4 is done; the app pane reuses `nativeViewSlot.ts` and the `browserBackend` seam.
+- A public catalogue app is a "public page" for BM1: it never reaches the owner's network. A private app
+  (user- or workspace-added, private address) is reached **because** the owner or their admin named it;
+  how that exception sits beside BM1 is for the ruling.
+- Every unit branches from origin/develop, never from a stale local checkout.
