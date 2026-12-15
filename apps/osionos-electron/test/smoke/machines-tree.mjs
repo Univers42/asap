@@ -67,16 +67,17 @@ const rowIndex = (name) => `[...document.querySelectorAll("[role=treeitem]")].fi
 const activeIndex = `[...document.querySelectorAll("[role=treeitem]")].indexOf(document.activeElement?.closest?.("[role=treeitem]"))`;
 
 // A press on the folder row `anchor` (arms the frame; never the root row, a press toggles it),
-// then the arrow keys to the row `name`. A file row is not pressed: that opens it as a tab.
+// then the arrow keys to the row `name`. A file row is not pressed: that opens it as a tab. The
+// list is virtual: a row below the drawn ones is not in the page yet, so the walk goes down to it.
 export async function focusRow(ctx, frame, iframe, name, anchor) {
   const { p, fr } = ctx;
   if (!(await fr.press(frame, iframe, `${treeRow(anchor)}?.querySelector("div")`))) return false;
   await until(() => fr.evaluate(frame, activeRow), Boolean, 2000);
   for (let step = 0; step < 40; step++) {
     const [now, target] = await Promise.all([fr.evaluate(frame, activeIndex), fr.evaluate(frame, rowIndex(name))]);
-    if (target < 0 || now < 0) return false;
+    if (now < 0) return false;
     if (now === target) return true;
-    await p.key(now < target ? "ArrowDown" : "ArrowUp");
+    await p.key(target < 0 || now < target ? "ArrowDown" : "ArrowUp");
     await sleep(80);
   }
   return (await fr.evaluate(frame, activeRow)) === name;
