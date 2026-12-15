@@ -8,11 +8,13 @@ const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { startProxied, sftpServerSkipReason } = require("./support/fake-sftp-server.js");
+const { writeNonUtf8Name, nonUtf8SkipReason } = require("./support/non-utf8-name.js");
 const { trustedAbove } = require("./support/trusted-above.js");
 
 const load = (name) => import(pathToFileURL(path.join(__dirname, "..", "native", name)).href);
 const skip = sftpServerSkipReason() ?? false;
-const UID = process.getuid();
+// Windows has no POSIX uid; every test that reads UID skips there with sftp-server.
+const UID = process.getuid?.();
 
 async function server(t) {
   const { createSftpClient } = await load("sftpClient.mjs");
@@ -140,12 +142,12 @@ test("MW15: an entry added to a folder after the walk is never removed unseen; t
   assert.equal(fs.readFileSync(at("box/inner/new.md"), "utf8"), "new");
 });
 
-test("MW12: an entry whose name cannot be shown is counted, left, and the folder holding it stops the delete with why name", { skip }, async (t) => {
+test("MW12: an entry whose name cannot be shown is counted, left, and the folder holding it stops the delete with why name", { skip: skip || nonUtf8SkipReason() }, async (t) => {
   const { createDeletion } = await load("remoteDelete.mjs");
   const { machine, at, dir } = await server(t);
   dir("box/odd");
   fs.writeFileSync(at("box/ok.md"), "ok");
-  fs.writeFileSync(Buffer.concat([Buffer.from(`${at("box/odd")}/`), Buffer.from([0x6e, 0xff])]), "x");
+  writeNonUtf8Name(at("box/odd"), [0x6e, 0xff]);
   const { plan, walk } = await prepared(machine, { rel: "box", recursive: true });
   assert.deepEqual(walk.counts, { files: 1, folders: 1, skipped: 1 });
   const deletion = createDeletion(plan, walk);

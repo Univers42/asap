@@ -11,6 +11,9 @@ const { bootMachines } = require("./support/machines-edition.js");
 const { defer } = require("./support/defer.js");
 
 const SKIP = { skip: sshdSkipReason() ?? false, timeout: 30_000 };
+// Two routes share one port, so the second sshd needs a second loopback address; macOS lo0 carries
+// only 127.0.0.1 (binding 127.0.0.2 fails "Can't assign requested address" without `ifconfig lo0 alias`).
+const SECOND_LOOPBACK = { ...SKIP, skip: SKIP.skip || (process.platform === "darwin" ? "macOS lo0 has no 127.0.0.2" : false) };
 const USER = os.userInfo().username;
 // The fixture's own agent-free config is the only identity; the parent's agent socket is dropped.
 const CHILD_ENV = { PATH: process.env.PATH, HOME: process.env.HOME };
@@ -86,7 +89,7 @@ test("a dead first route and a live second: the machine is ready by the second r
   assert.equal(row.route, "VPN");
 });
 
-test("two routes that reach two different sshds: 409 routes_disagree and nothing is stored (MS15)", SKIP, async (t) => {
+test("two routes that reach two different sshds: 409 routes_disagree and nothing is stored (MS15)", SECOND_LOOPBACK, async (t) => {
   const first = await fixture(t);
   const second = await fixture(t, { address: "127.0.0.2", port: first.port });
   const { call, dataDir } = await bootMachines(t, accepting(first));

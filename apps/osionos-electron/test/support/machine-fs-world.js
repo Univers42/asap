@@ -52,7 +52,8 @@ async function setup(t, { confirm = true, limits, link: given, clock = createFak
   const { createMachineFs } = await import(pathToFileURL(path.join(native, "hostFsMachines.mjs")).href);
   const { createPollHub, POLL_LIMITS } = await import(pathToFileURL(path.join(native, "remotePollHub.mjs")).href);
   const { openMachineRoots } = await import(pathToFileURL(path.join(native, "machineRoots.mjs")).href);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-machines-"));
+  // The real host roots hand out realpaths (hostRoots.mjs); macOS tmpdir is a /var link to /private/var.
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-machines-")));
   defer(t, () => fs.rmSync(dir, { recursive: true, force: true }));
   const localDir = path.join(dir, "local");
   fs.mkdirSync(localDir);

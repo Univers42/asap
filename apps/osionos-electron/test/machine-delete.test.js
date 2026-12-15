@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { sftpServerSkipReason } = require("./support/fake-sftp-server.js");
+const { writeNonUtf8Name, nonUtf8SkipReason } = require("./support/non-utf8-name.js");
 const { world, assertNoLeak } = require("./support/machine-edits-world.js");
 
 const skip = sftpServerSkipReason() ?? false;
@@ -100,10 +101,10 @@ test("MW15 identity: an entry swapped while the box was open answers Conflict, w
   assertNoLeak(at);
 });
 
-test("MW12: an entry whose name cannot be shown is counted in the box and left on the server", { skip }, async (t) => {
+test("MW12: an entry whose name cannot be shown is counted in the box and left on the server", { skip: skip || nonUtf8SkipReason() }, async (t) => {
   const at = await granted(t);
   tree(at, { "box/ok.md": "ok", "box/odd": null });
-  fs.writeFileSync(Buffer.concat([Buffer.from(`${path.join(at.notes, "box/odd")}/`), Buffer.from([0x6e, 0xff])]), "x");
+  writeNonUtf8Name(path.join(at.notes, "box/odd"), [0x6e, 0xff]);
   const answer = await at.ask({ op: "delete", rel: "box", recursive: true });
   assert.deepEqual(answer, { error: "Unsupported", why: "name", removed: 1, total: 3 });
   assert.equal(deleteBoxes(at)[0].skipped, 1);
