@@ -70,17 +70,21 @@ for (const end = Date.now() + 90_000; !load && Date.now() < end; await sleep(100
   load = await evaluate(view, `(() => {
     const nav = performance.getEntriesByType("navigation")[0];
     if (!nav || !nav.loadEventEnd) return null;
-    const assets = performance.getEntriesByType("resource");
-    return { loadedAt: performance.timeOrigin + nav.loadEventEnd, assets: assets.length,
-      failed: assets.filter((a) => a.responseStatus >= 400).length,
-      slowest: Math.round(Math.max(0, ...assets.map((a) => a.duration))) };
+    // The web tab is an opaque origin (LP1 sandbox): Resource Timing stays empty there, so the
+    // assets are counted from the document. Caveat: a background-image or @import is not counted.
+    const images = [...document.images];
+    const fonts = [...document.fonts];
+    return { loadedAt: performance.timeOrigin + nav.loadEventEnd,
+      assets: { images: images.length, imagesFailed: images.filter((i) => !i.naturalWidth).length,
+        stylesheets: document.styleSheets.length, scripts: document.scripts.length,
+        fonts: fonts.length, fontsFailed: fonts.filter((f) => f.status === "error").length } };
   })()`).catch(() => null);
 }
 const listed = await listing;
 if (!load) { console.log("no load event within 90 s"); process.exit(1); }
 
 const loadMs = Math.round(load.loadedAt - clickAt);
-console.log(JSON.stringify({ page: pageRel, assets: load.assets, failedAssets: load.failed, slowestAssetMs: load.slowest,
+console.log(JSON.stringify({ page: pageRel, assets: load.assets,
   loadMs, listingMs: listed.ms, listingDelayMs: Number(delayArg) }));
 const pass = loadMs <= LOAD_BOUND_MS && listed.ms !== null && listed.ms <= LISTING_BOUND_MS;
 console.log(`${pass ? "PASS" : "FAIL"} S1 load ${loadMs} ms (<= ${LOAD_BOUND_MS}), listing ${listed.ms ?? "none"} ms (<= ${LISTING_BOUND_MS})`);
