@@ -26,6 +26,7 @@ const { startRemoteProfile, createServerChooser } = require("./desktop-server-wi
 const { createMountsWindow } = require("./desktop-mounts-window");
 const { wantsFilesEdition, startFilesEdition, watchMachines } = require("./desktop-files-edition");
 const { wantsLocalFolders, startFilesHost, askOver, trashFolderBox } = require("./desktop-files-host");
+const { wantsGit } = require("./desktop-git");
 const { titleBarOptions, hasNativeButtons, reportMaximized, reportFullScreen, registerWindowIpc } = require("./desktop-window");
 
 // The renderer (secure app:// origin) calls the plain-HTTP query-router same-origin via
@@ -256,7 +257,7 @@ app.whenReady().then(async () => {
     // Keep Finder’s Desktop shortcut available when ASAP loses focus.
     if (filesEdition.databases) shortcuts.set("CommandOrControl+Shift+D", () => openMounts());
     // A host that fails to start leaves app://files a 404; the workspace itself still opens.
-    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, workspaces: filesEdition.workspaces, registry: filesEdition.machines, systems: filesEdition.systems, inOneBox: filesEdition.inOneBox, trash: (p) => shell.trashItem(p), safeStorage, host: hostActionsFor({ clipboard, shell, terminalView, tickets: ptyTickets, windowId: () => mainWindow && mainWindow.id, preview: webTab && webTab.mintPreview, previewBuffer: webTab && webTab.reservePreview, previewSource: webTab && webTab.mintPreviewSource }), session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
+    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, workspaces: filesEdition.workspaces, registry: filesEdition.machines, systems: filesEdition.systems, inOneBox: filesEdition.inOneBox, trash: (p) => shell.trashItem(p), safeStorage, gitFlags: wantsGit(process.env, path.join(__dirname, "desktop-config.json"), process.platform), host: hostActionsFor({ clipboard, shell, terminalView, tickets: ptyTickets, windowId: () => mainWindow && mainWindow.id, preview: webTab && webTab.mintPreview, previewBuffer: webTab && webTab.reservePreview, previewSource: webTab && webTab.mintPreviewSource }), session: session.defaultSession, webFrameMain, dialog, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
   }
   protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi, filesApi: filesHost && filesHost.handle, terminalTopLevel: TERMINAL_VIEW }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.

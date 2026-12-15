@@ -17,6 +17,7 @@ import { createMachineAssets } from "./machineAssets.mjs";
 import { createPreviewLanes } from "./previewLane.mjs";
 import { chunksOf } from "./hostFsDownload.mjs";
 import { touchesPrivate } from "./hostFsOpen.mjs";
+import { GIT_OPS } from "./hostFsGit.mjs";
 import { posix } from "node:path";
 
 const SERVED = new Set(["list", "stat", "read", "watch"]);
@@ -204,7 +205,7 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
         return sourceOf(record, request.rel).then((source) => download(session, source), refusalOf);
       }
       if (request.op === "preview") return refusalOf(refusedFor("machine-root"));
-      if (ACTION_OPS.has(request.op)) return refusalOf(refusedFor("machine"));
+      if (ACTION_OPS.has(request.op) || GIT_OPS.has(request.op)) return refusalOf(refusedFor("machine"));
       return { error: "ReadOnly" };
     }
 
