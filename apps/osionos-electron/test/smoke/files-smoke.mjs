@@ -20,6 +20,7 @@ import { boxes } from "./machines-boxes.mjs";
 import { stepsDisk } from "./files-steps-disk.mjs";
 import { stepsProblems } from "./files-steps-problems.mjs";
 import { stepsScm } from "./files-steps-scm.mjs";
+import { stepsRun } from "./files-steps-run.mjs";
 
 const OUT = process.env.SMOKE_OUT || "/out";
 const TITLE = "Smoke page";
@@ -112,6 +113,7 @@ if (process.env.SMOKE_DISK === "1") {
   const info = (name, detail) => verdicts.push(`INFO ${name} — ${detail}`);
   const ctx = { p, c, fr, box: boxes(), say, info };
   ctx.box.settle();
+  try { await stepsRun(ctx); } catch (error) { say("run-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
   try { await stepsDisk(ctx); } catch (error) { say("disk-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
   try { await stepsProblems(ctx); } catch (error) { say("problems-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
   try { await stepsScm(ctx); } catch (error) { say("scm-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
