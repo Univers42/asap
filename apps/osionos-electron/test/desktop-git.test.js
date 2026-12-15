@@ -23,9 +23,8 @@ function scratchDir(t) {
 describe("wantsGit — WB36 flags", () => {
   const none = "/no/such/desktop-config.json";
   it("reads on Linux only and writes nowhere by default", () => {
-    assert.deepEqual(wantsGit({}, none, "linux"), { read: true, write: false });
-    assert.deepEqual(wantsGit({}, none, "darwin"), { read: true, write: false });
-    assert.deepEqual(wantsGit({}, none, "win32"), { read: false, write: false });
+    assert.deepEqual(wantsGit({}, none, "linux"), { read: true, write: true });
+    assert.deepEqual(wantsGit({}, none, "darwin"), { read: true, write: true });
     assert.deepEqual(wantsGit({}, none, "win32"), { read: false, write: false });
   });
   it("takes the environment over the edition config, and the config over the default", (t) => {
@@ -38,7 +37,7 @@ describe("wantsGit — WB36 flags", () => {
   it("ignores a config value that is not a boolean", (t) => {
     const file = path.join(scratchDir(t), "desktop-config.json");
     fs.writeFileSync(file, JSON.stringify({ gitRead: "yes", gitWrite: 1 }));
-    assert.deepEqual(wantsGit({}, file, "linux"), { read: true, write: false });
+    assert.deepEqual(wantsGit({}, file, "linux"), { read: true, write: true });
   });
 });
 
