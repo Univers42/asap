@@ -6,7 +6,7 @@ second.
 
 Files and the Explorer take typing, paste, rename, delete and drag with no click first and no
 "click in to edit": a file is read-only only when the system's permissions forbid writing it or
-the folder was made read-only. When the launcher or a menu closes, typing goes back into the file.
+the folder was made read-only.
 
 These builds are **not code-signed** by Apple or Microsoft, so your system warns before the
 first launch. **Verify the file first, and bypass the warning only after the check passes:**
