@@ -110,7 +110,7 @@ export function createGitOps({ rootOf, editable, inOneBox, platform, runner, con
         if (platform === "win32") throw refusedFor("read-only");
         return await WRITE[request.op](await editable(request.root), request);
       }
-      return await READ[request.op](await rootOf(request.root), request);
+      return { ok: true, ...(await READ[request.op](await rootOf(request.root), request)) };
     } catch (error) {
       return refusalOf(error);
     }

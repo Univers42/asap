@@ -56,19 +56,21 @@ describe("Source Control reads (ADR 0109 U3)", { skip }, () => {
     assert.equal(log.commits.length, 1);
     assert.equal(log.commits[0].subject, "first");
     for (const answer of [status, unstaged, log]) assert.ok(!JSON.stringify(answer).includes(world.scratch));
+    // The frame's desktopFsClient resolves only an answer that says ok: true; without it every read was a refusal.
+    for (const answer of [status, unstaged, log]) assert.equal(answer.ok, true, JSON.stringify(answer).slice(0, 80));
   });
 
   it("reads a rel as a literal name, never a glob", async (t) => {
     const world = await gitWorld(t);
     fs.writeFileSync(path.join(world.dir, "a.txt"), "two\n");
-    assert.deepEqual(await world.op({ op: "gitDiff", rel: "*.txt", staged: false }), { text: "" });
-    assert.deepEqual(await world.op({ op: "gitDiff", rel: ":(glob)*", staged: false }), { text: "" });
+    assert.deepEqual(await world.op({ op: "gitDiff", rel: "*.txt", staged: false }), { ok: true, text: "" });
+    assert.deepEqual(await world.op({ op: "gitDiff", rel: ":(glob)*", staged: false }), { ok: true, text: "" });
   });
 
   it("answers an empty log and an initial status for a repository with no commit", async (t) => {
     const world = await gitWorld(t, { empty: true });
     fs.writeFileSync(path.join(world.dir, "x.txt"), "x\n");
-    assert.deepEqual(await world.op({ op: "gitLog" }), { commits: [] });
+    assert.deepEqual(await world.op({ op: "gitLog" }), { ok: true, commits: [] });
     const status = await world.op({ op: "gitStatus" });
     assert.equal(status.initial, true);
     assert.deepEqual(status.files.map((file) => file.rel), ["x.txt"]);
