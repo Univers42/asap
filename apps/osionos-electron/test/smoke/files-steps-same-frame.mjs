@@ -10,7 +10,9 @@
 // renames them reads "unknown"/no claim line, never a pass (the verdict is the disk move).
 // "visible" is this step's own IntersectionObserver v2 on the element the gate observes; "gate" is
 // the last value the gate handed the ledger, absent where the build has no such call (develop
-// before MW86). A move slower than 8 s reads FAIL.
+// before MW86). "added" counts every node put anywhere in the frame since the trace started, a
+// tooltip as much as a row, so it bounds an insertion rather than naming one. A move slower than 8 s
+// reads FAIL.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { until } from "./machines-page.mjs";
@@ -34,7 +36,16 @@ export const TRACE_RECORDER = (row) => `(() => {
   let view = owner?.return ?? null;
   while (view && !(view.stateNode instanceof Element)) view = view.return;
   const at = () => Math.round(performance.now() - (window.__sfT0 ?? 0));
-  const note = (type, extra = {}) => window.__sf?.push({ type, at: at(), armed: ledger ? ledger.isArmed() : "unknown", visible: window.__sfVisible, gate: window.__sfGate, ...extra });
+  // Where the row sits and how far each scroll area above it is scrolled: a row that moves with the
+  // same layout place was scrolled; one whose layout place moved had something put above it.
+  const place = () => {
+    const node = ${row};
+    if (!node?.isConnected) return {};
+    const scroll = [];
+    for (let n = node.parentElement; n; n = n.parentElement) if (n.scrollHeight > n.clientHeight) scroll.push(Math.round(n.scrollTop));
+    return { top: Math.round(node.getBoundingClientRect().top), scroll, added: window.__sfAdded };
+  };
+  const note = (type, extra = {}) => window.__sf?.push({ type, at: at(), armed: ledger ? ledger.isArmed() : "unknown", visible: window.__sfVisible, gate: window.__sfGate, ...place(), ...extra });
   if (drags && !drags.__sfWrapped) {
     const claim = drags.claim.bind(drags);
     drags.claim = (value) => { const answer = claim(value); note("claim", { answer }); return answer; };
@@ -52,6 +63,16 @@ export const TRACE_RECORDER = (row) => `(() => {
   try {
     new IntersectionObserver((seen) => { for (const e of seen) { window.__sfVisible = e.isVisible; note("visible"); } }, { trackVisibility: true, delay: 100 }).observe(view.stateNode);
   } catch (error) { window.__sfVisible = "no observer: " + error; }
+  window.__sfAdded = 0;
+  new MutationObserver((seen) => { for (const m of seen) window.__sfAdded += m.addedNodes.length; }).observe(document.body, { childList: true, subtree: true });
+  // Names what scrolls during a drag, and which call asked for it: a scroll with no "by" was the
+  // browser's own (or a scrollTop write); one with "by" came from that call in the app.
+  const label = (n) => (n === document ? "document" : (n.tagName ?? "") + "." + String(n.className ?? "").slice(0, 30));
+  window.addEventListener("scroll", (e) => (window.__sf?.length ?? 99) < 40 && note("scroll", { who: label(e.target) + "@" + Math.round(e.target.scrollTop ?? scrollY) }), true);
+  for (const [proto, name] of [[Element.prototype, "scrollIntoView"], [Element.prototype, "scrollTo"], [HTMLElement.prototype, "focus"]]) {
+    const call = proto[name];
+    proto[name] = function (...args) { note(name, { who: label(this), by: (new Error().stack ?? "").split("\\n").slice(2, 4).map((l) => l.trim().replace(/\\(.*\\//, "(")).join(" < ") }); return call.apply(this, args); };
+  }
   for (const type of ["blur", "focus"]) window.addEventListener(type, () => note(type));
   document.addEventListener("visibilitychange", () => note("visibilitychange", { state: document.visibilityState }));
   window.addEventListener("pointerdown", (e) => note("pointerdown", { trusted: e.isTrusted }), true);
@@ -61,9 +82,9 @@ export const TRACE_RECORDER = (row) => `(() => {
   window.addEventListener("dragend", (e) => note("dragend", { effect: e.dataTransfer?.dropEffect }), true);
   return found;
 })()`;
-export const TRACE_START = "(() => { window.__sf = []; window.__sfT0 = performance.now(); return true; })()";
+export const TRACE_START = "(() => { window.__sf = []; window.__sfT0 = performance.now(); window.__sfAdded = 0; return true; })()";
 export const TRACE_LOG = "JSON.stringify(window.__sf ?? [])";
-const FIELDS = ["trusted", "armed", "visible", "gate", "answer", "taken", "effect", "state"];
+const FIELDS = ["trusted", "armed", "visible", "gate", "answer", "taken", "effect", "state", "top", "scroll", "added", "who", "by"];
 export const brief = (log) => log.map((e) => [`${e.at}ms ${e.type}`, ...FIELDS.filter((k) => e[k] !== undefined).map((k) => `${k}=${JSON.stringify(e[k])}`)].join(" ")).join("; ");
 
 // A point in the empty space below the last row of `name`'s own scroll area, or null with no room.

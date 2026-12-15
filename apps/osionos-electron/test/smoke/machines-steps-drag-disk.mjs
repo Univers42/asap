@@ -3,7 +3,7 @@
 // into Local's anchor, each through main's box. Then the negative: a drag called off with Escape
 // mid-way, whose nonce is replayed on Roam as a drop, must move nothing, ask nothing and say the drag
 // ended. Last, one plain drag inside Local's own frame, beside Roam's: the frame claims that row
-// and main moves it into the anchor (MW84, MW89).
+// and main moves it into the anchor (MW84, MW89), then one onto a folder scrolled into view by the drag.
 // Caveat: a container with no working Trash proves only the cut's refusal before its box (MW30, U8),
 // as the files smoke's cut does; the cut's landing is then the unit tests' and the Mac run's. The
 // replay is a CDP drop (trusted to the page) carrying the nonce the source frame wrote; it proves
@@ -21,6 +21,7 @@ import { DISK_ROOT } from "./files-disk-fixture.mjs";
 import { LINES } from "./files-steps-disk.mjs";
 import { MIME, NOTICE, RECORDER, LOG, carried, detail, drag } from "./machines-steps-drag.mjs";
 import { TRACE_RECORDER, TRACE_START, TRACE_LOG, brief } from "./files-steps-same-frame.mjs";
+import { edgeScroll, seedEdge } from "./machines-steps-drag-edge.mjs";
 
 const LOCAL_IFRAME = `document.querySelector('section[aria-label="This computer"] iframe')`;
 const ANCHOR = "anchor";
@@ -44,6 +45,7 @@ function seed(dirs) {
   writeFileSync(join(DISK_ROOT, NAMES.escaped), BODIES.escaped);
   writeFileSync(join(DISK_ROOT, NAMES.same), BODIES.same);
   writeFileSync(join(dirs.inbox, NAMES.back), BODIES.back);
+  seedEdge();
 }
 
 async function localFrame(ctx) {
@@ -159,6 +161,7 @@ export async function computerDragSteps(ctx, roam, dirs) {
     await copyBack(ctx, local, roam, dirs);
     await escapedThenReplayed(ctx, local, roam, dirs);
     await sameFrame(ctx, local);
+    await edgeScroll(ctx, local);
   } finally {
     await toggleSections(p, toggled);
   }

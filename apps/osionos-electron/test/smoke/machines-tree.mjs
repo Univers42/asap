@@ -152,7 +152,7 @@ export async function pointerDrag(ctx, from, to, { alt = false, escape = false, 
   // motion, so a release right after entering one row drops nowhere even when the row took it.
   const over = (retarget && (await sleep(300), await retarget())) || to;
   for (let i = 1; i <= 4; i++) {
-    xdotool("mousemove", ...screen({ x: over.x + (i % 2), y: over.y }));
+    xdotool("mousemove", ...screen({ x: over.x, y: over.y - (i % 2) }));
     await sleep(80);
   }
   await sleep(300);
@@ -182,4 +182,80 @@ export async function dragRow(ctx, frame, iframe, name, onto, landed) {
   if (await interceptDrag(ctx, from, to).catch(() => false) && await until(landed, Boolean, 4000)) return "intercepted";
   await pointerDrag(ctx, from, to);
   return await until(landed, Boolean, 4000) ? "pointer" : null;
+}
+
+// Inside a frame: row `name`'s place against the scroll area that holds it, read without scrolling.
+// `room` is how far its bottom sits above the shown bottom edge (negative while hidden below), `hidden`
+// that it is wholly below it, `span` its top and bottom, `view` the area's shown top and bottom (an
+// ancestor that clips it counts, `clipped` by how much), `edge` a point 6 px inside the shown bottom.
+export const rowAgainstEdge = (name) => `(() => {
+  const row = ${treeRow(name)};
+  let area = row?.parentElement;
+  while (area && !(area.scrollHeight > area.clientHeight && /auto|scroll/.test(getComputedStyle(area).overflowY))) area = area.parentElement;
+  if (!row || !area) return null;
+  const r = row.getBoundingClientRect();
+  const box = area.getBoundingClientRect();
+  const x = r.x + Math.min(40, r.width / 2);
+  let seen = Math.min(box.bottom, innerHeight);
+  for (let up = area.parentElement; up; up = up.parentElement) if (getComputedStyle(up).overflowY !== "visible") seen = Math.min(seen, up.getBoundingClientRect().bottom);
+  const room = Math.round(seen - r.bottom);
+  const hit = document.elementFromPoint(x, seen - 6);
+  const under = hit && (hit.closest("[role=treeitem]")?.getAttribute("aria-label") || hit.tagName + "." + String(hit.className).slice(0, 40));
+  return { x, y: r.y + r.height / 2, room, hidden: r.top >= seen, clipped: Math.round(box.bottom - seen), span: [r.top, r.bottom], view: [box.top, seen], edge: { x, y: seen - 6 }, scrollTop: Math.round(area.scrollTop), box: [Math.round(box.top), Math.round(box.bottom)], under };
+})()`;
+
+// Presses at `from`, carries the drag to the tree's shown bottom edge and steers it the way a person
+// does: held at the edge the row `onto` lies beyond until part of the row passes the band-free middle,
+// then moved there; once the tree stops under the pointer it drops, or calls the drag off with Escape
+// after `ms`. Answers { reached, scrolled: [before, after], waited, aimed, box, seen } or null.
+// Caveat: BELT assumes Blink's 20 px drag autoscroll belt (kAutoscrollBeltSize); a wider belt keeps
+// scrolling under the aim, read as "not stopped" and steered again, so it costs time, never a false
+// pass. A row unmounted by the virtual list keeps the side it was last read on.
+const BELT = 22;
+export async function edgeDrag(ctx, frame, iframe, from, onto, ms = 8000) {
+  const origin = await frameOrigin(ctx.p, iframe);
+  const read = async () => {
+    const r = await ctx.fr.evaluate(frame, rowAgainstEdge(onto)).catch(() => null);
+    return r && { ...r, x: r.x + origin.x, span: r.span.map((y) => y + origin.y), view: r.view.map((y) => y + origin.y), edge: { x: r.edge.x + origin.x, y: r.edge.y + origin.y } };
+  };
+  const start = origin && await read();
+  if (!from || !start) return null;
+  const place = await ctx.p.evaluate("({ x: window.screenX, y: window.screenY })");
+  const move = (point) => xdotool("mousemove", String(Math.round(place.x + point.x)), String(Math.round(place.y + point.y)));
+  // Counts the frame's own drag events, so a hold that never lifted reads as such and not as "no scroll".
+  await ctx.fr.evaluate(frame, `(() => { window.__edgeSeen = { start: 0, over: 0, drop: 0 }; if (window.__edgeHooked) return; window.__edgeHooked = true;
+    for (const [type, key] of [["dragstart", "start"], ["dragover", "over"], ["drop", "drop"]]) addEventListener(type, () => window.__edgeSeen[key]++, true); })()`).catch(() => null);
+  move(from);
+  await sleep(150);
+  xdotool("mousedown", "1");
+  for (let i = 1; i <= 4; i++) { move({ x: from.x + 3 * i, y: from.y - 3 * i }); await sleep(40); }
+  for (let i = 1; i <= 16; i++) { move({ x: from.x, y: from.y + ((start.edge.y - from.y) * i) / 16 }); await sleep(40); }
+  const [top, bottom] = start.view;
+  const began = Date.now();
+  let now = start, below = true, aim = null;
+  for (let i = 0; Date.now() - began < ms && !aim; i++) {
+    const r = await read();
+    now = r ?? now;
+    const lo = r && Math.max(r.span[0], top + BELT), hi = r && Math.min(r.span[1], bottom - BELT);
+    if (r && lo < hi) {
+      const point = { x: r.x, y: (lo + hi) / 2 };
+      move(point);
+      await sleep(200);
+      const a = await read(), b = (await sleep(150), await read());
+      if (a && b && a.scrollTop === b.scrollTop && b.span[0] < point.y && point.y < b.span[1]) aim = point;
+      continue;
+    }
+    if (r) below = r.span[1] > bottom - BELT;
+    move({ x: start.x, y: (below ? bottom - 6 : top + 6) - (i % 2) });
+    await sleep(40);
+  }
+  const waited = Date.now() - began;
+  // A pixel up and down, never sideways: a sideways pixel across the row's icon edge reaches Chromium
+  // as dragenter alone, and a drop with no dragover before it is refused.
+  for (let i = 1; aim && i <= 4; i++) { move({ x: aim.x, y: aim.y - (i % 2) }); await sleep(80); }
+  if (!aim) { xdotool("key", "Escape"); await sleep(300); }
+  xdotool("mouseup", "1");
+  const seen = await ctx.fr.evaluate(frame, "window.__edgeSeen").catch(() => null);
+  const last = await read();
+  return { reached: Boolean(aim), scrolled: [start.scrollTop, (last ?? now).scrollTop], waited, aimed: aim, box: start.box, seen };
 }
