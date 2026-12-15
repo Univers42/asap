@@ -19,6 +19,7 @@ import { frames } from "./machines-frames.mjs";
 import { boxes } from "./machines-boxes.mjs";
 import { stepsDisk } from "./files-steps-disk.mjs";
 import { stepsProblems } from "./files-steps-problems.mjs";
+import { stepsScm } from "./files-steps-scm.mjs";
 
 const OUT = process.env.SMOKE_OUT || "/out";
 const TITLE = "Smoke page";
@@ -113,6 +114,7 @@ if (process.env.SMOKE_DISK === "1") {
   ctx.box.settle();
   try { await stepsDisk(ctx); } catch (error) { say("disk-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
   try { await stepsProblems(ctx); } catch (error) { say("problems-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
+  try { await stepsScm(ctx); } catch (error) { say("scm-steps", false, `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
   const frameCsp = fr.events().map(pick).filter((l) => l && /Content Security Policy|Content-Security-Policy/i.test(l));
   say("wb22-files-frames-csp-violations", frameCsp.length === 0, `${frameCsp.length}${frameCsp.length ? `: ${frameCsp.slice(0, 5).join(" | ")}` : ""}`);
   const frameErrors = fr.events().filter((e) => e.method === "Runtime.exceptionThrown" || (e.method === "Runtime.consoleAPICalled" && e.params?.type === "error"));

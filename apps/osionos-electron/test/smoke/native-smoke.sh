@@ -55,7 +55,7 @@ fi
 case "$MODE" in
 files)
   shots="${NATIVE_SMOKE_SHOTS:-$OUT/shots}" && mkdir -p "$shots"
-  set -- -v "$shots":/shots -e SMOKE_SHOTS=/shots -e SMOKE_DISK=1 -e SMOKE_SCRIPT=files-smoke.mjs -e ASAP_LOCAL_STORE=files ;;
+  set -- -v "$shots":/shots -e SMOKE_SHOTS=/shots -e SMOKE_DISK=1 -e SMOKE_SCRIPT=files-smoke.mjs -e ASAP_LOCAL_STORE=files -e ASAP_GIT_WRITE=1 ;;
 files-db)
   install_router
   pg=asap-files-db-pg; pass="$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
