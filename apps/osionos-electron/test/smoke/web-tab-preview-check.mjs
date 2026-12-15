@@ -9,14 +9,16 @@ import { cdp, sleep } from "./smoke-cdp.mjs";
 import { allTargets, bridge, evaluator, grantFolder, mint, openPreview, waitFor } from "./web-tab-preview-kit.mjs";
 import { CLICK_CHECKS, checkExplorerClicks } from "./web-tab-open-click-check.mjs";
 import { E1_CHECKS, e1Files, probeE1 } from "./web-tab-preview-e1.mjs";
+import { E2_CHECKS, E2_FILE, checkLiveReload, e2Files } from "./web-tab-preview-e2.mjs";
 
 const VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/";
 const HTML_TAB = "smoke-preview-html";
 const PDF_TAB = "smoke-preview-pdf";
 const E1_TAB = "smoke-preview-e1";
-const TABS = [HTML_TAB, PDF_TAB, E1_TAB];
+const E2_TAB = "smoke-preview-e2";
+const TABS = [HTML_TAB, PDF_TAB, E1_TAB, E2_TAB];
 export const PREVIEW_CHECKS = ["web-tab-preview-mints", "web-tab-preview-opens", "web-tab-preview-opaque-origin",
-  "web-tab-preview-cannot-reach-loopback", "web-tab-preview-pdf-viewer", "web-tab-preview-open-refuses-token", ...E1_CHECKS, ...CLICK_CHECKS];
+  "web-tab-preview-cannot-reach-loopback", "web-tab-preview-pdf-viewer", "web-tab-preview-open-refuses-token", ...E1_CHECKS, ...E2_CHECKS, ...CLICK_CHECKS];
 const PAGE = `<!doctype html><title>preview page</title><link rel=stylesheet href="style.css">
 <p id=p>a local page</p><script src="page.js"></script>`;
 
@@ -73,7 +75,7 @@ async function probePdf(ctx, url) {
 }
 
 async function run(ctx, dir) {
-  const minted = await mint(["page.html", "doc.pdf", "e1.html"]);
+  const minted = await mint(["page.html", "doc.pdf", "e1.html", E2_FILE]);
   const htmlUrl = minted?.["page.html"]?.url;
   const pdfUrl = minted?.["doc.pdf"]?.url;
   const shape = /^asap-preview:\/\/p[a-z2-7]{26}\//;
@@ -95,6 +97,8 @@ async function run(ctx, dir) {
   await probeE1(ctx, e1.target);
   // The clicks open tabs of their own: the direct ones close first, so the views stay under ADR 0111's 6.
   await ctx.inApp(bridge("close", E1_TAB)).catch(() => {});
+  await checkLiveReload(ctx, E2_TAB, minted?.[E2_FILE]?.url, dir);
+  await ctx.inApp(bridge("close", E2_TAB)).catch(() => {});
   await checkExplorerClicks(ctx);
 }
 
@@ -107,7 +111,7 @@ export async function checkWebTabPreview(verdict, app) {
   if (offered === true) {
     let granted = null;
     try {
-      granted = grantFolder({ ...FILES, ...e1Files() });
+      granted = grantFolder({ ...FILES, ...e1Files(), ...e2Files() });
       await run(ctx, granted.dir);
     } catch (error) { verdict(false, "web-tab-preview-check", error.message); reason = error.message; } finally {
       for (const tab of TABS) await ctx.inApp(bridge("close", tab)).catch(() => {});
