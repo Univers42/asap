@@ -15,7 +15,7 @@ import { CANCEL, YES_SECOND } from "./machines-boxes.mjs";
 import { rows } from "./machines-steps-folder.mjs";
 import { holdAndLift } from "./machines-steps-hold.mjs";
 import { menuText, typeAtEnd } from "./machines-steps-write.mjs";
-import { chooseItem, closeMenu, focusRow, itemOf, nameInput, openMenu } from "./machines-tree.mjs";
+import { chooseItem, closeMenu, drawRow, focusRow, itemOf, nameInput, openMenu } from "./machines-tree.mjs";
 import { DISK, DISK_ROOT, LINK_TARGET_BODY } from "./files-disk-fixture.mjs";
 import { stepsPaste } from "./files-steps-paste.mjs";
 import { stepsHost } from "./files-steps-host.mjs";
@@ -127,6 +127,7 @@ async function saveWithNoBox(ctx) {
   const { p, fr, box, say, tree } = ctx;
   const file = join(DISK_ROOT, DISK.save);
   const before = new Set((await fr.live()).map((f) => f.id));
+  await drawRow(fr, tree, rowOf(DISK.save));
   await fr.press(tree, IFRAME, rowOf(DISK.save));
   ctx.filePane = await fr.find((u, f) => u.startsWith(FILES_PAGE) && !u.includes("?machine=") && !before.has(f.id), `Boolean(document.querySelector(".monaco-editor .view-lines"))`, 15_000);
   if (!ctx.filePane) return say("this-computer-save-lands-with-no-box", false, `no file pane; tabs ${JSON.stringify(await p.evaluate(tabTitles))}`);

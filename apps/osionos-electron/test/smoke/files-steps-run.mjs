@@ -52,7 +52,8 @@ async function openPanel({ p, fr, say }) {
 }
 
 async function listsBuild({ fr, say }, frame) {
-  const picked = await fr.evaluate(frame, pickBuild);
+  // The folder select is drawn once main answers with the roots, which can be after the panel shows.
+  const picked = await until(() => fr.evaluate(frame, pickBuild), (got) => got === true, 10_000);
   const state = await until(() => fr.evaluate(frame, rowState), (s) => s?.button?.title === "Run build", 20_000);
   const shown = state?.button ? "" : `; view ${JSON.stringify(String(await fr.evaluate(frame, `document.querySelector("[data-run-view]")?.innerText`)).slice(0, 300))}`;
   say("run-lists-npm-build", state?.button?.title === "Run build", `folder pick ${picked}; ${JSON.stringify(state)}${shown}`);

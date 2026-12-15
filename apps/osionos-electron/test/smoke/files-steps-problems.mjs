@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { report } from "./smoke-cdp.mjs";
 import { until } from "./machines-page.mjs";
 import { FILES_PAGE, treeRow } from "./machines-frames.mjs";
+import { drawRow } from "./machines-tree.mjs";
 import { DISK_ROOT } from "./files-disk-fixture.mjs";
 import { BROKEN_JSON, BROKEN_LINE, FIXED_TEXT, JSON_FILES, TS_FILES } from "./files-problems-fixture.mjs";
 
@@ -75,7 +76,7 @@ function aliveWorkers(fr) {
 async function openFile(ctx, name) {
   const { fr, tree } = ctx;
   const started = Date.now();
-  const pressed = await fr.press(tree, IFRAME, rowOf(name));
+  const pressed = (await drawRow(fr, tree, rowOf(name))) && await fr.press(tree, IFRAME, rowOf(name));
   const pane = pressed && await fr.find((u, f) => u.startsWith(FILES_PAGE) && f.id !== tree.id, showsFile(name), 20_000);
   if (pane) await watchWorkers(await fr.live());
   return { pane, ms: pane ? Date.now() - started : null, started };
