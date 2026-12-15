@@ -120,7 +120,7 @@ try {
   const tree = shown.frame ?? null;
   say("folder-shown", Boolean(tree), tree ? `~/${folder}` : shown.problem);
   for (const spec of tree ? specs : []) {
-    const [, row, sub, want] = /^([\w-]+)=([^:]+):(\w+)$/.exec(spec);
+    const [, row, sub, want] = /^([\w-]+)=([^:]+):([\w-]+)$/.exec(spec);
     const name = `chain-${row}.txt`;
     const created = await createIn(ctx, tree, machineIframe(added.id), sub, name);
     const repairs = want.startsWith("private-");
@@ -130,6 +130,9 @@ try {
     // A file that landed opens in a tab, and that tab takes focus from the next row's name input.
     // Caveat: a fixed 1.5 s; a tab slower to open than that still eats the next input (reads FAIL).
     if (got === "lands" || got === "private") await new Promise((resolve) => setTimeout(resolve, 1500));
+    // A notice left by a refused or kept row stays over the tree and the next row's menu does not open.
+    const dismiss = button("Dismiss message");
+    if (await fr.evaluate(tree, `Boolean(${dismiss})`)) await fr.press(tree, machineIframe(added.id), dismiss);
   }
 } catch (error) {
   say("driver", false, `threw: ${String(error?.stack ?? error).split("\n").slice(0, 2).join(" ")}`);
