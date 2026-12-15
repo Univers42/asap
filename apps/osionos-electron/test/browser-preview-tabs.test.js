@@ -8,7 +8,8 @@ const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { registerBrowserIpc, IDLE_MS } = require("../desktop-browser");
+const { IDLE_MS } = require("../desktop-browser");
+const { registerBrowserIpc } = require("../desktop-browser-ipc");
 const { PREVIEW_SCHEME } = require("../desktop-browser-preview");
 const { fakeContents, fakeEvent } = require("./support/fake-browser");
 const { world } = require("./support/browser-world");
@@ -117,7 +118,7 @@ describe("the browser:preview channel (LP13)", () => {
   it("forwards the main window's top frame and refuses any other sender", async () => {
     const yes = wired(true);
     assert.deepEqual(await yes.handles["browser:preview"]({}, "t1", "asap-preview://x/"), { ok: true, url: "asap-preview://x/" });
-    assert.deepEqual(yes.calls, [["t1", "asap-preview://x/"]]);
+    assert.deepEqual(yes.calls, [["t1", "asap-preview://x/", { live: false }]]);
     const no = wired(false);
     assert.deepEqual(await no.handles["browser:preview"]({}, "t1", "asap-preview://x/"), { ok: false, reason: "off" });
     assert.deepEqual(no.calls, []);

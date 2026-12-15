@@ -6,7 +6,8 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { registerBrowserIpc, webTabFor, MAX_LIVE, IDLE_MS } = require("../desktop-browser");
+const { MAX_LIVE, IDLE_MS } = require("../desktop-browser");
+const { registerBrowserIpc, webTabFor } = require("../desktop-browser-ipc");
 const { fakeEvent } = require("./support/fake-browser");
 const { world } = require("./support/browser-world");
 
@@ -227,9 +228,9 @@ describe("registerBrowserIpc", () => {
     return { handles, ons, calls };
   }
 
-  it("registers the contract's five channels", () => {
+  it("registers the contract's six channels", () => {
     const { handles, ons } = wired(true);
-    assert.deepEqual(Object.keys(handles), ["browser:open", "browser:search", "browser:preview"]);
+    assert.deepEqual(Object.keys(handles), ["browser:open", "browser:search", "browser:preview", "browser:preview-refresh"]);
     assert.deepEqual(Object.keys(ons).sort(), ["browser:act", "browser:close", "browser:place"]);
   });
 

@@ -31,7 +31,10 @@ to write it. **Make file read-only** in a file's menu takes that right away agai
 link or touches a file with a second name (a hard link); on Windows, change permissions in File
 Explorer for now. On a machine you reach over ssh, a folder only your own private group can write
 (Ubuntu's default) now takes your writes when that machine's /etc shows the group is yours alone; a
-folder another account can change still refuses. After one click in a file you can switch to another app and back, or let a notice pass
+folder another account can change still refuses, and its notice offers **Make private…**: ASAP
+asks in its own window, then takes the right to write away from the other accounts on the folders on
+the way that are yours, and saves again. A folder of root's or of another account, or one set up for
+sharing (setuid, setgid or sticky), stays as it is, and ASAP says why. After one click in a file you can switch to another app and back, or let a notice pass
 over it, and keep typing without clicking again.
 
 Under the Liquid Glass look, a profile made with this version has glass buttons and sliders that
@@ -67,5 +70,11 @@ fingerprint in its own box before anything is saved, and uses the first route th
 - The machine must accept your SSH key already (`~/.ssh/authorized_keys` on it). Password and
   passphrase prompts, jump hosts and editing a machine's routes after adding it are not supported.
 - Not on Windows yet.
+
+An HTML file opens as a page in a web tab: choose **Open Preview to the Side** from its menu. The
+page runs as if opened from disk, with no access to your other files or to ASAP. Its own style
+sheets, classic scripts and images load. Web fonts it loads with `@font-face` do not load, and its
+text shows in the system font. Module scripts, workers and `fetch` of its local files do not load
+either.
 
 Not in this release: Intel Macs, sharing, signing in to an online workspace, and AI.

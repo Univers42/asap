@@ -8,6 +8,7 @@ import { GateRefusal } from "./hostFsLimits.mjs";
 import { createKeyedQueue, saveMode, sensitivePattern } from "./hostFsWrites.mjs";
 import { createDeleteEdits } from "./remoteDeleteEdits.mjs";
 import { createEntryEdits } from "./remoteEntryEdits.mjs";
+import { cannotRepair, finishPrivate, preparePrivate, privateBox } from "./remotePrivate.mjs";
 import { makeFolder, saveFile } from "./remoteSave.mjs";
 import { chainRefusal, learnUid, readPrivateGroup, trustedClient, refused, renameRefusesTaken } from "./remoteTrust.mjs";
 
@@ -50,7 +51,7 @@ function createLinkTrust() {
   }
 
   // `fresh` (Allow edits) checks again whatever this link already proved for the folder.
-  async function prepared(record, client, { fresh = false } = {}) {
+  async function prepared(record, client, { fresh = false, repair = false } = {}) {
     const known = knownOf(record.machine, client, fresh);
     // Caveat: the uid's temp is made in the folder before its chain is checked, since the chain
     // check needs the uid; the temp is ours, EXCL, and removed at once (MW5).
@@ -65,6 +66,8 @@ function createLinkTrust() {
     const identity = { uid: known.uid, group: known.group };
     if (!known.chained.has(record.id)) {
       const chain = await chainRefusal(client, { ...identity, dir: record.path });
+      // A shared root can itself need repair. Never cache it as safe or probe RENAME there.
+      if (chain && repair) return identity;
       if (chain) throw refused(chain.error, chain.why);
       known.chained.add(record.id);
     }
@@ -80,19 +83,74 @@ function createLinkTrust() {
 export function createMachineEdits(deps) {
   const { store, systems, gate, direct, inOneBox, broadcast, enqueue } = deps;
   const trust = createLinkTrust();
+  const inTurn = createKeyedQueue();
+  // A session deadline can answer before its gate settles. Keep the actual SFTP work
+  // serialized even when the next turn starts after such an interruption.
+  const active = createKeyedQueue();
+  const editGate = (record, work) => active(record.machine, () => gate(record.machine, work, record));
   const oneSavePerFile = createKeyedQueue();
   const machineOf = (record) => systems.find(record.machine)?.label ?? "";
-  const granted = (record) => store.find(record.id)?.readOnly !== true;
+  const granted = (record) => {
+    const current = store.find(record.id);
+    return Boolean(current) && current.readOnly !== true;
+  };
 
   // Runs `work(client, uid)` inside the folder's link once the link is proven and the grant read
   // again (LF34); resolves the wire answer, a named refusal unwrapped.
-  async function committed(session, record, work) {
-    const answer = await enqueue(session, () => gate(record.machine, (client) => outcome(async () => {
+  function committed(session, record, work) {
+    return inTurn(record.machine, () => commit(session, record, work));
+  }
+
+  async function stage(session, record, work) {
+    const answer = await enqueue(session, () => editGate(record, (client) => outcome(() => {
       if (!granted(record)) throw fsFail("ReadOnly");
+      return work(client);
+    })), direct);
+    return unwrapped(answer);
+  }
+
+  function commit(session, record, work) {
+    return stage(session, record, async (client) => {
       const { uid, group } = await trust.prepared(record, client);
       return work(trustedClient(client, group), uid);
-    }), record), direct);
-    return unwrapped(answer);
+    });
+  }
+
+  async function tell(machine, { path, repair }) {
+    const asked = await inOneBox(() => deps.tellCannotRepair({ machine, path, repair }));
+    return asked.refused ? { error: "Interrupted" } : cannotRepair(repair);
+  }
+
+  // Keep the machine's turn across the box, but no link slot or session deadline while the owner decides.
+  async function repairPath(session, record, rel) {
+    const machine = machineOf(record);
+    const plan = await stage(session, record, async (client) => {
+      const identity = await trust.prepared(record, client, { fresh: true, repair: true });
+      return preparePrivate(client, record, rel, identity);
+    });
+    if (plan.error) return plan;
+    if (!granted(record)) return { error: "ReadOnly" };
+    if (plan.repair) return tell(machine, plan);
+    if (!plan.folders.length) return { ok: true, private: true, changed: 0, of: 0 };
+    const asked = await inOneBox(() => deps.confirmPrivate(privateBox(record, machine, plan)));
+    if (asked.refused) return { error: "Interrupted" };
+    if (asked.answer !== true) return { ok: true, private: false };
+    const done = await stage(session, record, async (client) => {
+      const result = await finishPrivate(client, plan);
+      return result.error ? { refusal: result } : result;
+    });
+    if (done.repair) return tell(machine, done);
+    return done;
+  }
+
+  async function makePrivate(session, record, { rel }) {
+    if (!granted(record)) return { error: "ReadOnly" };
+    try {
+      return await inTurn(record.machine, () => repairPath(session, record, rel));
+    } catch (error) {
+      if (error instanceof GateRefusal) throw error;
+      return { error: fsFail(error).wireCode };
+    }
   }
 
   async function allowEdits(session, record) {
@@ -187,17 +245,24 @@ export function createMachineEdits(deps) {
 
   // A transfer's machine end (transferAcross): `linked` runs `work(client, uid)` as an edit does,
   // `reading` runs `work(client)` on a folder that may be read-only.
-  const linked = (record, work) => gate(record.machine, async (client) => {
+  const linked = (record, work) => inTurn(record.machine, () => editGate(record, async (client) => {
     if (!granted(record)) throw fsFail("ReadOnly");
     const { uid, group } = await trust.prepared(record, client);
     return work(trustedClient(client, group), uid);
-  }, record);
+  }));
+  // A stat of a granted root: proven like `linked`, but outside the machine's turn, so a repair's open
+  // box never holds the tree's stats (each would time out on its session slot).
+  const probed = (record, work) => editGate(record, async (client) => {
+    if (!granted(record)) throw fsFail("ReadOnly");
+    const { uid, group } = await trust.prepared(record, client);
+    return work(trustedClient(client, group), uid);
+  });
   const reading = (record, work) => gate(record.machine, work, record);
 
   const entries = createEntryEdits({ granted, committed, sensitiveRefusal });
   const deletes = createDeleteEdits({ granted, committed, machineOf, inOneBox, confirmDelete: deps.confirmDelete });
   return {
-    allowEdits, makeReadOnly, grantRefusal, write, mkdir, ...entries, ...deletes, forget: trust.forget,
-    linked, reading, granted, machineOf, sensitiveRefusal,
+    allowEdits, makePrivate, makeReadOnly, grantRefusal, write, mkdir, ...entries, ...deletes, forget: trust.forget,
+    linked, probed, reading, granted, machineOf, sensitiveRefusal,
   };
 }

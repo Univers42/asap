@@ -60,6 +60,7 @@ export function writeMethods(session, { checkPath, kindOf }) {
     advertised,
     inspect: async (path) => ownerOf(await session.call("lstat", { path: checkPath(path) }), kindOf),
     inspectHandle: async (handle) => ownerOf(await session.call("fstat", { handle }), kindOf),
+    openRead: (path) => session.call("open", { path: checkPath(path) }),
     createExclusive: (path) => session.call("open", { path: checkPath(path), mode: "create" }),
     writeAll: (handle, bytes) => writeAll(session, handle, bytes),
     writeAt: (handle, offset, bytes) => writeAll(session, handle, bytes, offset),
