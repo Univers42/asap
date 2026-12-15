@@ -74,6 +74,14 @@ describe("writes", () => {
     assert.ok(fs.existsSync(f), "the writer never completed a write");
     assert.deepEqual(fs.readdirSync(root).filter((n) => n !== "a.omd" && !n.endsWith(".asap-tmp")), []);
   });
+  it("writePage keeps a 0600 page at 0600", (t) => {
+    const root = tmpRoot();
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const file = path.join(root, "private.omd");
+    fs.writeFileSync(file, "old", { mode: 0o600 });
+    W.writePage(file, "new");
+    assert.equal(fs.statSync(file).mode & 0o7777, 0o600);
+  });
   it("refuses a 0o444 page with EACCES and writes after chmod 0o644", (t) => {
     if (process.platform === "win32" || process.getuid?.() === 0) return t.skip("chmod 0o444 does not block writes");
     const root = tmpRoot();

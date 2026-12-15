@@ -9,7 +9,7 @@ import { tempName } from "./remoteNames.mjs";
 // The machine half of WRITES-CONTRACT's closed why set, each with the one code it travels with, so
 // the frame words a refusal from a name and main never sends free text (mirrors W1's hostFsWhy).
 export const MACHINE_WHY = Object.freeze({
-  git: "PermissionDenied", "too-large": "TooLarge", "shared-path": "PermissionDenied", "not-yours": "ReadOnly",
+  os: "PermissionDenied", git: "PermissionDenied", "too-large": "TooLarge", "shared-path": "PermissionDenied", "not-yours": "ReadOnly",
   "unsafe-rename": "ReadOnly", "no-atomic-replace": "Unsupported", name: "Unsupported", "server-read-only": "ReadOnly",
 });
 

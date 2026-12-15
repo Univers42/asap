@@ -33,7 +33,8 @@ const EOF = Symbol("eof");
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 // `mode` carries the permission bits so a stat can say read-only (owner write bit, VS Code's rule).
-const describe = ({ size, permissions, mtime }) => ({
+const describe = ({ size, permissions, mtime, uid }) => ({
+  uid: uid ?? null,
   kind: (permissions !== null && KIND[permissions & 0o170000]) || "other",
   size,
   mtimeMs: mtime === null ? null : mtime * 1000,

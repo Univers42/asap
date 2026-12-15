@@ -176,8 +176,25 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
       }, record);
     }
 
+    async function stat(record, request) {
+      if (edits.granted(record)) {
+        let prepared = false;
+        try {
+          return await edits.linked(record, (client, uid) => {
+            prepared = true;
+            return ops.stat(client, record.path, request, uid);
+          });
+        } catch (error) {
+          if (prepared) throw error;
+        }
+      }
+      // A failed trust probe must leave the file readable without granting edits.
+      return edits.reading(record, (client) => ops.stat(client, record.path, request, null));
+    }
+
     function served(session, record, request) {
       const { op, rel } = request;
+      if (op === "stat") return enqueue(session, () => stat(record, request), direct);
       if (op === "watch") return enqueue(session, () => watch(session, record, rel), direct);
       return enqueue(session, () => gate(record.machine, (client) => ops[op](client, record.path, request), record), direct);
     }

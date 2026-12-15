@@ -8,6 +8,7 @@ import { posix } from "node:path";
 import { FS_LIMITS, isFsRel } from "./.generated/hostfs/fs-wire.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { isLabel } from "./machineRoots.mjs";
+import { remoteRefusal } from "./remoteWritable.mjs";
 import { isOurTemp } from "./remoteNames.mjs";
 
 // Caveat: past 64 symlinks in one listing the rest show as "symlink" (not opened in the Explorer)
@@ -77,19 +78,22 @@ export async function list(client, root, { rel }) {
 
 // Caveat: SFTP v3 times are whole seconds and some servers omit size or time; a missing one reads
 // 0, so an editor's "changed on disk" check sees no change within the same second.
-const shape = (info) => ({
+// Caveat: a chmod between stat and rename can go unseen. Root normally passes OS
+// access checks, but the same SFTP owner rule applies to every link.
+const shape = (info, linkUid) => ({
   kind: info.kind,
   size: info.size ?? 0,
   mtimeMs: Math.floor(info.mtimeMs ?? 0),
-  readOnly: typeof info.mode === "number" && (info.mode & 0o200) === 0,
+  readOnly: info.kind === "file" ? remoteRefusal(info, linkUid) !== null
+    : typeof info.mode === "number" && (info.mode & 0o200) === 0,
 });
 
-async function statOf(client, path) {
-  try { return shape(await client.stat(path)); } catch (error) { throw fsFail(error); }
+async function statOf(client, path, linkUid) {
+  try { return shape(await client.stat(path), linkUid); } catch (error) { throw fsFail(error); }
 }
 
-export async function stat(client, root, { rel }) {
-  return statOf(client, await target(client, root, rel));
+export async function stat(client, root, { rel }, linkUid = null) {
+  return statOf(client, await target(client, root, rel), linkUid);
 }
 
 /** The folder a watch polls: resolved like list, and a folder (a file is NotADirectory). */

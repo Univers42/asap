@@ -11,25 +11,21 @@ const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { treeHash } = require("./tree-hash");
-
 const NATIVE = path.join(__dirname, "..", "native");
 const load = (file) => import(pathToFileURL(path.join(NATIVE, file)).href);
 let codec, openWorkspace, externalRules, derivedId, portableName;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
 before(async () => {
   codec = await load(path.join(".generated", "omdCodec.mjs"));
   ({ openWorkspace } = await load("pageFiles.mjs"));
   ({ externalRules, derivedId } = await load("externalPages.mjs"));
   ({ portableName } = await load("workspaceFs.mjs"));
 });
-
 // Some of these folders hold tens of thousands of files (the LF41 caps); left behind, a few runs
 // use up /tmp's inodes.
 const made = [];
 const tempDir = (prefix) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); made.push(dir); return dir; };
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
-
 function rig({ cap, confirmTrashFolder } = {}) {
   const root = tempDir("asap-external-");
   const trashed = [];
@@ -39,9 +35,7 @@ function rig({ cap, confirmTrashFolder } = {}) {
   const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
   return { root, open, put, trashed };
 }
-
 const tree = treeHash;
-
 const refusal = (body) => (e) => { assert.equal(e.status, 409); assert.deepEqual(e.body, body); return true; };
 
 describe("an external workspace writes nothing until the app writes (ADR 0100 LF42)", () => {
@@ -156,6 +150,17 @@ describe("an external page whose body a save would change is read-only (ADR 0100
     assert.equal(tree(root), before);
   });
 
+  it("a 0444 id-less page still lists, read-only, file unchanged", (t) => {
+    if (process.platform === "win32" || process.getuid?.() === 0) return t.skip("chmod does not block writes");
+    const root = tempDir("asap-unstamped-");
+    fs.writeFileSync(path.join(root, "locked.omd"), "body\n", { mode: 0o444 });
+    const before = tree(root);
+    const store = openWorkspace({ root, workspaceId: "w1", ownerId: "u1", codec });
+    const [page] = store.list();
+    assert.equal(page.fileReadOnly, "os_read_only");
+    assert.equal(store.get(page._id).fileReadOnly, "os_read_only");
+    assert.equal(tree(root), before);
+  });
   it("0o444 own-workspace page reports os_read_only, refuses PATCH, and clears after chmod 0o644", (t) => {
     if (process.platform === "win32" || process.getuid?.() === 0) return t.skip("chmod 0o444 does not block writes");
     const root = tempDir("asap-own-ro-");
