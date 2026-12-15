@@ -98,7 +98,12 @@ async function covered(interrupt) {
   await requireFocus();
 }
 
+// The app first takes the front: a copy started in the background (macOS `open -g`) never had focus, so
+// "away" could not take it and S1-e read that as a failed switch (Mac, 2026-12-15).
 async function switchWindows() {
+  execSync(back, { stdio: "ignore" });
+  await sleep(1000);
+  if (!await evaluate(page, "document.hasFocus()")) throw new Error("front_failed");
   execSync(away, { stdio: "ignore" });
   await sleep(1000);
   const lost = await evaluate(page, "!document.hasFocus()");
