@@ -22,6 +22,12 @@ corrupted, not where it came from.
 | Debian 12+, Ubuntu 22.04+ (x64) | `*.deb` | `sudo apt install ./osionos-desktop_<version>_amd64.deb` |
 | Other Linux (x64, glibc 2.35 or newer) | `*.AppImage` | `chmod +x osionos-*.AppImage && ./osionos-*.AppImage` |
 
+A file opens editable unless your system forbids writing it, as in VS Code. A file you may not
+change (its permissions, its owner, a locked flag or an access rule) opens read-only and says
+"Your system does not let you change this file."; change its permissions in a terminal and the open
+tab unlocks. After one click in a file you can switch to another app and back, or let a notice pass
+over it, and keep typing without clicking again.
+
 Under the Liquid Glass look, a profile made with this version has glass buttons and sliders that
 bend the light at their edges. A profile that already existed keeps its painted buttons: choose
 **Refracting** under Settings → Preferences → Style → Glass buttons to get them. On macOS the same
