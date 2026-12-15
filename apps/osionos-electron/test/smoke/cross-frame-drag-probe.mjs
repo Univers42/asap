@@ -9,7 +9,7 @@
 // visible files frame whose URL holds [target url part] (default: any). The probe sets the MIME
 // itself in the source's dragstart and accepts it in the target's dragover (what MW69/MW73 would
 // do); the app's own drop handlers in the target never see the probe's drag.
-// Exit 0: the drop arrived trusted with the MIME read back; 1: measured no; 2: setup; 3: Mac in use.
+// Exit 0: the drop arrived trusted with the MIME read back; 1: measured no; 2: setup; 3: Mac in use or locked.
 // U16_ALT=1 holds Alt through the drag (linux only) to see whether the drop reads it (MW78's copy).
 // Caveat: one drag, one pair of frames; a drop that arrives late (after 1.5 s) reads as no.
 import { execFileSync } from "node:child_process";
@@ -106,6 +106,8 @@ function linuxDrag() {
 }
 
 function macDrag() {
+  // A locked session sends CGEventPost to the lock screen: no window gets the drag and it reads as "U16 no".
+  if (/"CGSSessionScreenIsLocked"=Yes/.test(execFileSync("ioreg", ["-n", "Root", "-d1"], { encoding: "utf8" }))) { console.log("SKIP the Mac screen is locked; not taking the pointer"); process.exit(3); }
   const idle = Math.floor(Number(/"HIDIdleTime" = (\d+)/.exec(execFileSync("ioreg", ["-c", "IOHIDSystem"], { encoding: "utf8" }))?.[1] ?? 0) / 1e9);
   if (idle < 20) { console.log(`SKIP the Mac is in use (idle ${idle} s); not taking the pointer`); process.exit(3); }
   execFileSync("osascript", ["-e", `tell application "System Events" to set frontmost of (first process whose unix id is ${Number(macPid)}) to true`]);
