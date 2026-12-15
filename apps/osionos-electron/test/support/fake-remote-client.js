@@ -3,8 +3,9 @@
 // absolute path → node ({kind:"dir"}, {kind:"file", data}, or a symlink {to}). Every call is
 // recorded in `calls`, so a test proves which paths were asked and that nothing else was.
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
-const wire = () => import(path.join(__dirname, "..", "..", "native", ".generated", "hostfs", "fs-errors.mjs"));
+const wire = () => import(pathToFileURL(path.join(__dirname, "..", "..", "native", ".generated", "hostfs", "fs-errors.mjs")).href);
 
 const HOME = "/home/zz-probe-user";
 

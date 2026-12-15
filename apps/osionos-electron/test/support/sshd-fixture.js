@@ -76,7 +76,8 @@ function writeConfig(dir, { port, address, authorize, sftp, logFile, banner, key
  * authorized_keys, as an owner pastes the write key line (MW16).
  */
 async function startSshd({ authorize = true, sftp = true, address = "127.0.0.1", port = null, logFile = null, hostKeyType = "ed25519", banner = null, keyOptions = null } = {}) {
-  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "asap-sshd-"));
+  // sftp realpath answers with symlinks resolved; macOS tmpdir is a /var link to /private/var.
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "asap-sshd-")));
   fs.chmodSync(dir, 0o700);
   keygen(path.join(dir, "host_key"), hostKeyType);
   for (const name of ["other_host_key", "client_key"]) keygen(path.join(dir, name));

@@ -25,7 +25,7 @@ export const TEXT_NAME = "notes.txt";
 export const TEXT_BODY = "Hello from machine R.\nSecond line.\n";
 // A save keeps the file's mode, so the text file starts with one a fresh file would not get.
 export const TEXT_MODE = 0o640;
-// Group-writable: a save below it must be refused with the shared-path line (MW5).
+// World-writable: a save below it must be refused with the shared-path line (MW5).
 export const SHARED_DIR = "shared";
 export const SHARED_DOC = "doc.txt";
 export const SHARED_BODY = "Under a folder others can change.\n";
@@ -56,7 +56,7 @@ function writeFolder() {
   writeFileSync(join(root, TEXT_NAME), TEXT_BODY);
   chmodSync(join(root, TEXT_NAME), TEXT_MODE);
   mkdirSync(join(root, SHARED_DIR));
-  chmodSync(join(root, SHARED_DIR), 0o775);
+  chmodSync(join(root, SHARED_DIR), 0o777);
   writeFileSync(join(root, SHARED_DIR, SHARED_DOC), SHARED_BODY);
   writeFileSync(join(root, UNICODE_NAME), "unicode\n");
   writeFileSync(join(root, "deep", "inner", "leaf.txt"), "leaf\n");

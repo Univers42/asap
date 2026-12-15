@@ -50,6 +50,9 @@ async function host(t, { trashAnswer }) {
 
 const trashBoxes = (boxes) => boxes.filter((box) => box.buttons.includes("Move to Trash"));
 
+// Host folders are read-only on Windows (ADR 0099, LF23, LF49): a delete never reaches the box there.
+const WRITES = { skip: process.platform === "win32" ? "host folders are read-only on win32 (LF23, LF49)" : false };
+
 describe("the files host's delete box is main's own (LF56, LF57)", () => {
   it("names a file and a folder with its exact count, Cancel first and the default", () => {
     const file = deleteBox({ label: "~/notes", name: "a.md" });
@@ -62,7 +65,7 @@ describe("the files host's delete box is main's own (LF56, LF57)", () => {
     assert.match(deleteBox({ label: "~/notes", name: "drafts", folder: true, count: 12 }).detail, /It holds 12 items\./);
   });
 
-  it("moves the entry to the given Trash on the second button only", async (t) => {
+  it("moves the entry to the given Trash on the second button only", WRITES, async (t) => {
     const { remove, boxes, trashed, folder, bin, label } = await host(t, { trashAnswer: 1 });
     assert.deepEqual(await remove("drafts", true), { ok: true, deleted: true });
     assert.deepEqual(trashed, [path.join(folder, "drafts")]);
@@ -74,7 +77,7 @@ describe("the files host's delete box is main's own (LF56, LF57)", () => {
   });
 
   for (const [why, response] of [["Cancel", 0], ["Escape", -1]]) {
-    it(`leaves the entry where it is on ${why}`, async (t) => {
+    it(`leaves the entry where it is on ${why}`, WRITES, async (t) => {
       const { remove, boxes, trashed, folder } = await host(t, { trashAnswer: response });
       assert.deepEqual(await remove("a.md"), { ok: true, deleted: false });
       assert.equal(trashBoxes(boxes).length, 1);

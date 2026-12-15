@@ -5,13 +5,14 @@ const { describe, it, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { machinePasteWorld, MACHINE, ID_A, ID_B } = require("./support/machine-paste-world.js");
+const { sftpServerSkipReason } = require("./support/fake-sftp-server.js");
 
 const made = [];
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
 
 const modeOf = (file) => fs.statSync(file).mode & 0o777;
 
-describe("paste across this computer and a machine", () => {
+describe("paste across this computer and a machine", { skip: sftpServerSkipReason() ?? false }, () => {
   it("copies a local folder onto the machine with every byte read back and no temp left", async (t) => {
     const at = await machinePasteWorld(t, made);
     at.rig.write(ID_A, "dir/x.md", "hello");

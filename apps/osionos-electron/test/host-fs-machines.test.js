@@ -96,9 +96,35 @@ describe("one kind per root (MS19)", { skip: process.platform === "win32" && "Wi
   });
 
   it("serves a machine root from its own session without asking the local roots", async () => {
-    assert.deepEqual((await world.answer({ op: "stat", session, root, rel: "a.md" })).body, { ok: true, kind: "file", size: 11, mtimeMs: 1700000000000 });
+    assert.deepEqual((await world.answer({ op: "stat", session, root, rel: "a.md" })).body, { ok: true, kind: "file", size: 11, mtimeMs: 1700000000000, readOnly: true });
     assert.equal(world.link.runs, 1);
     assert.deepEqual(world.resolved, []);
+  });
+
+  it("stat learns the uid only with a grant, fails closed and reuses the prepared link", async () => {
+    const client = world.link.client;
+    const original = client.stat.bind(client);
+    client.stat = async (p) => ({ ...await original(p), uid: 42, mode: 0o644 });
+    const readOnly = async () => (await world.answer({ op: "stat", session, root, rel: "a.md" })).body.readOnly;
+    let probes = 0;
+    client.createExclusive = async () => { probes++; throw new Error("denied"); };
+    assert.equal(await readOnly(), true);
+    assert.equal(probes, 0);
+    await world.store.setAllowEdits(root, true);
+    assert.equal(await readOnly(), true);
+    assert.equal(probes, 1);
+    Object.assign(client, {
+      createExclusive: async (at) => { probes++; return at; },
+      inspectHandle: async () => ({ uid: 42 }),
+      closeHandle: async () => {},
+      remove: async () => {},
+      inspect: async () => ({ uid: 42, mode: 0o755, kind: "dir" }),
+      rename: async () => { throw new Error("taken"); },
+    });
+    assert.equal(await readOnly(), false);
+    const learned = probes;
+    assert.equal(await readOnly(), false);
+    assert.equal(probes, learned);
   });
 
   it("serves a local root from an unscoped session without the link", async () => {
@@ -249,4 +275,24 @@ describe("no remote path, host or user leaves main (MS23)", { skip: process.plat
     assert.ok(world.seen.length > 20);
     assert.doesNotMatch(text, LEAK);
   });
+});
+
+it("a local Connector save refusal reaches the page with its OS reason", async (t) => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { createEditOps } = await import("../native/hostFsEdits.mjs");
+  const { fsFail } = await import("../native/.generated/hostfs/fs-errors.mjs");
+  // The real path: macOS's tmpdir is under the /var link and Windows's may be an 8.3 short name, and
+  // saveLanding refuses either before the injected save runs.
+  const real = fs.realpathSync.native(fs.mkdtempSync(path.join(require("node:os").tmpdir(), "local-refusal-")));
+  t.after(() => fs.rmSync(real, { recursive: true, force: true }));
+  const edits = createEditOps({
+    roots: { access: async () => ({ real, allowEdits: true }) },
+    spaces: { refusesSave: () => false },
+    enqueue: (_, task) => task(),
+    ops: { save() { throw Object.assign(fsFail("PermissionDenied"), { why: "os" }); } },
+  });
+  const request = { root: LOCAL_ID, rel: "a.md", expect: null, create: true, overwrite: false };
+  const saves = { take: () => ({ commit: request }), drop() {} };
+  assert.deepEqual(await edits.write({ saves }, request), { error: "PermissionDenied", why: "os" });
 });

@@ -30,7 +30,8 @@ test("a machine folder is stored editable (no readOnly field) and listed by its 
   assert.deepEqual(store.list(B), []);
   assert.deepEqual(store.find(added.id), { id: added.id, machine: A, path: "/home/zz-probe-user/code", label: "~/code" });
   assert.equal(store.has(added.id), true);
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  // Windows has no POSIX mode bits: node reports every writable file as 0o666 there.
+  assert.equal(fs.statSync(file).mode & 0o777, process.platform === "win32" ? 0o666 : 0o600);
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ["machine-folders.json"], "temp then rename leaves no temp file");
   assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).version, 1);
 });

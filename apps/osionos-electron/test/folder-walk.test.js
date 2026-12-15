@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const modulePath = path.join(__dirname, "..", "native", "folderWalk.mjs");
 const made = [];
@@ -19,7 +20,7 @@ describe("LF58 folder walk", { skip: process.platform === "win32" && "Windows is
   };
 
   beforeEach(async () => {
-    ({ walkFolder } = await import(modulePath));
+    ({ walkFolder } = await import(pathToFileURL(modulePath).href));
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folder-walk-")));
     made.push(dir);
   });

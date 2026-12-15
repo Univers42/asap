@@ -14,6 +14,8 @@ const KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwmP2ztn5D3cYz5Vt0dB2lFq1nKk8i
 const RSA = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC7";
 const route = (host) => ({ id: "r1", name: "Office", host });
 const machine = (ssh = {}) => ({ id: "0b5c6e2a-1f3d-4c1e-9a7b-3d2f1e0c9b8a", ssh: { user: "alice", port: 2222, routes: [route("10.0.0.5")], hostKeys: [KEY], ...ssh } });
+// sshArgv names the platform null device; Windows OpenSSH reads NUL.
+const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
 const KH = "/data dir/machines/0b5c6e2a-1f3d-4c1e-9a7b-3d2f1e0c9b8a.known_hosts";
 
 test("MS4/MS5: the argv is exactly the ruled list, with HostName, -p and -l always passed", async () => {
@@ -23,7 +25,7 @@ test("MS4/MS5: the argv is exactly the ruled list, with HostName, -p and -l alwa
   const o = (value) => ["-o", value];
   assert.deepEqual(argv, [
     "-s", "-T", ...o("BatchMode=yes"), ...o("NumberOfPasswordPrompts=0"), ...o("StrictHostKeyChecking=yes"),
-    ...o(`UserKnownHostsFile="${KH}"`), ...o("GlobalKnownHostsFile=/dev/null"),
+    ...o(`UserKnownHostsFile="${KH}"`), ...o(`GlobalKnownHostsFile=${NULL_DEVICE}`),
     ...o(`HostKeyAlias=asap-${m.id}`), ...o("HostKeyAlgorithms=ssh-ed25519"),
     ...o("CheckHostIP=no"), ...o("UpdateHostKeys=no"), ...o("KnownHostsCommand=none"),
     ...o("VerifyHostKeyDNS=no"), ...o("CanonicalizeHostname=no"),
@@ -126,7 +128,7 @@ const HOSTILE = [
 const OVERRIDDEN = {
   requesttty: "false", controlmaster: "false", forwardagent: "no", forwardx11: "no", forwardx11trusted: "no",
   permitlocalcommand: "no", tunnel: "false", escapechar: "none", sessiontype: "subsystem", stdinnull: "no",
-  forkafterauthentication: "no", batchmode: "yes", stricthostkeychecking: "true", globalknownhostsfile: "/dev/null",
+  forkafterauthentication: "no", batchmode: "yes", stricthostkeychecking: "true", globalknownhostsfile: NULL_DEVICE,
   checkhostip: "no", updatehostkeys: "false", connecttimeout: "4", connectionattempts: "1", numberofpasswordprompts: "0",
   serveraliveinterval: "15", serveralivecountmax: "2", loglevel: "INFO", clearallforwardings: "yes", hostkeyalgorithms: "ssh-ed25519",
   verifyhostkeydns: "false", canonicalizehostname: "false",

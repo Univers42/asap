@@ -37,7 +37,7 @@ test("MW37: a folder on a server that writes safely is shown with edits on, and 
 
 for (const [name, options, mode, why] of [
   ["an internal-sftp -R server", { serverReadOnly: true }, 0o755, "server-read-only"],
-  ["a group-writable folder (MW6)", {}, 0o775, "shared-path"],
+  ["a world-writable folder (MW6)", {}, 0o777, "shared-path"],
   ["a server whose RENAME replaces (MW13)", { onRequest: asPosixRename }, 0o755, "unsafe-rename"],
 ]) {
   test(`MW37: ${name} is still shown, read-only with its why, and never takes a save`, { skip }, async (t) => {

@@ -1,6 +1,6 @@
 "use strict";
 // The workspace folder rules (groot ADR 0092 F1–F3, F5, kill criteria 2 and 3).
-const { describe, it, before } = require("node:test");
+const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -73,6 +73,31 @@ describe("writes", () => {
     }
     assert.ok(fs.existsSync(f), "the writer never completed a write");
     assert.deepEqual(fs.readdirSync(root).filter((n) => n !== "a.omd" && !n.endsWith(".asap-tmp")), []);
+  });
+  it("writePage keeps a 0600 page at 0600", (t) => {
+    if (process.platform === "win32") return t.skip("Windows keeps no group or other mode bits");
+    const root = tmpRoot();
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const file = path.join(root, "private.omd");
+    fs.writeFileSync(file, "old", { mode: 0o600 });
+    W.writePage(file, "new");
+    assert.equal(fs.statSync(file).mode & 0o7777, 0o600);
+  });
+  it("refuses a 0o444 page with EACCES and writes after chmod 0o644", (t) => {
+    if (process.platform === "win32" || process.getuid?.() === 0) return t.skip("chmod 0o444 does not block writes");
+    const root = tmpRoot();
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const f = path.join(root, "locked.omd");
+    const initial = page("p", "keep");
+    const h = W.writePage(f, initial, { expectHash: null });
+    fs.chmodSync(f, 0o444);
+    assert.throws(() => W.writePage(f, page("p", "new"), { expectHash: h }), { code: "EACCES" });
+    assert.equal(fs.readFileSync(f, "utf8"), initial);
+    assert.equal(fs.statSync(f).mode & 0o777, 0o444);
+    assert.deepEqual(fs.readdirSync(root), ["locked.omd"]);
+    fs.chmodSync(f, 0o644);
+    W.writePage(f, page("p", "new"), { expectHash: h });
+    assert.match(fs.readFileSync(f, "utf8"), /new/);
   });
 });
 

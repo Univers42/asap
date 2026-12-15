@@ -10,6 +10,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { startSshd, sshdSkipReason } = require("./support/sshd-fixture.js");
 const { defer } = require("./support/defer.js");
+const { writeNonUtf8Name, nonUtf8SkipReason } = require("./support/non-utf8-name.js");
 
 const SKIP = { skip: sshdSkipReason() ?? false, timeout: 30_000 };
 const CHILD_ENV = { PATH: process.env.PATH, HOME: process.env.HOME };
@@ -30,7 +31,7 @@ function tree(t) {
   fs.symlinkSync("a", path.join(root, "link-dir"));
   fs.symlinkSync("../outside", path.join(root, "link-out"));
   fs.symlinkSync("missing", path.join(root, "dangling"));
-  fs.writeFileSync(Buffer.concat([Buffer.from(`${root}/`), Buffer.from([0xff, 0xfe])]), "x");
+  writeNonUtf8Name(root, [0xff, 0xfe]);
   return root;
 }
 
@@ -48,7 +49,8 @@ async function world(t) {
   const root = tree(t);
   const calls = (op, request) => [
     local[op](root, request.rel, request.offset, request.length),
-    link.run((client) => remote[op](client, root, request)),
+    // The sshd runs as this user, so the link's uid is ours: stat's readOnly then matches the local answer.
+    link.run((client) => remote[op](client, root, request, process.getuid())),
   ];
   return { both: (op, request) => Promise.all(calls(op, request)), calls };
 }
@@ -70,7 +72,7 @@ test("PARITY: list answers the same entries and kinds for nested, empty and link
   ]);
 });
 
-test("PARITY difference: a name that is not UTF-8 is listed locally as U+FFFD and skipped on a machine", SKIP, async (t) => {
+test("PARITY difference: a name that is not UTF-8 is listed locally as U+FFFD and skipped on a machine", { ...SKIP, skip: SKIP.skip || nonUtf8SkipReason() }, async (t) => {
   const w = await world(t);
   const [mine, theirs] = await w.both("list", { rel: "" });
   assert.equal(mine.entries.filter((e) => e.name.includes("�")).length, 1);

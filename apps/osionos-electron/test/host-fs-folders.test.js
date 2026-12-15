@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { fakeRoots } = require("./fake-roots");
 
 const modulePath = path.join(__dirname, "..", "native", "hostFsSessions.mjs");
@@ -27,7 +28,7 @@ describe("New folder in a This computer root (LF49-LF52)", { skip: process.platf
   const isDir = (rel) => fs.statSync(path.join(dir, rel), { throwIfNoEntry: false })?.isDirectory() === true;
 
   beforeEach(async () => {
-    ({ createFsSessions } = await import(modulePath));
+    ({ createFsSessions } = await import(pathToFileURL(modulePath).href));
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-folders-")));
     made.push(dir);
     fs.mkdirSync(path.join(dir, "src"));
@@ -102,7 +103,7 @@ describe("New folder in a This computer root (LF49-LF52)", { skip: process.platf
   });
 
   it("LF50 runs one structural op at a time per root, and a second create of one name is AlreadyExists", async () => {
-    const fsOps = await import(opsPath);
+    const fsOps = await import(pathToFileURL(opsPath).href);
     let running = 0;
     let most = 0;
     const mkdirOne = async (root, rel) => {

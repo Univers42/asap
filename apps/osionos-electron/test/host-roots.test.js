@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const modulePath = path.join(__dirname, "..", "native", "hostRoots.mjs");
 
@@ -17,7 +18,7 @@ describe("hostRoots (ADR 0098 LF14 LF18 LF25)", { skip: process.platform === "wi
   });
 
   beforeEach(async () => {
-    ({ openHostRoots } = await import(modulePath));
+    ({ openHostRoots } = await import(pathToFileURL(modulePath).href));
     base = fs.mkdtempSync(path.join(os.tmpdir(), "host-roots-"));
     home = make("home");
     userData = make("home", ".config", "ASAP");

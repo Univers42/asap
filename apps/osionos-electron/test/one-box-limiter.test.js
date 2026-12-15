@@ -14,7 +14,8 @@ const { folderDialogs } = require("../desktop-folder-dialogs");
 const { offerWhenFocused, FOLDER_NAME } = require("../desktop-own-folder");
 
 // A wrong limiter leaves a box waiting on a click that never comes; the bound turns that into a failure.
-const BOUNDED = { timeout: 10_000 };
+// Every test opens a machine box; the files edition makes no machines on win32 (MS27).
+const BOUNDED = { timeout: 10_000, skip: process.platform === "win32" ? "no machines on win32 (MS27)" : false };
 const office = { kind: "ssh", label: "Studio", user: "alice", routes: [{ name: "Office", host: "10.0.0.5" }] };
 
 function gate() {

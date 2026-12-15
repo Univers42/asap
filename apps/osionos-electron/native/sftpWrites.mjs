@@ -15,6 +15,7 @@ const MODE_BITS = 0o7777;
 export const ownerOf = (attrs, kindOf) => ({
   ...kindOf(attrs),
   uid: attrs.uid,
+  gid: attrs.gid ?? null,
   mode: attrs.permissions === null ? null : attrs.permissions & MODE_BITS,
 });
 

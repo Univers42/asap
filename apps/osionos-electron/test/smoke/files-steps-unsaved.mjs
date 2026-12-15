@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { sleep } from "./smoke-cdp.mjs";
 import { until } from "./machines-page.mjs";
 import { paneIframe } from "./machines-frames.mjs";
 import { DISK, DISK_ROOT } from "./files-disk-fixture.mjs";
@@ -66,6 +67,9 @@ export async function stepsUnsaved(ctx) {
   const held = kept && disk === before ? "kept unsaved, disk unchanged" : open && disk === `${before}x` ? "saved by the editor itself" : null;
   ctx.say("close-all-asks-before-unsaved-changes", asked.chosen && Boolean(asked.text?.includes(FILE)) && asked.focused === "Cancel" && asked.gone && held !== null,
     `Close All ${asked.chosen ? "chosen" : "not chosen"}, box ${JSON.stringify(asked.text)}, focused ${JSON.stringify(asked.focused)}, closed by Escape ${asked.gone}, edit ${held ?? `lost: tab ${open ? "open" : "closed"}, disk ${JSON.stringify(disk)}`}`);
+  // WHY: the box covered the frame, and IntersectionObserver v2 says "visible" again up to ~100 ms
+  // after it is gone; a press before that is refused by design (LF31), and the undo then never lands.
+  await sleep(400);
   await ctx.fr.press(frame, paneIframe, VIEW_LINES);
   await ctx.p.key("z", "KeyZ", 2);
   // The disk is the truth: an armed editor saves the undone text 1.2 s after the key, even when the
