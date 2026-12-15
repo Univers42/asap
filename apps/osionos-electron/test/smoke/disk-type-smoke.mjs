@@ -1,10 +1,12 @@
 // ADR 0118 retired the arm gate: on the installed app, keys typed into a local file land and
 // save with no arm press — after a press, after the page moves focus into the frame, under a
-// cover, after an app switch away and back, and after focus is stolen and returned. Run beside
-// a started ASAP Local with an editable grant, on a closed, disposable text file containing "a".
+// cover, after an app switch away and back, and the page keeps the focus it takes from the file.
+// Run beside a started ASAP Local with an editable grant, on a closed, disposable text file
+// containing "a".
 //   node disk-type-smoke.mjs <debug port> <top-level file name> <absolute path> [--away "<shell cmd>" --back "<shell cmd>"]
-// On 0.6.75 (gate still in) T2, T3 and T5 fail and T1, T4 pass (Linux Xvfb, 2026-12-15), so those
-// three rows are the ones that catch the gate; T6 passed there too and proves nothing alone.
+// On 0.6.75 (gate still in) T2, T3 and the old T5 (stolen-focus-then-back) fail and T1, T4 pass
+// (Linux Xvfb, 2026-12-15), so those rows catch the gate; T6 passed there too and proves nothing
+// alone. 0.6.81 had a give-back that failed the new T5 14/20; 0.6.80 0/20.
 // Caveat: a saved row waits 4 s for the autosave debounce, so a slow host can give a noisy but
 // safe FAIL. A person using the window can skew results either way.
 import { execSync } from "node:child_process";
@@ -103,20 +105,42 @@ async function switchWindows() {
   if (!lost || !await evaluate(page, "document.hasFocus()")) throw new Error("switch_failed");
 }
 
-async function steal() {
-  await run(`
-    const input = document.createElement("input");
-    input.id = "disk-type-input";
-    document.body.append(input);
-    input.focus();
-  `);
-  try {
-    if (!await until(() => evaluate(pane, "!document.hasFocus()"))) throw new Error("focus_not_stolen");
-    if (switchable) await switchWindows();
-  } finally {
-    await run(`iframe.focus(); document.getElementById("disk-type-input").remove();`);
+// 0.6.81's give-back inside the frame stole focus from a page input, so the launcher lost keys
+// to the file; T5 guards the regression by watching that the page keeps the focus it takes.
+// Caveat: a give-back later than the 1 s watch window escapes this row.
+async function pageKeepsFocus() {
+  const label = "T5 page-keeps-focus";
+  let pass = true;
+  let detail = "page input kept focus in 10/10 cycles";
+  for (let cycle = 1; cycle <= 10 && pass; cycle++) {
+    try {
+      await reset();
+      await arm();
+      await run(`
+        const input = document.createElement("input");
+        input.id = "disk-type-input";
+        document.body.append(input);
+        input.focus();
+      `);
+      if (!await until(() => evaluate(pane, "!document.hasFocus()"))) throw new Error("input never took focus");
+      for (let ms = 100; ms <= 1000 && pass; ms += 100) {
+        await sleep(100);
+        if (await evaluate(pane, "document.hasFocus()")) {
+          pass = false;
+          detail = `frame took focus back in cycle ${cycle} at ${ms} ms`;
+        } else if (!await evaluate(page, `document.activeElement === document.getElementById("disk-type-input")`)) {
+          pass = false;
+          detail = `page input lost focus in cycle ${cycle} at ${ms} ms`;
+        }
+      }
+    } catch (error) {
+      pass = false;
+      detail = `input failed: ${error?.message ?? error}`;
+    } finally {
+      await run(`document.getElementById("disk-type-input")?.remove();`);
+    }
   }
-  await requireFocus();
+  verdict.say(label, pass, detail);
 }
 
 // Monaco renders spaces as nonbreaking spaces and only mounts the visible lines.
@@ -196,7 +220,7 @@ async function smoke() {
     // disk-cdp counts skips as failures, so optional rows need a separate tally.
     verdicts().skip(awayRow, "no --away/--back");
   }
-  await row("T5 stolen-focus-then-back", async () => { await arm(); await steal(); await type(page, "f"); }, "f");
+  await pageKeepsFocus();
   await reset();
   // The gate's click prompt was the visible sign of its read-only lock; its return means a gate came back.
   const message = "Click in the file to edit it.";
