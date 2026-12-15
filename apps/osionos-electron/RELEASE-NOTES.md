@@ -25,7 +25,13 @@ corrupted, not where it came from.
 A file opens editable unless your system forbids writing it, as in VS Code. A file you may not
 change (its permissions, its owner, a locked flag or an access rule) opens read-only and says
 "Your system does not let you change this file."; change its permissions in a terminal and the open
-tab unlocks. After one click in a file you can switch to another app and back, or let a notice pass
+tab unlocks. On macOS and Linux, a file you own whose permissions alone forbid writing also offers
+**Make writable…**: ASAP asks in its own window, then gives your account, and only yours, the right
+to write it. **Make file read-only** in a file's menu takes that right away again. Neither follows a
+link or touches a file with a second name (a hard link); on Windows, change permissions in File
+Explorer for now. On a machine you reach over ssh, a folder only your own private group can write
+(Ubuntu's default) now takes your writes when that machine's /etc shows the group is yours alone; a
+folder another account can change still refuses. After one click in a file you can switch to another app and back, or let a notice pass
 over it, and keep typing without clicking again.
 
 Under the Liquid Glass look, a profile made with this version has glass buttons and sliders that
@@ -61,5 +67,11 @@ fingerprint in its own box before anything is saved, and uses the first route th
 - The machine must accept your SSH key already (`~/.ssh/authorized_keys` on it). Password and
   passphrase prompts, jump hosts and editing a machine's routes after adding it are not supported.
 - Not on Windows yet.
+
+An HTML file opens as a page in a web tab: choose **Open Preview to the Side** from its menu. The
+page runs as if opened from disk, with no access to your other files or to ASAP. Its own style
+sheets, classic scripts and images load. Web fonts it loads with `@font-face` do not load, and its
+text shows in the system font. Module scripts, workers and `fetch` of its local files do not load
+either.
 
 Not in this release: Intel Macs, sharing, signing in to an online workspace, and AI.

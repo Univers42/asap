@@ -9,13 +9,14 @@ const REVEAL = { darwin: "Reveal in Finder", win32: "Reveal in File Explorer" };
 
 // The frame's DesktopMenuItemId table (osionos desktopMenu.ts), label and group.
 const ROWS = new Map([
-  ["open", ["Open", 0]], ["preview", ["Preview", 0]], ["previewFull", ["Open Preview Full Size", 0]],
+  ["open", ["Open", 0]], ["preview", ["Open Preview to the Side", 0]], ["livePreview", ["Open Live Preview", 0]], ["previewFull", ["Open Preview Full Size", 0]],
   ["openToSide", ["Open to the Side", 0]], ["newFile", ["New file", 0]], ["newFolder", ["New folder", 0]],
   ["reveal", [null, 1]], ["openTerminal", ["Open in Integrated Terminal", 1]],
   ["cut", ["Cut", 2]], ["copy", ["Copy", 2]], ["paste", ["Paste", 2]], ["duplicate", ["Duplicate", 2]],
   ["copyPath", ["Copy Path", 3]], ["copyRelPath", ["Copy Relative Path", 3]],
   ["rename", ["Rename", 4]], ["delete", ["Delete", 4]],
-  ["collapse", ["Collapse Folders in Explorer", 5]], ["allowEdits", ["Allow edits…", 5]], ["makeReadOnly", ["Make read-only", 5]],
+  ["collapse", ["Collapse Folders in Explorer", 5]], ["allowEdits", ["Allow edits…", 5]],
+  ["makeFileReadOnly", ["Make file read-only", 5]], ["makeReadOnly", ["Make read-only", 5]],
 ]);
 
 /** Why the held items wait: the frame's HELD strings, named by key on the wire. */

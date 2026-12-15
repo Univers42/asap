@@ -72,12 +72,15 @@ const relayTo = (channel) => (listener) => {
 const browserApi = () => ({
   open: (tabId, text) => ipcRenderer.invoke("browser:open", tabId, text),
   search: (tabId, template, query) => ipcRenderer.invoke("browser:search", tabId, template, query),
-  openPreview: (tabId, url) => ipcRenderer.invoke("browser:preview", tabId, url),
+  openPreview: (tabId, url, options) => ipcRenderer.invoke("browser:preview", tabId, url, { live: options?.live === true }),
+  refreshPreview: (tabId) => ipcRenderer.invoke("browser:preview-refresh", tabId),
   place: (tabId, rect) => ipcRenderer.send("browser:place", tabId, rect),
   act: (tabId, action) => ipcRenderer.send("browser:act", tabId, action),
   close: (tabId) => ipcRenderer.send("browser:close", tabId),
   onState: relayTo("browser:state"),
   onChord: relayTo("browser:chord"),
+  // ADR 0112 HL13: a preview page's Show Source or Reveal, named relative to its token's folder.
+  onPreviewFile: relayTo("browser:preview-file"),
 });
 // ADR 0114 LS14: one snapshot per launcher open, then each visit or retitle as an append.
 const browsingHistoryApi = () => ({

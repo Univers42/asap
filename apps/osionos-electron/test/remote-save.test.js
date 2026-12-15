@@ -258,15 +258,17 @@ test("a rel that leaves the root is PermissionDenied before anything is written"
 });
 test("a node with mode 0o100444 and the link's uid is PermissionDenied with no temp or rename", async () => {
   const { saveFile } = await load("remoteSave.mjs");
+  // An injected client needs no sftp-server, so it runs on Windows too, where UID is undefined.
+  const uid = 1000;
   const calls = [];
   const client = {
     async realpath(p) { calls.push(["realpath", p]); return p; },
-    async inspect(p) { calls.push(["inspect", p]); return { kind: "file", size: 4, mtimeMs: 1700000000000, uid: UID, mode: 0o100444 }; },
+    async inspect(p) { calls.push(["inspect", p]); return { kind: "file", size: 4, mtimeMs: 1700000000000, uid, mode: 0o100444 }; },
     async advertised(ext) { calls.push(["advertised", ext]); return true; },
     async createExclusive(p) { calls.push(["createExclusive", p]); throw new Error("unexpected"); },
     async posixRename(from, to) { calls.push(["posixRename", from, to]); throw new Error("unexpected"); },
   };
-  const machine = { client, root: "/srv/notes", uid: UID };
+  const machine = { client, root: "/srv/notes", uid };
   assert.equal((await failure(saveFile(machine, { rel: "ro.md", bytes: Buffer.from("new"), options: REPLACE("keep") }))).error, "PermissionDenied");
   assert.deepEqual(calls.filter(([op]) => op === "createExclusive" || op === "posixRename"), []);
 });

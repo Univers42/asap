@@ -62,6 +62,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
       for (const item of entry.cache.values()) idle.delete(item);
       entry.cache.clear();
       entry.holds.clear();
+      entry.draining.clear();
     }
     clearOrigin(`${PREVIEW_SCHEME}://${token}`);
   }
@@ -99,6 +100,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
       if (!entry.cache) continue;
       for (const hold of entry.holds) sum += hold.bytes;
       for (const item of entry.cache.values()) if (item.pins > 0) sum += item.bytes;
+      for (const item of entry.draining) sum += item.bytes;
     }
     return sum;
   }
@@ -148,6 +150,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
       unpin(item) {
         if (item.pins === 0) return;
         item.pins -= 1;
+        if (item.pins === 0) entry.draining.delete(item);
         if (item.pins === 0 && live() && entry.cache.get(item.key) === item) idle.set(item, entry);
       },
       reserve(bytes) {
@@ -176,7 +179,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
   function mintSource(source, name) {
     makeRoom();
     const token = `p${base32(randomBytes(16))}`;
-    const entry = { folder: null, only: null, buffer: null, bytes: 0, tabId: null, timer: startUnbound(token), source, reads: 0, cache: new Map(), holds: new Set() };
+    const entry = { folder: null, only: null, buffer: null, bytes: 0, tabId: null, timer: startUnbound(token), source, reads: 0, cache: new Map(), holds: new Set(), draining: new Set() };
     entry.machine = machineOf(token, entry);
     tokens.set(token, entry);
     return urlOf(token, name);
@@ -195,6 +198,23 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
     return true;
   }
 
+  // HL4/HL7: only the owning tab drops a machine page's cache and read count; a file token reads
+  // the disk on every ask, so it has nothing to drop. An item still streaming moves to `draining`,
+  // counted against the budget until its answer ends. An unbound token keeps its 60 s timer.
+  function refresh(token, byTab) {
+    const entry = tokens.get(token);
+    if (!entry) return "gone";
+    if (entry.tabId === null || entry.tabId !== byTab) return "not-owner";
+    if (!entry.cache) return "ok";
+    for (const item of entry.cache.values()) {
+      idle.delete(item);
+      if (item.pins > 0) entry.draining.add(item);
+    }
+    entry.cache.clear();
+    entry.reads = 0;
+    return "ok";
+  }
+
   /** null when tabId may open url, else the openPreview reason (LP13). */
   function refusalFor(url, tabId) {
     if (tokenOf(url) === null) return "refused-scheme";
@@ -204,7 +224,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
   }
 
   return {
-    mint, claim, isBoundTo, refusalFor,
+    mint, claim, isBoundTo, refusalFor, refresh,
     folderOf: (token) => (tokens.get(token) || { folder: null }).folder,
     entryOf: (token) => tokens.get(token) || null,
     reserve,

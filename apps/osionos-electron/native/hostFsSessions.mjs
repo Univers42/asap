@@ -18,6 +18,7 @@ import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { createBoxLimiter } from "./hostFsBoxes.mjs";
 import { createFolderOps } from "./hostFsFolders.mjs";
 import { createWorkspaceOps } from "./hostFsWorkspaces.mjs";
+import { createModeOps } from "./hostFsModeOps.mjs";
 import { createEditOps } from "./hostFsEdits.mjs";
 import { createTransfers } from "./transferEngine.mjs";
 import { refusalOf } from "./hostFsWhy.mjs";
@@ -25,7 +26,6 @@ import { ACTION_OPS, createHostActions } from "./hostFsActions.mjs";
 import { createDownloads } from "./hostFsDownload.mjs";
 import { GIT_OPS } from "./hostFsGit.mjs";
 import { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
-
 export { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
 // The Connector browses $HOME by relative path; the desktop asks the OS dialog instead (chooseRoot).
@@ -34,7 +34,7 @@ const CONNECTOR_ONLY = new Set(["pick", "addRoot"]);
 const readOnlyOn = (platform, listed) => (platform === "win32" ? listed.map((root) => ({ ...root, readOnly: true })) : listed);
 
 export function createFsSessions({
-  roots, chooseFolder, confirmEdits = async () => false, confirmSensitive = async () => false, isFocused, isLive,
+  roots, chooseFolder, confirmWritable = async () => false, confirmEdits = async () => false, confirmSensitive = async () => false, isFocused, isLive,
   // The files edition's workspace registry and the owner's yes to a folder as workspace (ADR 0100).
   workspaces = null, confirmWorkspace = async () => false,
   ops = { ...fsOps, save: fsSave }, hub = createWatchHub(),
@@ -92,6 +92,7 @@ export function createFsSessions({
   const broadcast = (message) => { for (const session of sessions.values()) push(session, message); };
   const spaces = createWorkspaceOps({ roots, workspaces, confirmWorkspace, inOneBox, broadcast });
   const { allowEdits, makeReadOnly, sensitiveRefusal, editable, write, inTurnFile } = createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue });
+  const modes = createModeOps({ roots, spaces, editable, sensitiveRefusal, inOneBox, confirmSensitive, confirmWritable, enqueue, inTurnFile, platform, now: monotonic });
   // A download runs outside the session queue: its 10 s answer deadline would cut a long copy (BF45).
   const downloads = createDownloads({ inOneBox, chooseSave });
   const remote = machines?.({ inOneBox, broadcast, enqueue, copyText: host?.copyText ?? null, previewBuffer: host?.previewBuffer ?? null, previewSource: host?.previewSource ?? null, download: downloads.copy }) ?? null;
@@ -254,6 +255,7 @@ export function createFsSessions({
     if (request.op === "windowFocus") return { ok: true, ...windowFocus() };
     if (request.op === "menu") return menu ? menu({ items: request.items, held: request.held }) : { error: "Unsupported" };
     if (typeof request.root === "string" && !inScope(session, request.root)) return { error: "NotFound" };
+    if (Object.hasOwn(modes, request.op)) return modes[request.op](session, request);
     const routed = remote ? await remote.route(session, request) : null;
     if (routed) return routed;
     if (request.op === "chooseRoot") return choose();

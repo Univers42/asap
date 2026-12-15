@@ -55,6 +55,12 @@ function filesFrameKey(key, { fromId, mainFrame }) {
 // The owner's answer to a box over `win`, drawn as every other box is (askOwner); no window, no box.
 const askOver = async (dialog, win, box) => (win ? askOwner(dialog, [win], box) : false);
 
+const writableBox = ({ label, name }) => ({
+  buttons: ["Cancel", "Make writable"],
+  message: `Make “${name}” writable?`,
+  detail: `In “${label}”.\n\nThis adds write permission for you. Other programs you run can change this file too.`,
+});
+
 const editsBox = ({ label, path: folder }) => ({
   buttons: ["Keep read-only", "Allow edits"],
   message: `Allow edits in “${label}”?`,
@@ -242,6 +248,7 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   const sessions = createFsSessions({
     roots, chooseFolder, chooseSave, workspaces, machines: side.machines, inOneBox,
     confirmWorkspace: (root) => askOver(dialog, live(), workspaceBox(root)),
+    confirmWritable: (file) => askOver(dialog, live(), writableBox(file)),
     confirmEdits: (root) => askOver(dialog, live(), editsBox(root)),
     confirmSensitive: (file) => askOver(dialog, live(), sensitiveBox(file)),
     confirmDelete: (entry) => askOver(dialog, live(), deleteBox(entry)),
@@ -271,4 +278,4 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   };
 }
 
-module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, machineEditsBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, folderPicker, createWindowFocus, startFilesHost };
+module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, writableBox, editsBox, machineEditsBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, folderPicker, createWindowFocus, startFilesHost };

@@ -91,3 +91,18 @@ test("ASAP_FRAME_MENUS=1 hands every menu back to the frame, a focused window in
   assert.deepEqual(await pop({ items: [item("open")], held: null }), { error: "Unsupported" });
   assert.equal(popped.length, 0);
 });
+
+// Caveat: reads the frame's ROWS by regex, one `{ id: "…", group: N, label: () => "…"` per line; a row
+// whose label is computed (reveal) is skipped, and a row wrapped across lines is missed (under-reports).
+test("main labels and groups every row the frame's table offers, as the frame does", async (t) => {
+  const source = path.join(__dirname, "..", "..", "osionos", "app", "src", "editor-client", "desktopMenu.ts");
+  const fs = require("node:fs");
+  if (!fs.existsSync(source)) return t.skip("osionos checkout absent");
+  const rows = [...fs.readFileSync(source, "utf8").matchAll(/\{ id: "(\w+)", group: (\d), label: \(\) => "([^"]+)"/g)];
+  assert.ok(rows.length > 10, "the frame's table was read");
+  const { menuTemplate } = await load();
+  const labels = menuTemplate({ items: rows.map(([, id]) => item(id)), held: null }, "linux", () => {})
+    .map((row) => row.label ?? "--");
+  const expected = rows.flatMap(([, , group, label], index) => (index > 0 && rows[index - 1][2] !== group ? ["--", label] : [label]));
+  assert.deepEqual(labels, expected);
+});

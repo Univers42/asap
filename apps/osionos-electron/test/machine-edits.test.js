@@ -78,9 +78,9 @@ test("MW5: a server that refuses our temp leaves the folder read-only with a fix
   assert.deepEqual(at.boxes, []);
 });
 
-test("MW6: a group-writable shown folder is refused at Allow edits and on a kept grant's write", { skip }, async (t) => {
+test("MW6: a world-writable shown folder is refused at Allow edits and on a kept grant's write", { skip }, async (t) => {
   const at = await world(t);
-  fs.chmodSync(at.notes, 0o775);
+  fs.chmodSync(at.notes, 0o777);
   assert.deepEqual(await at.ask({ op: "allowEdits" }), { error: "PermissionDenied", why: "shared-path" });
   assert.deepEqual(at.boxes, []);
   await at.store.setAllowEdits(at.root, true);
@@ -136,7 +136,7 @@ test("MS23: every write answer and every why names no remote path, user or host,
   assert.deepEqual(await at.ask({ op: "mkdir", rel: "x" }), { ok: true });
   assert.deepEqual(await at.save(".git/config", "x"), { error: "PermissionDenied", why: "git" });
   assert.deepEqual(await at.save("a\ud800.md", "x"), { error: "Unsupported", why: "name" });
-  fs.chmodSync(at.notes, 0o775);
+  fs.chmodSync(at.notes, 0o777);
   assert.deepEqual(await at.save("b.md", "x"), { error: "PermissionDenied", why: "shared-path" });
   fs.chmodSync(at.notes, 0o755);
   const whys = at.seen.flat().map((answer) => answer?.body?.why ?? answer?.why).filter(Boolean);
