@@ -11,6 +11,8 @@ const { guardView } = require("./desktop-browser-view");
 const { viewBounds } = require("./desktop-view-bounds");
 const { createPreviewRegistry } = require("./desktop-browser-preview");
 const { createPreviewHandler } = require("./desktop-browser-preview-serve");
+const { createPreviewLive } = require("./desktop-preview-live");
+const { createPreviewMenu } = require("./desktop-preview-menu");
 
 // Caveat (WM2): each live view is a renderer process; 3 is the ceiling WM5's 250 MB per simple
 // page allows, not a measure of a heavy page. A fourth closes the least recently shown, which
@@ -54,7 +56,7 @@ function stateOf(tab) {
   };
 }
 
-function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date.now, timers = globalThis, resolveHost = null, networkInterfaces = os.networkInterfaces, app = null, platform = process.platform, history = null }) {
+function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date.now, timers = globalThis, resolveHost = null, networkInterfaces = os.networkInterfaces, app = null, platform = process.platform, history = null, watch, ui = null }) {
   const tabs = new Map();
   const network = createOwnNetwork({
     resolveHost: resolveHost || ((host) => session.fromPartition(PARTITION).resolveHost(host)),
@@ -79,6 +81,11 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     toPage("browser:state", stateOf(tab));
   };
   const tabOf = (contents) => [...tabs.values()].find((tab) => liveContents(tab) === contents);
+  // ADR 0112 HL6-HL12: a preview's reload goes through the live pace; a web page's straight to its view.
+  const live = createPreviewLive({ previews, contentsOf: liveContents, timers, now, watch });
+  const reloadTab = (tab) => { if (!live.reload(tab)) liveContents(tab)?.reload(); };
+  const electronUi = ui || { get Menu() { return require("electron").Menu; }, get clipboard() { return require("electron").clipboard; }, get dialog() { return require("electron").dialog; } };
+  const menu = createPreviewMenu({ previews, ui: electronUi, toPage, reload: reloadTab, win });
 
   // BM4: with no handler Electron hands a site the first client certificate the owner holds. The
   // web tab answers with none; every other window's prompt stays the app's. Once per main: a
@@ -169,6 +176,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
       onCrash: () => hide(tab), history,
       platform,
     });
+    menu.attach(tab, tab.view.webContents);
     tab.view.setBackgroundColor(PAGE_BACKGROUND);
     tab.view.setVisible(false);
     w.contentView.addChildView(tab.view);
@@ -210,11 +218,19 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   }
 
   // LP13: only a URL main minted, into the tab that first opened it.
-  async function openPreview(tabId, url) {
+  // HL8: { live: true } follows the token's files on disk until the tab closes.
+  async function openPreview(tabId, url, options = null) {
     if (!isTabId(tabId)) return OFF;
     const reason = previews.refusalFor(url, tabId);
-    return reason ? { ok: false, reason } : openUrl(tabId, url, true);
+    if (reason) return { ok: false, reason };
+    const answer = await openUrl(tabId, url, true);
+    if (answer.ok && options?.live === true) live.follow(tabs.get(tabId), url);
+    else if (answer.ok) live.forget(tabId);
+    return answer;
   }
+
+  // HL5: the page names the tab only; the token comes from the tab's own address.
+  const refreshPreview = (tabId) => isTabId(tabId) && tabs.has(tabId) && live.reload(tabs.get(tabId));
 
   function place(tabId, rect) {
     const tab = tabs.get(tabId);
@@ -236,7 +252,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     const history = wc.navigationHistory;
     if (action === "back" && history.canGoBack()) history.goBack();
     else if (action === "forward" && history.canGoForward()) history.goForward();
-    else if (action === "reload") wc.reload();
+    else if (action === "reload") reloadTab(tab);
     else if (action === "stop") wc.stop();
     else if (action === "external" && isBrowsableUrl(tab.url)) shell.openExternal(tab.url);
     else if (action === "focus" && tab.shown && win() && win().isFocused()) wc.focus();
@@ -246,6 +262,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     const tab = tabs.get(tabId);
     if (!tab) return;
     retire(tab, { quiet: true });
+    live.forget(tabId);
     tabs.delete(tabId);
     previews.releaseTab(tabId);
   }
@@ -260,7 +277,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     w.webContents.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) hideAll(); });
     w.webContents.on("render-process-gone", hideAll);
     w.on("closed", () => {
-      for (const tab of tabs.values()) retire(tab, { quiet: true });
+      for (const tab of tabs.values()) { retire(tab, { quiet: true }); live.forget(tab.id); }
       tabs.clear();
       previews.killAll();
       attachedTo = null;
@@ -271,7 +288,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   // partition by anything else would count as a web tab too, and nothing else makes one.
   const ownsContents = (contents) => browserSession !== null && Boolean(contents) && contents.session === browserSession;
 
-  return { open, search, openPreview, mintPreview: previews.mint, reservePreview: previews.reserve, mintPreviewSource: previews.mintSource, place, act, close, ownsContents };
+  return { open, search, openPreview, refreshPreview, mintPreview: previews.mint, reservePreview: previews.reserve, mintPreviewSource: previews.mintSource, place, act, close, ownsContents };
 }
 
 module.exports = { createBrowserTabs, OFF, MAX_LIVE, IDLE_MS };

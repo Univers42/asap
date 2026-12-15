@@ -88,33 +88,43 @@ describe("web tab wiring", () => {
 
   it("contract: open, search and openPreview invoke, place/act/close send, on the browser channels", async () => {
     const { api, calls } = runPreload({ argv: ["--osionos-web-tab"], origin: "app://osionos" });
-    assert.deepEqual(Object.keys(api.browser).sort(), ["act", "close", "onChord", "onState", "open", "openPreview", "place", "search"]);
+    assert.deepEqual(Object.keys(api.browser).sort(), ["act", "close", "onChord", "onPreviewFile", "onState", "open", "openPreview", "place", "refreshPreview", "search"]);
     await api.browser.open("t1", "example.com");
     await api.browser.search("t1", "https://s.example/?q={query}", "x");
     await api.browser.openPreview("t1", "asap-preview://pabc/x.html");
+    await api.browser.openPreview("t1", "asap-preview://pabc/x.html", { live: true });
+    await api.browser.refreshPreview("t1");
     api.browser.place("t1", { x: 1, y: 2, width: 300, height: 200 });
     api.browser.act("t1", "back");
     api.browser.close("t1");
     assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
       ["invoke", "browser:open", "t1", "example.com"],
       ["invoke", "browser:search", "t1", "https://s.example/?q={query}", "x"],
-      ["invoke", "browser:preview", "t1", "asap-preview://pabc/x.html"],
+      ["invoke", "browser:preview", "t1", "asap-preview://pabc/x.html", { live: false }],
+      ["invoke", "browser:preview", "t1", "asap-preview://pabc/x.html", { live: true }],
+      ["invoke", "browser:preview-refresh", "t1"],
       ["send", "browser:place", "t1", { x: 1, y: 2, width: 300, height: 200 }],
       ["send", "browser:act", "t1", "back"],
       ["send", "browser:close", "t1"],
     ]);
   });
 
-  it("contract: onState and onChord relay main's messages and return the unsubscribe", () => {
+  it("contract: onState, onChord and onPreviewFile relay main's messages and return the unsubscribe", () => {
     const { api, emit, listeners } = runPreload({ argv: ["--osionos-web-tab"], origin: "app://osionos" });
     const states = [];
     const chords = [];
     const stopState = api.browser.onState((s) => states.push(s));
     const stopChord = api.browser.onChord((c) => chords.push(c));
+    const files = [];
+    const stopFile = api.browser.onPreviewFile((f) => files.push(f));
     emit("browser:state", { tabId: "t1", live: true });
     emit("browser:chord", { tabId: "t1", chord: "address" });
+    emit("browser:preview-file", { tabId: "t1", rel: "a.html", action: "source" });
     stopState();
     stopChord();
+    stopFile();
+    emit("browser:preview-file", { tabId: "t1", rel: "b.html", action: "reveal" });
+    assert.deepEqual(files, [{ tabId: "t1", rel: "a.html", action: "source" }]);
     emit("browser:state", { tabId: "t1", live: false });
     assert.deepEqual(states, [{ tabId: "t1", live: true }]);
     assert.deepEqual(chords, [{ tabId: "t1", chord: "address" }]);

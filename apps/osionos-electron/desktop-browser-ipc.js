@@ -14,7 +14,8 @@ function webTabFor(edition, { remote, noSandbox }) {
 function registerBrowserIpc(ipcMain, tabs, allowed) {
   ipcMain.handle("browser:open", async (event, tabId, text) => (allowed(event) ? tabs.open(tabId, text) : OFF));
   ipcMain.handle("browser:search", async (event, tabId, template, query) => (allowed(event) ? tabs.search(tabId, template, query) : OFF));
-  ipcMain.handle("browser:preview", async (event, tabId, url) => (allowed(event) ? tabs.openPreview(tabId, url) : OFF));
+  ipcMain.handle("browser:preview", async (event, tabId, url, options) => (allowed(event) ? tabs.openPreview(tabId, url, { live: options?.live === true }) : OFF));
+  ipcMain.handle("browser:preview-refresh", async (event, tabId) => allowed(event) && tabs.refreshPreview(tabId));
   ipcMain.on("browser:place", (event, tabId, rect) => { if (allowed(event)) tabs.place(tabId, rect); });
   ipcMain.on("browser:act", (event, tabId, action) => { if (allowed(event)) tabs.act(tabId, action); });
   ipcMain.on("browser:close", (event, tabId) => { if (allowed(event)) tabs.close(tabId); });
