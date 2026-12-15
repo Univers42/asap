@@ -3,8 +3,8 @@
 // the original bytes (MW42), a save that lands on R's disk keeping the file's mode, New file / New
 // folder from the menus and an F2 rename that the open tab follows, none of them asking a box.
 // Caveat: disk effects are read from R's own folder (fx.root, the same filesystem as the sshd), in
-// bounded polls of 8 s; a slower link reads FAIL, never a pass. Main disarms the frames while a
-// box has the focus, so every gesture after a box starts with a press in the tree (focusRow).
+// bounded polls of 8 s; a slower link reads FAIL, never a pass. Every gesture after a box starts
+// with a press in the tree (focusRow) to aim the keys.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";

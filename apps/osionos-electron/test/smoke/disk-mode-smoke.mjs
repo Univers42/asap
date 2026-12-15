@@ -178,9 +178,8 @@ async function unlock(pane, file, expected) {
   }), "tab did not unlock");
 }
 
-// "Make file read-only" is held until the tree's own frame is armed (LF31), which only a trusted
-// press does; a script's click is refused, as it is for a page. The press lands on the explorer's
-// empty space: on a row it would open that file, and openFile waits for a new pane.
+// The press lands on the explorer's empty space: on a row it would open that file, and openFile
+// waits for a new pane.
 async function armTree() {
   await markOwner(page, tree, "disk-mode-tree");
   const [offset, point] = await Promise.all([

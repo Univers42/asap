@@ -4,6 +4,10 @@ terminal that runs your own shell in the bottom panel: open the panel's Terminal
 Ctrl+\` while the panel shows it. Opened from the menu or the tab, it ignores the keyboard for one
 second.
 
+Files and the Explorer take typing, paste, rename, delete and drag with no click first and no
+"click in to edit": a file is read-only only when the system's permissions forbid writing it or
+the folder was made read-only.
+
 These builds are **not code-signed** by Apple or Microsoft, so your system warns before the
 first launch. **Verify the file first, and bypass the warning only after the check passes:**
 
@@ -34,8 +38,8 @@ Explorer for now. On a machine you reach over ssh, a folder only your own privat
 folder another account can change still refuses, and its notice offers **Make private…**: ASAP
 asks in its own window, then takes the right to write away from the other accounts on the folders on
 the way that are yours, and saves again. A folder of root's or of another account, or one set up for
-sharing (setuid, setgid or sticky), stays as it is, and ASAP says why. After one click in a file you can switch to another app and back, or let a notice pass
-over it, and keep typing without clicking again.
+sharing (setuid, setgid or sticky), stays as it is, and ASAP says why. You can switch to another
+app and back, or let a notice pass over a file, and keep typing.
 
 Under the Liquid Glass look, a profile made with this version has glass buttons and sliders that
 bend the light at their edges. A profile that already existed keeps its painted buttons: choose
