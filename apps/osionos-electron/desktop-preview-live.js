@@ -1,0 +1,86 @@
+"use strict";
+// ADR 0112 HL8: a live preview tab of a folder on this computer reloads when a file under the
+// token's root changes on disk; a single-file token (PDF, image) reloads only for its own file.
+// Every reload goes through the HL6 pace, refreshes the token as its own tab (HL4) and puts the
+// scroll back when the page came back at the same address (HL10). Machine pages are not watched.
+// Caveat: fs.watch drops events past Linux's inotify watch limit, on network shares and on some
+// FUSE mounts; there the page does not follow saves and the toolbar's reload still works. An HTML
+// file opened at the top of a big tree ($HOME) watches that whole tree.
+const { watch: fsWatch } = require("node:fs");
+const { tokenOf } = require("./desktop-browser-preview.js");
+const { createReloadGate } = require("./desktop-preview-reload.js");
+const { captureScroll, restoreScroll } = require("./desktop-preview-scroll.js");
+
+const SETTLE_MS = 150;
+// Caveat: a page still loading after this is restored no scroll; the reload itself is not stopped.
+const STOP_MS = 10_000;
+
+/** false for a hidden segment or the app's own save temps; `only` is a single-file token's name. */
+function isWatchedChange(name, only) {
+  if (only !== null && only !== undefined) return name === only;
+  if (!name) return true;
+  const segments = String(name).split(/[\\/]/u);
+  return !segments.some((part) => part.startsWith(".")) && !name.endsWith(".asap-tmp");
+}
+
+function stopped(wc, timers) {
+  return new Promise((resolve) => {
+    const done = () => { timers.clearTimeout(timer); wc.removeListener("did-stop-loading", done); resolve(); };
+    const timer = timers.setTimeout(done, STOP_MS);
+    wc.once("did-stop-loading", done);
+  });
+}
+
+function createPreviewLive({ previews, contentsOf, timers = globalThis, now = Date.now, watch = fsWatch, report = (error) => console.warn("preview watch failed:", error.message) }) {
+  const gate = createReloadGate({ timers, now, report });
+  const followed = new Map();
+
+  async function reloadNow(tab, wc) {
+    const url = wc.getURL();
+    if (previews.refresh(tokenOf(url), tab.id) !== "ok") return;
+    const pos = await captureScroll(wc);
+    const stop = stopped(wc, timers);
+    wc.reload();
+    await stop;
+    if (!wc.isDestroyed() && wc.getURL() === url) await restoreScroll(wc, pos);
+  }
+
+  function reload(tab) {
+    const wc = contentsOf(tab);
+    const token = wc ? tokenOf(wc.getURL()) : null;
+    if (token) gate.request(token, () => (wc.isDestroyed() ? null : reloadNow(tab, wc)));
+  }
+
+  function forget(tabId) {
+    const state = followed.get(tabId);
+    if (!state) return;
+    followed.delete(tabId);
+    if (state.timer) timers.clearTimeout(state.timer);
+    state.watcher.close();
+    gate.drop(state.token);
+  }
+
+  function follow(tab, url) {
+    forget(tab.id);
+    const token = tokenOf(url);
+    const entry = token ? previews.entryOf(token) : null;
+    if (!entry || !entry.folder) return;
+    const state = { token, timer: null, watcher: null };
+    const onChange = (_event, name) => {
+      if (followed.get(tab.id) !== state || !isWatchedChange(name, entry.only)) return;
+      state.timer ??= timers.setTimeout(() => { state.timer = null; reload(tab); }, SETTLE_MS);
+    };
+    try {
+      state.watcher = watch(entry.folder, { recursive: entry.only === null, persistent: false }, onChange);
+    } catch (error) {
+      report(error);
+      return;
+    }
+    if (typeof state.watcher.on === "function") state.watcher.on("error", (error) => { report(error); forget(tab.id); });
+    followed.set(tab.id, state);
+  }
+
+  return { follow, forget, reload };
+}
+
+module.exports = { createPreviewLive, isWatchedChange };
