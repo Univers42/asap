@@ -151,24 +151,40 @@ async function terminalMenuAtEdge(ctx) {
   if (menu.id) { xdotool("key", "Escape"); await goneIn(menu.id); }
 }
 
-// The native row menu on an .html file, chosen by keyboard: for a page the frame sends open, preview,
-// livePreview first, and main labels those "Open", "Open Preview to the Side" and "Open Live Preview"
-// (pinned against the frame's table in test/host-menu.test.js). Before main knew livePreview it threw
-// on the id and drew no menu at all, so the check is that the menu opens and its 2nd and 3rd rows act.
-// Caveat: the rows are reached by position (Down presses), not read by label: a row inserted above
-// them in the frame's table fails this as "no preview", while a swapped label passes here and fails
-// the unit test instead.
+// The native row menu on an .html file: for a page the frame sends open, preview, livePreview first,
+// and main labels those "Open", "Open Preview to the Side" and "Open Live Preview" (pinned against
+// the frame's table in test/host-menu.test.js). Before main knew livePreview it threw on the id and
+// drew no menu at all, so the check is that the menu opens and its 2nd and 3rd rows act. Sandboxed,
+// each opens a preview view; under --no-sandbox (BD6, the container) main answers the no-web-tab
+// notice instead, which only an open-as-page request reaches, and the view checks SKIP.
+// Caveat: a row is clicked by its position in the menu window, not found by its label: rows 29 px
+// apart from 17 px down (GTK's default theme on Xvfb, measured on 01-native-row-menu.png 2026-12-15).
+// Another theme or font size, or a row inserted above them, misses and fails as "no answer", while
+// a swapped label passes here and fails the unit test instead; 0N-native-html-row-menu.png shows them.
+// Under BD6 the notice is the same for both rows, so there a swap of rows 2 and 3 is not caught here.
+const FIRST_ROW_PX = 17;
+const ROW_PITCH_PX = 29;
 const previewViews = async () => (await allTargets()).filter((t) => t.type === "page" && t.url.startsWith("asap-preview://") && t.url.endsWith(`/${DISK.page}`));
+const NO_WEB_TAB = `[...document.querySelectorAll("[role=alert]")].find((n) => n.textContent.trim().startsWith("Web tabs are turned off"))`;
+const DISMISS = `${NO_WEB_TAB}?.querySelector("button")?.click()`;
 
-async function chooseRow(ctx, downs) {
-  const known = new Set((await previewViews()).map((t) => t.id));
+async function chooseRow(ctx, index) {
+  const known = new Set((await allTargets()).map((t) => t.id));
   const menu = await popAt(ctx, await rowPoint(ctx, DISK.page));
-  if (!menu.id) return { menu, view: null };
-  for (let i = 0; i < downs; i += 1) { xdotool("key", "Down"); await sleep(150); }
-  xdotool("key", "Return");
-  const view = await waitFor(async () => (await previewViews()).find((t) => !known.has(t.id)) ?? null, 10_000);
+  if (!menu.id) return { menu, view: null, notice: false };
+  await ctx.p.screen("native-html-row-menu");
+  await sleep(300);
+  xdotool("mousemove", "--sync", String(menu.box.x + 60), String(menu.box.y + FIRST_ROW_PX + ROW_PITCH_PX * index));
+  await sleep(150);
+  xdotool("click", "1");
+  const answer = await waitFor(async () => {
+    const view = (await previewViews()).find((t) => !known.has(t.id));
+    if (view) return { view, notice: false };
+    return (await ctx.fr.evaluate(ctx.tree, `Boolean(${NO_WEB_TAB})`)) ? { view: null, notice: true } : null;
+  }, 10_000) ?? { view: null, notice: false };
   if (visibleWindows().has(menu.id)) xdotool("key", "Escape");
-  return { menu, view };
+  if (answer.notice) await ctx.fr.evaluate(ctx.tree, DISMISS);
+  return { menu, ...answer };
 }
 
 // A save the editor's way (temp, then rename) that a live preview shows within 5 s.
@@ -184,12 +200,21 @@ async function reloadsOnSave(view) {
   return Boolean(shown);
 }
 
+const answered = (r) => `menu ${r.menu.id ? "opened" : "not opened"}, ${r.view ? `preview view ${r.view.url}` : r.notice ? "the no-web-tab notice" : "no preview view and no notice in 10 s"}`;
+
 async function htmlRowPreviews(ctx) {
-  const side = await chooseRow(ctx, 2);
-  say("html-row-menu-open-preview-to-the-side", Boolean(side.view), `menu ${side.menu.id ? "opened" : "not opened"}, preview view ${side.view?.url ?? "none in 10 s"}`);
-  const live = await chooseRow(ctx, 3);
+  const sandboxed = (await ctx.p.evaluate(`typeof window.osionosDesktop?.browser?.open === "function"`)) === true;
+  const side = await chooseRow(ctx, 1);
+  const live = await chooseRow(ctx, 2);
+  if (!sandboxed) {
+    say("html-row-menu-open-preview-to-the-side-reaches-main", side.notice, answered(side));
+    say("html-row-menu-open-live-preview-reaches-main", live.notice, answered(live));
+    for (const name of ["html-row-menu-open-preview-to-the-side", "html-row-menu-open-live-preview"]) verdicts.push(`SKIP ${name} — no web tab under --no-sandbox (BD6)`);
+    return;
+  }
+  say("html-row-menu-open-preview-to-the-side", Boolean(side.view), answered(side));
   const reloaded = live.view ? await reloadsOnSave(live.view) : false;
-  say("html-row-menu-open-live-preview", Boolean(live.view) && reloaded, `menu ${live.menu.id ? "opened" : "not opened"}, preview view ${live.view?.url ?? "none in 10 s"}, a save ${reloaded ? "shown" : "not shown in 5 s"}`);
+  say("html-row-menu-open-live-preview", Boolean(live.view) && reloaded, `${answered(live)}, a save ${reloaded ? "shown" : "not shown in 5 s"}`);
 }
 
 let c; let fr;
