@@ -69,13 +69,16 @@ export const menuTemplate = templateFrom(ROWS, (id, platform) => ROWS.get(id)[0]
 /**
  * `(fields) => Promise<answer>`: one menu at a time over `window()`, only while it is focused.
  * The answer is the wire's: `{ ok, chosen: id | null }`, or Unsupported when nothing could pop, so
- * the frame draws its own menu instead of losing the right-click.
+ * the frame draws its own menu instead of losing the right-click. ASAP_FRAME_MENUS=1 answers Unsupported
+ * always: a desktop where native popups misbehave keeps the frames' own menus, and so do the smokes
+ * that read a menu's items and held reason from the frame's DOM.
  */
-export function createMenuPopup({ Menu, window, platform = process.platform, closeDelayMs = 100, template = menuTemplate }) {
+export function createMenuPopup({ Menu, window, platform = process.platform, closeDelayMs = 100, template = menuTemplate, env = process.env }) {
   let open = null;
+  const frameMenus = env.ASAP_FRAME_MENUS === "1";
   return (fields) => new Promise((resolve) => {
     const win = window();
-    if (!win || win.isDestroyed() || !win.isFocused()) return resolve({ error: "Unsupported" });
+    if (frameMenus || !win || win.isDestroyed() || !win.isFocused()) return resolve({ error: "Unsupported" });
     if (open) open.close();
     let settled = false;
     const settle = (id) => {

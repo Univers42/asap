@@ -82,3 +82,12 @@ test("a disabled item never answers, and nothing pops over an unfocused or missi
   assert.deepEqual(await createMenuPopup({ Menu, window: () => null, platform: "linux" })({ items: [item("open")], held: null }), { error: "Unsupported" });
   assert.equal(popped.length, 0);
 });
+
+test("ASAP_FRAME_MENUS=1 hands every menu back to the frame, a focused window included", async () => {
+  const { createMenuPopup } = await load();
+  const { Menu, popped } = fakeMenu();
+  const win = { isFocused: () => true, isDestroyed: () => false };
+  const pop = createMenuPopup({ Menu, window: () => win, platform: "linux", env: { ASAP_FRAME_MENUS: "1" } });
+  assert.deepEqual(await pop({ items: [item("open")], held: null }), { error: "Unsupported" });
+  assert.equal(popped.length, 0);
+});
