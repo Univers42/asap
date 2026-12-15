@@ -4,8 +4,9 @@
 // still marked unsaved with the disk as it was, or the editor's own save landed the edit on disk.
 // Either way no edit is lost; a closed tab with the old bytes on disk is the FAIL. The editor's undo
 // then clears the edit, so the steps after this one see the file as it is on disk.
-// Caveat: the edit goes into the widest files frame (paneIframe); a layout where another pane is
-// wider types into that pane, and the step then reads FAIL (safe). A host slow enough that the save
+// Caveat: the editor is the frame showing FILE, but the press lands at the widest files frame's
+// place (paneIframe); a layout where another pane is wider types into that pane, and the step then
+// reads FAIL (safe). A host slow enough that the save
 // lands before Close All is chosen opens no box, and the step reads FAIL (safe, a false alarm).
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -23,8 +24,10 @@ const box = `[...document.querySelectorAll("[role=dialog]")].find((d) => d.inner
 const bytes = () => { try { return readFileSync(join(DISK_ROOT, FILE), "utf8"); } catch { return null; } };
 const sha256 = (text) => (text === null ? null : createHash("sha256").update(text).digest("hex"));
 
+// The status bar names the file it edits, so a second editor frame is never mistaken for this one.
+const SHOWS_FILE = `Boolean(${VIEW_LINES} && document.querySelector(${JSON.stringify(`[title="${FILE}"]`)}))`;
 const editorFrame = (ctx) => until(async () => {
-  for (const frame of await ctx.fr.live()) if (frame.id !== ctx.tree.id && await ctx.fr.evaluate(frame, `Boolean(${VIEW_LINES})`).catch(() => false)) return frame;
+  for (const frame of await ctx.fr.live()) if (frame.id !== ctx.tree.id && await ctx.fr.evaluate(frame, SHOWS_FILE).catch(() => false)) return frame;
   return null;
 }, Boolean, 8000);
 
@@ -65,14 +68,15 @@ export async function stepsUnsaved(ctx) {
     `Close All ${asked.chosen ? "chosen" : "not chosen"}, box ${JSON.stringify(asked.text)}, focused ${JSON.stringify(asked.focused)}, closed by Escape ${asked.gone}, edit ${held ?? `lost: tab ${open ? "open" : "closed"}, disk ${JSON.stringify(disk)}`}`);
   await ctx.fr.press(frame, paneIframe, VIEW_LINES);
   await ctx.p.key("z", "KeyZ", 2);
-  // The disk is the truth: an armed editor saves the undone text 1.2 s after the key. The tab's
-  // mark is read only once the disk is back, because after the editor's own save it reads clean
-  // before the undo marks it again (the suspected gap behind two failed smokes, 2026-12-14).
+  // The disk is the truth: an armed editor saves the undone text 1.2 s after the key, even when the
+  // undo lands while the edit's own save is in flight (the folder watcher's echo of that save once
+  // reloaded the edit over the undo, 2026-12-14). The tab's mark is read once the disk is back.
   const undoneAt = Date.now();
   const restored = (await until(async () => sha256(bytes()), (hash) => hash === beforeHash, 6000)) === beforeHash;
   const tookMs = Date.now() - undoneAt;
-  const clean = restored ? await until(() => ctx.p.evaluate(`!${markedTab}`), Boolean, 5000) : false;
+  const clean = restored ? Boolean(await until(() => ctx.p.evaluate(`!${markedTab}`), Boolean, 5000)) : null;
   const after = bytes();
   const diskSays = restored ? `unchanged in ${tookMs} ms` : after === `${before}x` ? "still holds the edit" : `changed to ${JSON.stringify(after?.slice(-40))}`;
-  ctx.say("unsaved-edit-undone", restored && Boolean(clean), `tab ${clean ? "clean" : "still unsaved"} after undo, disk ${diskSays}`);
+  const tabSays = clean === null ? "not checked (disk first)" : clean ? "clean" : "still unsaved";
+  ctx.say("unsaved-edit-undone", restored && clean === true, `tab ${tabSays} after undo, disk ${diskSays}`);
 }
