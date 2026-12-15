@@ -247,6 +247,21 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
     await Promise.all(queued);
   });
 
+  it("pops main's menu for its own frame's session only, outside the queue, and answers the chosen id", async () => {
+    const asked = [];
+    const gate = deferred();
+    const custom = open({ ops: { stat: () => gate.promise }, menu: async (fields) => { asked.push(fields); return { ok: true, chosen: "rename" }; } });
+    const id = custom.hello("1:1");
+    const fields = { items: [{ id: "rename", disabled: false }], held: null };
+    await assert.rejects(custom.call(id, "1:2", { op: "menu", ...fields }), { status: 403 });
+    const queued = Array.from({ length: 8 }, () => custom.call(id, "1:1", { op: "stat", root: ID_A, rel: "" }));
+    assert.deepEqual(await custom.call(id, "1:1", { op: "menu", ...fields }), { ok: true, chosen: "rename" });
+    assert.deepEqual(asked, [fields]);
+    assert.deepEqual(await sessions.call(sessions.hello("1:3"), "1:3", { op: "menu", ...fields }), { error: "Unsupported" });
+    gate.resolve({ kind: "file", size: 1, mtimeMs: 0 });
+    await Promise.all(queued);
+  });
+
   describe("saving a file (ADR 0099)", () => {
     const crypto = require("node:crypto");
     const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");

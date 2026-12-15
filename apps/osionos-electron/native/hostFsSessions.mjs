@@ -58,8 +58,8 @@ export function createFsSessions({
   chooseSave = null,
   // Source Control (ADR 0109 U3): `({ rootOf, editable, inOneBox, platform }) => ops`; null: Unsupported.
   git = null,
-  // FP19: main's own focus state (`{ focused, sinceFocusMs }`), fail-closed when not wired.
-  windowFocus = () => ({ focused: false, sinceFocusMs: null }),
+  // FP19: main's own focus state, fail-closed; main's row menu, `(fields) => answer` (hostMenu; null: Unsupported).
+  windowFocus = () => ({ focused: false, sinceFocusMs: null }), menu = null,
 }) {
   const sessions = new Map();
   const limiter = createLimiter(nodeWide);
@@ -252,6 +252,7 @@ export function createFsSessions({
   async function call(id, frameKey, request) {
     const session = sessionOf(id, frameKey);
     if (request.op === "windowFocus") return { ok: true, ...windowFocus() };
+    if (request.op === "menu") return menu ? menu({ items: request.items, held: request.held }) : { error: "Unsupported" };
     if (typeof request.root === "string" && !inScope(session, request.root)) return { error: "NotFound" };
     const routed = remote ? await remote.route(session, request) : null;
     if (routed) return routed;

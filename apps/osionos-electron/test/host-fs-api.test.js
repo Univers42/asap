@@ -176,6 +176,21 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
     assert.deepEqual(performed, ["windowFocus"]);
   });
 
+  it("takes a menu of known ids and a known reason only, and answers Unsupported with no popup wired", async () => {
+    const session = await hello();
+    const bad = [
+      { op: "menu", session, items: [{ id: "open", disabled: false }] },
+      { op: "menu", session, items: [{ id: "open", disabled: false, label: "x" }], held: null },
+      { op: "menu", session, items: [{ id: "rm -rf", disabled: false }], held: null },
+      { op: "menu", session, items: [{ id: "open", disabled: false }], held: "Say this" },
+    ];
+    for (const body of bad) assert.equal((await api.handle(post(body))).status, 400, JSON.stringify(body));
+    assert.deepEqual(performed, []);
+    const response = await api.handle(post({ op: "menu", session, items: [{ id: "open", disabled: false }], held: null }));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { error: "Unsupported" });
+  });
+
   it("puts no Access-Control-Allow-* header on any answer (LF3)", async () => {
     const session = await hello();
     const answers = await Promise.all([

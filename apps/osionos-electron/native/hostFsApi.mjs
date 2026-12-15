@@ -3,11 +3,12 @@
 // Electron 44, so the caller is told by `request.initiatorOrigin` and by the frame main stamped
 // on it (`frameOf`, LF4). Nothing here sets an Access-Control-* header: the page at app://osionos
 // is never meant to read an answer (LF1, LF3). `windowFocus` reports whether the app window
-// is focused and since when (FP19).
+// is focused and since when (FP19); `menu` asks main to draw a row menu from known ids (hostMenu).
 import { isFsRel, readFsRequest } from "./.generated/hostfs/fs-wire.mjs";
 import { GateRefusal } from "./hostFsSessions.mjs";
 import { GIT_OPS, isGitCall } from "./hostFsGit.mjs";
 import { FILES_ORIGIN } from "./hostRoots.mjs";
+import { readMenuFields } from "./hostMenu.mjs";
 import guards from "../desktop-guards.js";
 
 const SESSION = /^[a-f0-9]{32}$/;
@@ -66,6 +67,10 @@ function readCall(message) {
   if (op === "chooseRoot" || op === "windowFocus") return keysAre(fields, []) ? { op, session, fields } : null;
   if (op === "allowEdits" || op === "makeReadOnly" || op === "asWorkspace") return keysAre(fields, ["root"]) && isRoot(fields.root) ? { op, session, fields } : null;
   if (op === "pageOf") return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && isRel(fields.rel) ? { op, session, fields } : null;
+  if (op === "menu") {
+    const read = readMenuFields(fields);
+    return read ? { op, session, fields: read } : null;
+  }
   // LF65: a move names what moves and the folder it goes into, never a new name; "" is the top.
   if (op === "move") {
     const shaped = keysAre(fields, ["root", "rel", "toDir"]) && isRoot(fields.root) && fields.rel !== "" && isFsRel(fields.rel) && isFsRel(fields.toDir);

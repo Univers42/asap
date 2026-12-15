@@ -6,7 +6,8 @@
 // the two boxes that guard a save (ADR 0099, LF32, LF37): main draws them over its own window, the
 // button a stray Return or Escape presses changes nothing, and the folder's path is shown by main
 // and never sent to a page. A delete is asked the same way and reaches only the Trash handed in
-// (LF56, LF57). `windowFocus` reports whether the app window is focused and since when (FP19).
+// (LF56, LF57). `windowFocus` reports whether the app window is focused and since when (FP19), and
+// `Menu` (null: the frame draws its own) is how main pops a row menu over the whole window.
 const path = require("node:path");
 const { readFileSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
@@ -198,12 +199,13 @@ function createWindowFocus(live, now = Date.now) {
 // shell.trashItem; null leaves every delete answering no-trash (LF56). host is main's
 // { copyText, reveal, openTerminal } (ADR 0109); null answers every host action Unsupported.
 // gitFlags is wantsGit's { read, write } (ADR 0109 U3, WB36); null answers every git op Unsupported.
-async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, inOneBox = null, trash = null, host = null, gitFlags = null, session, webFrameMain, dialog, window, now = Date.now, log = console.error }) {
+async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, inOneBox = null, trash = null, host = null, gitFlags = null, session, webFrameMain, dialog, window, Menu = null, now = Date.now, log = console.error }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const { openHostRoots } = await load("hostRoots.mjs");
   const { createFsSessions } = await load("hostFsSessions.mjs");
   const { createFsApi } = await load("hostFsApi.mjs");
   const { openJournal } = await load("transferJournal.mjs");
+  const { createMenuPopup } = await load("hostMenu.mjs");
   // MW29: what a crash left mid-paste is cleaned before any new paste can start.
   const journal = await openJournal({ file: path.join(userDataDir, "files-edition", "transfers.journal") });
   const recovered = await journal.recover();
@@ -247,7 +249,7 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
     journal,
     trash, host, git: scm && scm.git,
     isFocused: () => Boolean(live() && live().isFocused()),
-    windowFocus: focus.read,
+    windowFocus: focus.read, menu: Menu ? createMenuPopup({ Menu, window: live }) : null,
     isLive: (key) => frameOf(key) !== null,
   });
   const api = createFsApi({ sessions, frameOf: (request) => frameOf(request.headers.get(FRAME_HEADER)), log });
