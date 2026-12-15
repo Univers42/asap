@@ -15,6 +15,7 @@ const { sealedFiles } = require("./desktop-seal");
 const { askOwner } = require("./desktop-confirms");
 const { transferBox } = require("./desktop-transfer-box");
 const { commitBox, gitSide } = require("./desktop-git");
+const { wantsTasks, tasksSide } = require("./desktop-tasks");
 
 const FRAME_HEADER = "x-asap-frame";
 const FILES_API = "app://files/api/fs";
@@ -168,7 +169,8 @@ async function machineSide({ load, userDataDir, registry, systems, safeStorage, 
 // shell.trashItem; null leaves every delete answering no-trash (LF56). host is main's
 // { copyText, reveal, openTerminal } (ADR 0109); null answers every host action Unsupported.
 // gitFlags is wantsGit's { read, write } (ADR 0109 U3, WB36); null answers every git op Unsupported.
-async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, inOneBox = null, trash = null, host = null, gitFlags = null, session, webFrameMain, dialog, window, log = console.error }) {
+// tasksOn is wantsTasks' answer (U4, WB42); without host.startTask every task op answers Unsupported.
+async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, inOneBox = null, trash = null, host = null, gitFlags = null, tasksOn = false, session, webFrameMain, dialog, window, log = console.error }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const { openHostRoots } = await load("hostRoots.mjs");
   const { createFsSessions } = await load("hostFsSessions.mjs");
@@ -205,6 +207,7 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
     },
   });
   const scm = gitFlags ? await gitSide({ load, userDataDir, home, flags: gitFlags, confirmCommit: (box) => askOver(dialog, live(), commitBox(box)), log }) : null;
+  const tasks = host && host.startTask ? await tasksSide({ load, enabled: tasksOn, dialog, live, startTask: host.startTask }) : null;
   roots = openHostRoots({ userData: userDataDir, home, appPaths, asapDir, workspaceDirs, isTaken: side.isTaken });
   const sessions = createFsSessions({
     roots, chooseFolder, chooseSave, workspaces, machines: side.machines, inOneBox,
@@ -214,7 +217,7 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
     confirmDelete: (entry) => askOver(dialog, live(), deleteBox(entry)),
     confirmTransfer: (box) => askOver(dialog, live(), transferBox(box)),
     journal,
-    trash, host, git: scm && scm.git,
+    trash, host, git: scm && scm.git, tasks,
     isFocused: () => Boolean(live() && live().isFocused()),
     isLive: (key) => frameOf(key) !== null,
   });
@@ -236,4 +239,4 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   };
 }
 
-module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, editsBox, machineEditsBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, folderPicker, startFilesHost };
+module.exports = { FRAME_HEADER, wantsLocalFolders, wantsTasks, stampFrame, filesFrameKey, askOver, editsBox, machineEditsBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, folderPicker, startFilesHost };
