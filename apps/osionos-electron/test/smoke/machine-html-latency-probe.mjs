@@ -28,7 +28,10 @@ const app = connect(port);
 const rowOf = (rel) => `document.querySelector(${JSON.stringify(`[role=treeitem][data-rel="${rel}"]`)})`;
 
 let tree = null;
-for (const frame of await app.filesFrames()) {
+// A machine's tree is its own frame, app://files/index.html?machine=<id>; filesFrames() keeps only
+// this computer's, so the probe once found no machine rows at all (S1, 2026-12-15).
+const treeFrames = (await app.targets()).filter((t) => t.url === FILES_PAGE || t.url.startsWith(`${FILES_PAGE}?`));
+for (const frame of treeFrames) {
   const holds = await evaluate(frame, `Boolean(${rowOf(pageRel)}) && Boolean(${rowOf(folderRel)})`).catch(() => false);
   if (holds && !tree) tree = frame;
 }
