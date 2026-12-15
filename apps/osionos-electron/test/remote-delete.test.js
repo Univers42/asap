@@ -62,7 +62,7 @@ test("contract delete: a file is REMOVEd; a folder needs recursive:true, else Is
 });
 
 test("MW15: a folder's exact counts come from the walk, and its children go before it", { skip }, async (t) => {
-  const { machine, at, dir, requests } = await server(t);
+  const { machine, at, dir, requests, base } = await server(t);
   dir("box/inner/deeper");
   fs.writeFileSync(at("box/one.md"), "1");
   fs.writeFileSync(at("box/inner/two.md"), "2");
@@ -70,7 +70,14 @@ test("MW15: a folder's exact counts come from the walk, and its children go befo
   const result = await deleted(machine, { rel: "box", recursive: true });
   assert.deepEqual(result, { counts: { files: 3, folders: 2, skipped: 0 }, removed: 6, total: 6 });
   assert.equal(fs.existsSync(at("box")), false);
-  assert.deepEqual(changes(requests), ["remove", "rmdir", "remove", "rmdir", "remove", "rmdir"]);
+  // Siblings come in the server's readdir order, which is the filesystem's (ext4 hashes names);
+  // the contract is only that every entry goes before the folder holding it.
+  const order = requests.filter((req) => ["remove", "rmdir"].includes(req.op)).map((req) => [req.op, path.relative(base, req.text)]);
+  assert.deepEqual(order.map(([op, rel]) => `${op} ${rel}`).sort(), [
+    "remove box/inner/deeper/three.md", "remove box/inner/two.md", "remove box/one.md",
+    "rmdir box", "rmdir box/inner", "rmdir box/inner/deeper",
+  ]);
+  order.forEach(([, rel], i) => assert.equal(order.slice(i + 1).some(([, later]) => later.startsWith(`${rel}/`)), false, rel));
 });
 
 test("MW15, F7: a link to an outside folder is REMOVEd as a link, and what it leads to is never listed nor touched", { skip }, async (t) => {
