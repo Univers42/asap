@@ -13,7 +13,9 @@ export const DISK = {
   arm: "arm-target.txt", osLocked: "os-locked.txt", osLockedDir: "os-locked-dir", osImmutable: "os-immutable.txt",
   anchor: "anchor", renameMenu: "rename-menu.txt", renameF2: "rename-f2.txt", trash: "trash-me.txt", save: "save-me.txt",
   link: "link.txt", linkTarget: "target-of-link.txt", git: "with-git", copy: "copy-me.txt", cut: "cut-me.txt",
+  page: "menu-page.html",
 };
+export const diskPage = (marker) => `<!doctype html><title>menu page</title><p id=m>${marker}</p>\n`;
 // A second granted folder, already editable, for a paste from one root into another (MW33 step 1).
 export const OTHER_ROOT = join(HOME ?? "/tmp/home", "Other");
 export const OTHER = { inbox: "inbox" };
@@ -26,6 +28,7 @@ function write() {
   writeFileSync(join(DISK_ROOT, DISK.git, "README.txt"), "a repository\n");
   mkdirSync(join(OTHER_ROOT, OTHER.inbox), { recursive: true });
   for (const name of [DISK.renameMenu, DISK.renameF2, DISK.trash, DISK.save, DISK.copy, DISK.cut]) writeFileSync(join(DISK_ROOT, name), `${name}\n`);
+  writeFileSync(join(DISK_ROOT, DISK.page), diskPage("menu page"));
   writeFileSync(join(DISK_ROOT, DISK.arm), "arm target\n");
   chmodSync(join(DISK_ROOT, DISK.arm), 0o644);
   writeFileSync(join(DISK_ROOT, DISK.linkTarget), LINK_TARGET_BODY);

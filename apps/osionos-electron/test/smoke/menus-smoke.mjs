@@ -7,17 +7,19 @@
 // box opened at the same moment would be taken for the menu; its items are not read, only its place.
 // The second right-click's outcome is recorded as INFO: GTK closes its menu on that press and does
 // not hand it to the page (measured 2026-12-15), which is the platform's rule, not ours.
-import { writeFileSync } from "node:fs";
+import { renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { cdp, pageTarget, sleep } from "./smoke-cdp.mjs";
 import { page, until } from "./machines-page.mjs";
 import { FILES_PAGE, frames, paneIframe, treeRow } from "./machines-frames.mjs";
 import { geometryOf, visibleWindows, xdotool } from "./machines-boxes.mjs";
 import { stopApp } from "./machines-procs.mjs";
-import { DISK } from "./files-disk-fixture.mjs";
+import { DISK, DISK_ROOT, diskPage } from "./files-disk-fixture.mjs";
 import { IFRAME, treeOfThisComputer } from "./files-steps-disk.mjs";
 import { MENU_ITEMS, menuEntry } from "./files-steps-menus.mjs";
 import { clipboardWrite } from "./files-clipboard.mjs";
 import { SLOT, evaluator, openFromMenu, terminalTarget } from "./terminal-view-check.mjs";
+import { allTargets, waitFor } from "./web-tab-preview-kit.mjs";
 
 const OUT = "/out";
 const SCREEN = { w: 1440, h: 900 };
@@ -149,6 +151,47 @@ async function terminalMenuAtEdge(ctx) {
   if (menu.id) { xdotool("key", "Escape"); await goneIn(menu.id); }
 }
 
+// The native row menu on an .html file, chosen by keyboard: for a page the frame sends open, preview,
+// livePreview first, and main labels those "Open", "Open Preview to the Side" and "Open Live Preview"
+// (pinned against the frame's table in test/host-menu.test.js). Before main knew livePreview it threw
+// on the id and drew no menu at all, so the check is that the menu opens and its 2nd and 3rd rows act.
+// Caveat: the rows are reached by position (Down presses), not read by label: a row inserted above
+// them in the frame's table fails this as "no preview", while a swapped label passes here and fails
+// the unit test instead.
+const previewViews = async () => (await allTargets()).filter((t) => t.type === "page" && t.url.startsWith("asap-preview://") && t.url.endsWith(`/${DISK.page}`));
+
+async function chooseRow(ctx, downs) {
+  const known = new Set((await previewViews()).map((t) => t.id));
+  const menu = await popAt(ctx, await rowPoint(ctx, DISK.page));
+  if (!menu.id) return { menu, view: null };
+  for (let i = 0; i < downs; i += 1) { xdotool("key", "Down"); await sleep(150); }
+  xdotool("key", "Return");
+  const view = await waitFor(async () => (await previewViews()).find((t) => !known.has(t.id)) ?? null, 10_000);
+  if (visibleWindows().has(menu.id)) xdotool("key", "Escape");
+  return { menu, view };
+}
+
+// A save the editor's way (temp, then rename) that a live preview shows within 5 s.
+async function reloadsOnSave(view) {
+  const client = cdp(view.webSocketDebuggerUrl);
+  await client.ready;
+  const marker = `saved ${Date.now()}`;
+  const temp = join(DISK_ROOT, `.${DISK.page}.tmp`);
+  writeFileSync(temp, diskPage(marker));
+  renameSync(temp, join(DISK_ROOT, DISK.page));
+  const shown = await waitFor(async () => (await evaluator(client)(`document.getElementById("m")?.textContent`)) === marker, 5000);
+  client.close();
+  return Boolean(shown);
+}
+
+async function htmlRowPreviews(ctx) {
+  const side = await chooseRow(ctx, 2);
+  say("html-row-menu-open-preview-to-the-side", Boolean(side.view), `menu ${side.menu.id ? "opened" : "not opened"}, preview view ${side.view?.url ?? "none in 10 s"}`);
+  const live = await chooseRow(ctx, 3);
+  const reloaded = live.view ? await reloadsOnSave(live.view) : false;
+  say("html-row-menu-open-live-preview", Boolean(live.view) && reloaded, `menu ${live.menu.id ? "opened" : "not opened"}, preview view ${live.view?.url ?? "none in 10 s"}, a save ${reloaded ? "shown" : "not shown in 5 s"}`);
+}
+
 let c; let fr;
 try {
   await sleep(8000);
@@ -171,6 +214,7 @@ try {
     }
     await headerMenu(ctx);
     if (pane) await monacoPaste(ctx, pane);
+    await htmlRowPreviews(ctx);
   }
   await terminalMenuAtEdge(ctx);
 } catch (error) {
