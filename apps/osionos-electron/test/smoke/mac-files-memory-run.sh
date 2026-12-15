@@ -9,7 +9,7 @@
 set -euo pipefail
 
 W="$HOME/.asap-test/wb66"
-SCRATCH_HOME="$W/scratch-home"
+SCRATCH_HOME="${W:?}/scratch-home"
 NODE="$HOME/.asap-test/node/bin/node"
 DRIVER="$W/smoke/mac-files-memory.mjs"
 MAIN='[.]asap-test/wb66/app/osionos.app/Contents/MacOS/osionos'
@@ -36,14 +36,14 @@ quit_copy() {
 
 clean_up() {
   quit_copy
-  rm -rf "$W/app" "$W"/ud-* "$SCRATCH_HOME"
+  rm -rf "${W:?}/app" "${W:?}"/ud-* "${SCRATCH_HOME:?}"
   df -h "$HOME" | tail -1
 }
 
 # One fresh launch: data dir and folder written, offers quieted, app started and answering CDP.
 launch() {
   local ud="$1"
-  rm -rf "$ud" "$SCRATCH_HOME" && mkdir -p "$ud" "$SCRATCH_HOME"
+  rm -rf "${ud:?}" "${SCRATCH_HOME:?}" && mkdir -p "$ud" "$SCRATCH_HOME"
   "$NODE" "$HOME/.asap-test/mac-quiet-offers.mjs" "$ud"
   HOME="$SCRATCH_HOME" "$NODE" "$DRIVER" fixture "$ud"
   open -g -n "$W/app/osionos.app" --args --remote-debugging-port="$port" --user-data-dir="$ud"
@@ -70,8 +70,8 @@ free=$(df -g "$HOME" | awk 'NR == 2 { print $4 }')
 pgrep -f "$MAIN" >/dev/null && die "a wb66 test copy is already running; quit it first"
 
 trap clean_up EXIT
-mkdir -p "$W/logs" && rm -f "$W"/logs/*.log
-rm -rf "$W/app" && mkdir -p "$W/app"
+mkdir -p "$W/logs" && rm -f "${W:?}"/logs/*.log
+rm -rf "${W:?}/app" && mkdir -p "$W/app"
 ditto -x -k "$zip" "$W/app"
 xattr -dr com.apple.quarantine "$W/app/osionos.app" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$W/app/osionos.app/Contents/Info.plist"
