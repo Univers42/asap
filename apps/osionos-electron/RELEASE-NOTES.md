@@ -31,7 +31,10 @@ to write it. **Make file read-only** in a file's menu takes that right away agai
 link or touches a file with a second name (a hard link); on Windows, change permissions in File
 Explorer for now. On a machine you reach over ssh, a folder only your own private group can write
 (Ubuntu's default) now takes your writes when that machine's /etc shows the group is yours alone; a
-folder another account can change still refuses. After one click in a file you can switch to another app and back, or let a notice pass
+folder another account can change still refuses, and its notice offers **Make private…**: ASAP
+asks in its own window, then takes the right to write away from the other accounts on the folders on
+the way that are yours, and saves again. A folder of root's or of another account, or one set up for
+sharing (setuid, setgid or sticky), stays as it is, and ASAP says why. After one click in a file you can switch to another app and back, or let a notice pass
 over it, and keep typing without clicking again.
 
 Under the Liquid Glass look, a profile made with this version has glass buttons and sliders that
