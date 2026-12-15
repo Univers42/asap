@@ -154,7 +154,7 @@ if (terminalView) {
   ipcMain.on("terminal:theme", terminalView.themeFromApp);
   ipcMain.handle("terminal:clipboard-read", (event) => terminalView.readClipboard(event, () => clipboard.readText()));
 }
-const webTab = startWebTab({ edition: EDITION, remote: Boolean(PROFILE.origin), noSandbox: app.commandLine.hasSwitch("no-sandbox"), ipcMain, allowed: appTopFrame, mainWindow: () => mainWindow, session, shell, app });
+const webTab = startWebTab({ edition: EDITION, remote: Boolean(PROFILE.origin), noSandbox: app.commandLine.hasSwitch("no-sandbox"), ipcMain, allowed: appTopFrame, mainWindow: () => mainWindow, session, shell, app, historyDir: path.join(app.getPath("userData"), "browsing-history"), profile: PROFILE.name });
 function startPtyHost() {
   const child = utilityProcess.fork(path.join(__dirname, "pty-host.js"), [], { serviceName: "osionos-terminal" });
   child.on("message", (message) => ptyBroker.onHostMessage(message));

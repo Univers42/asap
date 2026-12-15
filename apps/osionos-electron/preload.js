@@ -79,6 +79,19 @@ const browserApi = () => ({
   onState: relayTo("browser:state"),
   onChord: relayTo("browser:chord"),
 });
+// ADR 0114 LS14: one snapshot per launcher open, then each visit or retitle as an append.
+const browsingHistoryApi = () => ({
+  snapshot: () => ipcRenderer.invoke("history:snapshot"),
+  onVisit: relayTo("history:visit"),
+  clear: () => ipcRenderer.invoke("history:clear"),
+  user: (id) => ipcRenderer.invoke("history:user", id),
+  forget: (id) => ipcRenderer.invoke("history:forget", id),
+});
+// ADR 0114 LS17: the renderer names an engine and sends the text; main owns every URL.
+const webSuggestApi = () => ({
+  query: (engineId, text, queryId) => ipcRenderer.invoke("suggest:query", { engineId, text, queryId }),
+  cancel: () => ipcRenderer.send("suggest:cancel"),
+});
 
 // The see-through window (macOS): main alone holds the mode, so <html>'s data-window-glass only
 // mirrors main's answer, at load and after a change main applied; the page never decides it.
@@ -117,5 +130,5 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   // Places the terminal view over the panel, or asks main to show it; main decides (ADR 0097). No shell API comes with it.
   ...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show"), themeTerminal: (theme) => ipcRenderer.send("terminal:theme", theme) } : {}),
   ...(localFolders ? { localFolders: true } : {}),
-  ...(webTabAllowed ? { browser: browserApi() } : {}),
+  ...(webTabAllowed ? { browser: browserApi(), browsingHistory: browsingHistoryApi(), webSuggest: webSuggestApi() } : {}),
 });

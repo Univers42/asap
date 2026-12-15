@@ -222,7 +222,7 @@ describe("the app's route table (F10)", () => {
     // object-database sync (liveViews.mjs).
     const routes = createLocalApi({ session, registry, databases: {}, systems: {}, serve: async () => null, ai: { provider: {} }, integrations: {}, composio: {}, viewsFile: "unused" }).routes;
     // These ship in the app and here in separate repositories; either order of landing passes.
-    const EITHER_ORDER = ["POST /api/databases/folder", "GET /api/databases/:id/probe", "GET /api/databases/:id/changes",
+    const EITHER_ORDER = ["POST /api/databases/folder", "GET /api/databases/:id/probe", "GET /api/databases/:id/changes", "POST /api/ai/local/guess", "GET /api/ai/local/guess/settings", "PUT /api/ai/local/guess/settings",
       "GET /api/integrations/pieces", "GET /api/integrations/connections", "POST /api/integrations/connections", "DELETE /api/integrations/connections/:id", "POST /api/integrations/run", "POST /api/integrations/options",
       "GET /api/integrations/composio", "POST /api/integrations/composio", "DELETE /api/integrations/composio", "POST /api/integrations/composio/search", "POST /api/integrations/composio/connect-app", "POST /api/integrations/composio/run"];
     const listed = [...new Set([...JSON.parse(fs.readFileSync(table, "utf8")), ...EITHER_ORDER])];
