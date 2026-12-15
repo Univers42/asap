@@ -45,7 +45,7 @@ export function cdp(wsUrl) {
     pending.set(n, { resolve, reject, method });
     ws.send(JSON.stringify({ id: n, method, params }));
   });
-  return { ready, send, events, close: () => ws.close() };
+  return { ready, send, events, documentsInFlight: () => documentsInFlight(requests), close: () => ws.close() };
 }
 
 export function pssByProcess() {
@@ -78,10 +78,12 @@ export function report(label) {
 // Copies them onto the failure (params.request) and drops settled ids so the map stays small.
 export function joinRequests(requests, msg) {
   const p = msg.params || {};
-  if (msg.method === "Network.requestWillBeSent") requests.set(p.requestId, { url: p.request?.url, frameId: p.frameId });
+  if (msg.method === "Network.requestWillBeSent") requests.set(p.requestId, { url: p.request?.url, frameId: p.frameId, type: p.type });
   else if (msg.method === "Network.loadingFinished") requests.delete(p.requestId);
   else if (msg.method === "Network.loadingFailed") { p.request = requests.get(p.requestId); requests.delete(p.requestId); }
 }
+
+export const documentsInFlight = (requests) => [...requests.values()].filter((r) => r.type === "Document").map((r) => r.url);
 
 const failedLine = (p) => [
   "network failed:", p.errorText, p.type,

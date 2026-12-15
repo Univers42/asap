@@ -87,6 +87,11 @@ const kidFiles = existsSync(kidsDir) ? readdirSync(kidsDir).filter((n) => n.ends
 verdict(new Set(names?.kids).size === TRICKY.length && kidFiles.length === TRICKY.length, "portable-names-distinct-files", `${kidFiles.length} files for ${TRICKY.length} titles: ${JSON.stringify(kidFiles)}`);
 verdict(JSON.stringify(names?.back) === JSON.stringify(TRICKY), "portable-names-titles-kept", JSON.stringify(names?.back));
 
+// WHY wait: a reload while the Explorer's app://files frame was still loading cancelled that load,
+// and the tour failed on its own ERR_ABORTED (release dry run 49495341731, Linux). If a load is
+// still in flight after 15 s the reload goes ahead and the abort is reported, never hidden.
+// Caveat: only loads seen after Network.enable count; one already in flight at attach is not waited on.
+for (let i = 0; i < 30 && c.documentsInFlight().length; i++) await sleep(500);
 await c.send("Page.reload", { ignoreCache: true });
 await sleep(10000);
 const listed = await evaluate(`document.body.innerText.includes(${JSON.stringify(TITLE)})`);

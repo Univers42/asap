@@ -45,3 +45,15 @@ test("a redirect keeps the latest url for the same requestId", async () => {
   joinRequests(requests, e);
   assert.equal(pick(e), "network failed: net::ERR_ABORTED Document https://a.test/new frame F2 canceled");
 });
+
+// The tour's own Page.reload cancelled a still-loading app://files/index.html frame (dry run
+// 49495341731, Linux): it waits until no Document load is in flight before reloading.
+test("documentsInFlight lists a frame load until it finishes or fails", async () => {
+  const { joinRequests, documentsInFlight } = await load();
+  const requests = new Map();
+  joinRequests(requests, sent("5", "app://files/index.html", "Document", "F9"));
+  joinRequests(requests, sent("6", "app://osionos/api/events", "EventSource", "F1"));
+  assert.deepEqual(documentsInFlight(requests), ["app://files/index.html"]);
+  joinRequests(requests, { method: "Network.loadingFinished", params: { requestId: "5" } });
+  assert.deepEqual(documentsInFlight(requests), []);
+});
