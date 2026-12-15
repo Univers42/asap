@@ -79,9 +79,9 @@ describe("the guess wire (LS34, LS39)", () => {
     assert.deepEqual(JSON.parse(sent.body), { model: "m-2", messages: [{ role: "system", content: PROMPT }, { role: "user", content: TEXT }], max_tokens: 12, temperature: 0.2, stream: false });
     assert.equal(sent.headers.accept, "application/json");
   });
-  it("hands OpenRouter its own fallback list instead of one model", () => {
-    const sent = JSON.parse(guessRequest({ ...openai, baseUrl: "https://openrouter.ai/api/v1" }, { models: [...OPENROUTER_FREE], text: TEXT }).body);
-    assert.deepEqual([sent.model, sent.models, sent.max_tokens, sent.messages.length], [undefined, ["nvidia/nemotron-3.5-lightning:free", "liquid/lfm-3-1.7b:free"], 12, 2]);
+  it("hands OpenRouter its own fallback list, at most 3 models, with reasoning off", () => {
+    const sent = JSON.parse(guessRequest({ ...openai, baseUrl: "https://openrouter.ai/api/v1" }, { models: ["a", "b", "c", "d", "e"], text: TEXT }).body);
+    assert.deepEqual([sent.model, sent.models, sent.reasoning, sent.max_tokens, sent.messages.length], [undefined, ["a", "b", "c"], { enabled: false }, 12, 2]);
   });
   it("caps the Anthropic wire at 12 tokens too, the prompt as its system field", () => {
     const sent = guessRequest({ ...openai, wire: "anthropic", baseUrl: "https://api.anthropic.com" }, { models: ["claude-x"], text: TEXT });
@@ -121,6 +121,8 @@ describe("POST /api/ai/local/guess", () => {
     assert.deepEqual(await r.guess(), { status: 200, body: { queryId: 1, guess: " sunny and warm" } });
     handler = reply(` ${"x".repeat(200)}`);
     assert.equal((await r.guess(TEXT, 2)).body.guess.length, 80);
+    handler = reply(" a few words, no quotes, no explanation. Start with");
+    assert.equal((await r.guess(TEXT, 3)).body.guess, "", "a guess that repeats the prompt is no guess");
     const [sent] = requests;
     assert.deepEqual([sent.path, sent.headers.authorization, sent.body.messages.length, sent.body.max_tokens, sent.body.model], ["/v1/chat/completions", `Bearer ${KEY}`, 2, 12, "m-1"]);
   });
@@ -214,8 +216,8 @@ describe("the guess settings", () => {
     assert.deepEqual([res.status, await res.json()], [409, { error: "no_provider" }]);
   });
 
-  it("use OpenRouter's two fastest free models when the owner names none", async () => {
-    assert.deepEqual([...OPENROUTER_FREE], ["nvidia/nemotron-3.5-lightning:free", "liquid/lfm-3-1.7b:free"]);
+  it("use OpenRouter's three fastest free models that answer with reasoning off when the owner names none", async () => {
+    assert.deepEqual([...OPENROUTER_FREE], ["nvidia/nemotron-3.5-lightning:free", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "nvidia/nemotron-3.5-super-vl:free"]);
   });
 });
 

@@ -6,15 +6,16 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import webSuggest from "../desktop-web-suggest.js";
 import { ApiError } from "./pageFiles.mjs";
-import { OPENROUTER_HOST, guessRequest, readGuess } from "./aiWire.mjs";
+import { GUESS_PROMPT, OPENROUTER_HOST, guessRequest, readGuess } from "./aiWire.mjs";
 
 const { UNSAFE, readCapped } = webSuggest;
 
 // Caveat: perDay is 40, not ADR 0114's 300 — an OpenRouter free key allows about 50 requests a
 // day (owner's ruling 2026-12-14), and a paid key is held to the same 40. Raise it here.
 export const GUESS_LIMITS = Object.freeze({ bodyBytes: 4096, timeoutMs: 1500, perMinute: 20, perDay: 40, upstreamBytes: 64 * 1024, now: Date.now });
-// The two fastest free models measured on 2026-12-14 (0.38 s and 0.56 s round trips).
-export const OPENROUTER_FREE = Object.freeze(["nvidia/nemotron-3.5-lightning:free", "liquid/lfm-3-1.7b:free"]);
+// The three fastest free models that answer with reasoning off, measured 2026-12-15 on a 12-token
+// guess: 0.25–0.33 s, 0.23–0.56 s and 0.40–0.56 s round trips.
+export const OPENROUTER_FREE = Object.freeze(["nvidia/nemotron-3.5-lightning:free", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "nvidia/nemotron-3.5-super-vl:free"]);
 const MINUTE_MS = 60_000;
 const MAX_GUESS = 80;
 const STOPS = new Set(["provider_auth", "provider_rate_limited"]);
@@ -55,9 +56,13 @@ function validAsk(body) {
 }
 
 // LS40: the first line, no control or bidi characters, the echoed text dropped, 80 characters.
+// A small model sometimes answers with a piece of its own prompt (2 of 3 tries on 2026-12-15).
+// Caveat: a real completion that happens to be 8+ characters of the prompt is dropped too.
 function cleanGuess(raw, text) {
   let line = raw.split("\n", 1)[0].replace(UNSAFE, "");
   if (line.toLowerCase().startsWith(text.toLowerCase())) line = line.slice(text.length);
+  const said = line.trim().toLowerCase();
+  if (said.length >= 8 && GUESS_PROMPT.toLowerCase().includes(said)) return "";
   return line.trimEnd().slice(0, MAX_GUESS);
 }
 

@@ -63,12 +63,16 @@ export function readEvent(wire, { event, data }) {
 
 // The launcher's guess (groot ADR 0114 LS34, LS39): the fixed prompt and the typed text, nothing
 // else, at most 12 tokens and no stream. OpenRouter takes its own ordered fallback list (`models`);
-// any other provider gets the first model named.
-// Caveat: OpenRouter's limit on the `models` list length is not verified; the settings cap it at 5.
-const GUESS_PROMPT = "You complete search queries. Reply with only the characters that come right after the text: a few words, no quotes, no explanation. Start with a space when a new word starts.";
+// any other provider gets the first model named. OpenRouter also gets reasoning off: its free
+// models spent all 12 tokens thinking and answered "" (12/12 reasoning tokens, 7 models, 2026-12-15).
+// Caveat: OpenRouter refuses a `models` list over 3 (400, measured 2026-12-15), so a 4th and 5th
+// saved model are never tried there; a model whose reasoning cannot be turned off (liquid/lfm-3,
+// recursive/flint, meta/muse-ember, z-ai/glm, google/gemma-4 on 2026-12-15) fails the whole list with 400.
+export const GUESS_PROMPT = "You complete search queries. Reply with only the characters that come right after the text: a few words, no quotes, no explanation. Start with a space when a new word starts.";
 const GUESS_TOKENS = 12;
 const GUESS_TEMPERATURE = 0.2;
 export const OPENROUTER_HOST = "openrouter.ai";
+const OPENROUTER_MODELS_MAX = 3;
 
 export function guessRequest(creds, { models, text }) {
   const headers = { "content-type": "application/json", accept: "application/json" };
@@ -80,7 +84,9 @@ export function guessRequest(creds, { models, text }) {
     return { url: `${creds.baseUrl}/v1/messages`, headers, body: JSON.stringify(body) };
   }
   if (creds.apiKey) headers.authorization = `Bearer ${creds.apiKey}`;
-  const pick = new URL(creds.baseUrl).host === OPENROUTER_HOST ? { models } : { model: models[0] };
+  const pick = new URL(creds.baseUrl).host === OPENROUTER_HOST
+    ? { models: models.slice(0, OPENROUTER_MODELS_MAX), reasoning: { enabled: false } }
+    : { model: models[0] };
   const body = { ...pick, messages: [{ role: "system", content: GUESS_PROMPT }, { role: "user", content: text }], ...capped };
   return { url: `${creds.baseUrl}/chat/completions`, headers, body: JSON.stringify(body) };
 }
