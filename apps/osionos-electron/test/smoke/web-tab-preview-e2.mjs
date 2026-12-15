@@ -48,6 +48,7 @@ export async function checkLiveReload(ctx, tab, url, dir) {
     // The reader's scroll is set until it reads back, so a page still settling cannot turn a
     // missed scrollTo into a scroll-keep failure; `before` says what each reload started from.
     const start = await waitFor(() => read(`(window.scrollTo(0, ${SCROLL_Y}), Math.round(scrollY) === ${SCROLL_Y})`).catch(() => false), 5000);
+    const box = await read("[innerWidth, innerHeight, document.documentElement.scrollHeight, document.visibilityState].join(' ')").catch((e) => e.message);
     const times = [];
     const scrolls = [];
     const before = [];
@@ -61,6 +62,6 @@ export async function checkLiveReload(ctx, tab, url, dir) {
       await sleep(1000);
     }
     ctx.say(times.every((ms) => ms !== null && ms < BOUND_MS), E2_CHECKS[0], `reload ms per save ${JSON.stringify(times)}`);
-    ctx.say(scrolls.every((y) => y === SCROLL_Y), E2_CHECKS[1], `scrollY after each reload ${JSON.stringify(scrolls)}, before ${JSON.stringify(before)}, want ${SCROLL_Y}${start ? "" : " (the first scroll never read back)"}`);
+    ctx.say(scrolls.every((y) => y === SCROLL_Y), E2_CHECKS[1], `scrollY after each reload ${JSON.stringify(scrolls)}, before ${JSON.stringify(before)}, want ${SCROLL_Y}, view ${box}${start ? "" : " (the first scroll never read back)"}`);
   } finally { view.close(); }
 }
