@@ -1,6 +1,7 @@
 "use strict";
 // Main's side of the Source Control panel (ADR 0109 U3). WB36: reading is on where its canary has
-// run (Linux) and writing is off everywhere until the Mac and Windows canaries run; the owner turns
+// run (Linux; the Mac 2026-12-15, git 2.54, 47/47) and writing is off everywhere until the Windows
+// canary runs too; the owner turns
 // either on with ASAP_GIT_READ / ASAP_GIT_WRITE, or "gitRead" / "gitWrite" in desktop-config.json.
 // The git main runs gets an empty global config and a hooks folder that does not exist, both under
 // main's own userData (WB25, WB27), so nothing outside the repository and the owner's HOME values
@@ -9,6 +10,7 @@ const path = require("node:path");
 const { mkdirSync, writeFileSync, readFileSync } = require("node:fs");
 
 const FIRST_LINE_SHOWN = 120;
+const READ_CANARY_GREEN = new Set(["linux", "darwin"]);
 
 function configOf(configFile) {
   try {
@@ -28,7 +30,7 @@ const flagOf = (envValue, configValue, fallback) => {
 function wantsGit(env, configFile, platform) {
   const config = configOf(configFile);
   return {
-    read: flagOf(env.ASAP_GIT_READ, config.gitRead, platform === "linux"),
+    read: flagOf(env.ASAP_GIT_READ, config.gitRead, READ_CANARY_GREEN.has(platform)),
     write: flagOf(env.ASAP_GIT_WRITE, config.gitWrite, false),
   };
 }
