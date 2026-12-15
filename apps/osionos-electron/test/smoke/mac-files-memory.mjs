@@ -9,6 +9,7 @@
 // text tab opens, so both B0s hold one pane frame, but Mac numbers (footprint, smoke-cdp.mjs) still
 // compare only with Mac numbers.
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { cdp, pageTarget } from "./smoke-cdp.mjs";
 import { page, until } from "./machines-page.mjs";
@@ -32,6 +33,12 @@ function fixture(userData) {
   mkdirSync(store, { recursive: true, mode: 0o700 });
   const root = { id: "5a0c1e7d2b3f4a69", realpath: realpathSync(DISK_ROOT), appOrigin: "app://files", addedAt: Date.now() };
   writeFileSync(join(store, "folders.json"), `${JSON.stringify({ roots: [root] }, null, 2)}\n`, { mode: 0o600 });
+  // Without a workspace list the copy makes "My workspace N" under ~/Documents/ASAP, and the TCC
+  // prompt that raises takes the Documents consent from the installed app (one record per bundle id).
+  const ws = join(process.env.HOME, "workspace");
+  mkdirSync(ws, { recursive: true });
+  const workspaces = { ownerId: randomUUID(), ownerName: "Owner", workspaces: [{ id: randomUUID(), name: "WB66", slug: "wb66", dir: ws, createdAt: new Date().toISOString() }] };
+  writeFileSync(join(store, "workspaces.json"), `${JSON.stringify(workspaces)}\n`, { mode: 0o600 });
   console.log(`fixture: ${DISK_ROOT} granted in ${store}`);
 }
 
