@@ -237,6 +237,14 @@ async function blocked(file, target = file) {
     const dir = file === config ? ".git" : "in-555";
     if (!await clickRow(tree, dir)) throw new Skip(dir + " hidden in tree");
   }
+  if (file === link) {
+    // A link that leaves the folder is confined: the tree opens no tab for it, so nothing can unlock it.
+    const pane = await openFile(tree, basename(file), app);
+    check(mode(target) === "444", "target mode changed");
+    if (!pane) return "opens no tab (leaves the folder); target 444";
+    await bar(pane, false);
+    return "read-only, no Make writable; target 444";
+  }
   const text = await bar(await open(file), false);
   if (file === inside) {
     check(text.includes("Your system does not let you change this file."), "OS sentence missing");
@@ -249,12 +257,15 @@ async function buffered() {
   const pane = await open(dirty);
   await armAndType(page, pane, "x");
   check(await waitFor(async () => contents(dirty) === "x", Boolean, 4000), "initial save missing");
-  await lock(dirty, "444");
+  // "y" goes in before the lock, inside the 1.2 s autosave wait: a locked tab is read-only, as VS
+  // Code's readonlyFromPermissions makes it, so a keystroke after the lock never reaches the buffer.
+  // Caveat: a lock slower than 1.2 s lets "y" save first, and the row then fails as "locked bytes changed".
   await armAndType(page, pane, "");
   for (const event of ["keyDown", "keyUp"]) {
     await call(pane, "Input.dispatchKeyEvent", { type: event, key: "End", code: "End", windowsVirtualKeyCode: 35 });
   }
   await type(pane, "y");
+  await lock(dirty, "444");
   await bar(pane);
   // Caveat: a stalled autosave can delay the refusal beyond this debounce window.
   await sleep(1600);
