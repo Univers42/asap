@@ -49,7 +49,8 @@ async function rig(t, machine = {}, script = serveSftp({}), dir = null) {
   const linkOptions = { spawn: fake.spawn, timers: clock, env: { PATH: "/usr/bin" }, sshPath: "/usr/bin/ssh" };
   const machines = await createMachineRegistry({ systems, dataDir: dir, reap: async () => [], linkOptions });
   defer(t, () => machines.stopAll());
-  const api = createLocalApi({ session, registry: { stores: () => [] }, databases, serve: async () => new Response("{}"), systems, machines });
+  // The rig speaks as a platform that has machines on any runner; MS27's win32 refusal is its own test.
+  const api = createLocalApi({ session, registry: { stores: () => [] }, databases, serve: async () => new Response("{}"), systems, machines, platform: "linux" });
   const call = async (method, p, body) => {
     const res = await api(new Request(`app://osionos${p}`, { method, headers: { authorization: "Bearer t", "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }));
     const text = await res.text();
@@ -237,7 +238,7 @@ test("h6Machines is on only with the machine registry wired and off Windows; h6S
     return (await (await local(new Request("app://osionos/api/capabilities", { headers: { authorization: "Bearer t" } }))).json()).capabilities;
   };
   const wired = (await (await api(new Request("app://osionos/api/capabilities", { headers: { authorization: "Bearer t" } }))).json()).capabilities;
-  assert.deepEqual([wired.h6Machines, wired.h6Systems], [process.platform === "win32" ? undefined : true, true]);
+  assert.deepEqual([wired.h6Machines, wired.h6Systems], [true, true]);
   assert.deepEqual([(await caps({ machines, platform: "linux" })).h6Machines, (await caps({ machines, platform: "darwin" })).h6Machines], [true, true]);
   for (const options of [{ machines, platform: "win32" }, { platform: "linux" }]) {
     const answer = await caps(options);

@@ -37,7 +37,10 @@ async function host(t, { answer, dir }) {
   return { call, session, root: root.id, label: root.label, folder, boxes };
 }
 
-it("MW23 a duplicate asks in main's own box naming the source, then lands under a copy name beside it", async (t) => {
+// Host folders are read-only on Windows (ADR 0099, LF23, LF49): a paste never reaches the box there.
+const WRITES = { skip: process.platform === "win32" ? "host folders are read-only on win32 (LF23, LF49)" : false };
+
+it("MW23 a duplicate asks in main's own box naming the source, then lands under a copy name beside it", WRITES, async (t) => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "files-host-transfers-")));
   defer(t, () => fs.rmSync(dir, { recursive: true, force: true }));
   const { call, session, root, label, folder, boxes } = await host(t, { answer: 1, dir });
@@ -49,7 +52,7 @@ it("MW23 a duplicate asks in main's own box naming the source, then lands under 
   assert.ok(fs.existsSync(path.join(dir, "data", "files-edition", "transfers.journal")));
 });
 
-it("MW15 Cancel on the paste box leaves both folders as they were", async (t) => {
+it("MW15 Cancel on the paste box leaves both folders as they were", WRITES, async (t) => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "files-host-transfers-")));
   defer(t, () => fs.rmSync(dir, { recursive: true, force: true }));
   const { call, session, root, folder } = await host(t, { answer: 0, dir });
@@ -58,7 +61,8 @@ it("MW15 Cancel on the paste box leaves both folders as they were", async (t) =>
   assert.deepEqual(fs.readdirSync(path.join(folder, "drafts")), []);
 });
 
-it("MW29 a temp a crash left in the journal is removed at the next start", async (t) => {
+// No transfer writes a temp on Windows, and recovery owns a temp by POSIX uid, which Windows lacks.
+it("MW29 a temp a crash left in the journal is removed at the next start", WRITES, async (t) => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "files-host-transfers-")));
   defer(t, () => fs.rmSync(dir, { recursive: true, force: true }));
   const { openJournal } = await import(pathToFileURL(path.join(__dirname, "..", "native", "transferJournal.mjs")).href);

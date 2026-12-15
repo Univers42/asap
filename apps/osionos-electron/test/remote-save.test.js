@@ -14,7 +14,8 @@ const { trustedAbove } = require("./support/trusted-above.js");
 
 const load = (name) => import(pathToFileURL(path.join(__dirname, "..", "native", name)).href);
 const skip = sftpServerSkipReason() ?? false;
-const UID = process.getuid();
+// Windows has no POSIX uid; every test that reads UID skips there with sftp-server.
+const UID = process.getuid?.();
 const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
 const REPLACE = (loaded) => ({ expect: sha(loaded), create: false, overwrite: true });
 const CREATE = { expect: null, create: true, overwrite: false };
