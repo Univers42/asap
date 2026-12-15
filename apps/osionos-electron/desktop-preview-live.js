@@ -23,26 +23,30 @@ function isWatchedChange(name, only) {
   return !segments.some((part) => part.startsWith(".")) && !name.endsWith(".asap-tmp");
 }
 
-function stopped(wc, timers) {
+// The first of the two: did-finish-load is the main frame's load, so the restore does not wait for a
+// slow subframe; did-stop-loading still ends the wait for a load that failed.
+const LOADED = ["did-finish-load", "did-stop-loading"];
+
+function loaded(wc, timers) {
   return new Promise((resolve) => {
-    const done = () => { timers.clearTimeout(timer); wc.removeListener("did-stop-loading", done); resolve(); };
+    const done = () => { timers.clearTimeout(timer); for (const name of LOADED) wc.removeListener(name, done); resolve(); };
     const timer = timers.setTimeout(done, STOP_MS);
-    wc.once("did-stop-loading", done);
+    for (const name of LOADED) wc.once(name, done);
   });
 }
 
-function createPreviewLive({ previews, contentsOf, timers = globalThis, now = Date.now, watch = fsWatch, report = (error) => console.warn("preview watch failed:", error.message) }) {
+function createPreviewLive({ previews, contentsOf, timers = globalThis, now = Date.now, watch = fsWatch, report = (error) => console.warn("live preview failed:", error.message) }) {
   const gate = createReloadGate({ timers, now, report });
   const followed = new Map();
 
   async function reloadNow(tab, wc) {
     const url = wc.getURL();
     if (previews.refresh(tokenOf(url), tab.id) !== "ok") return;
-    const pos = await captureScroll(wc);
-    const stop = stopped(wc, timers);
+    const pos = await captureScroll(wc, report);
+    const load = loaded(wc, timers);
     wc.reload();
-    await stop;
-    if (!wc.isDestroyed() && wc.getURL() === url) await restoreScroll(wc, pos);
+    await load;
+    if (!wc.isDestroyed() && wc.getURL() === url) await restoreScroll(wc, pos, report);
   }
 
   function reload(tab) {

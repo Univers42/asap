@@ -53,6 +53,6 @@ test("HL10: the sources read the isolated world's own window, never a page globa
   const { RESTORE_SOURCE } = require("../desktop-preview-scroll.js");
   assert.match(CAPTURE_SOURCE, /scrollingElement/u);
   assert.match(RESTORE_SOURCE, /ResizeObserver/u);
-  assert.match(RESTORE_SOURCE, /1000/u, "the retry gives up after 1 s");
+  assert.match(RESTORE_SOURCE, /setTimeout\(end, 3000\)/u, "the retries give up after 3 s");
   assert.ok(SCROLL_WORLD > 0 && SCROLL_WORLD !== 999, "not the main world, not Electron's preload world");
 });

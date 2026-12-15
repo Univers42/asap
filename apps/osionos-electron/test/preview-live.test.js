@@ -20,7 +20,7 @@ function fakeContents(url) {
   return wc;
 }
 
-function world({ folder = "/srv/site", name = "page.html", single = false } = {}) {
+function world({ folder = "/srv/site", name = "page.html", single = false, report } = {}) {
   const clock = createFakeClock(1000);
   const previews = createPreviewRegistry({ timers: clock });
   const url = previews.mint(folder, name, { single });
@@ -34,7 +34,7 @@ function world({ folder = "/srv/site", name = "page.html", single = false } = {}
     watchers.push(watcher);
     return watcher;
   };
-  const live = createPreviewLive({ previews, timers: clock, now: clock.now, watch, contentsOf: () => (wc.destroyed ? null : wc) });
+  const live = createPreviewLive({ previews, timers: clock, now: clock.now, watch, report, contentsOf: () => (wc.destroyed ? null : wc) });
   return { clock, previews, url, tab, wc, watchers, live };
 }
 
@@ -124,4 +124,23 @@ test("reload answers true for a preview tab and false for a web page, so the too
   assert.equal(w.live.reload(w.tab), false);
   w.wc.destroyed = true;
   assert.equal(w.live.reload(w.tab), false);
+});
+
+test("HL10: the scroll goes back as soon as the page has loaded, not when its last frame stops", async () => {
+  const w = world();
+  w.wc.reload = () => { w.wc.reloads += 1; setImmediate(() => w.wc.emit("did-finish-load")); };
+  w.live.reload(w.tab);
+  await w.clock.advance(1000);
+  assert.equal(w.wc.scripts.length, 2, "restored without waiting out the stop timer");
+  assert.equal(w.wc.listenerCount("did-finish-load") + w.wc.listenerCount("did-stop-loading"), 0);
+});
+
+test("HL10: a capture or restore that fails is reported, not swallowed", async () => {
+  const reports = [];
+  const w = world({ report: (error) => reports.push(error.message) });
+  w.wc.executeJavaScriptInIsolatedWorld = async () => { throw new Error("world gone"); };
+  w.live.reload(w.tab);
+  await w.clock.advance(1000);
+  assert.equal(w.wc.reloads, 1);
+  assert.deepEqual(reports, ["world gone"]);
 });
