@@ -65,6 +65,10 @@ function readCall(message) {
   if (typeof session !== "string" || !SESSION.test(session)) return null;
   if (op === "chooseRoot" || op === "windowFocus") return keysAre(fields, []) ? { op, session, fields } : null;
   if (op === "allowEdits" || op === "makeReadOnly" || op === "asWorkspace") return keysAre(fields, ["root"]) && isRoot(fields.root) ? { op, session, fields } : null;
+  if (op === "unlockable" || op === "makeFileWritable" || op === "makeFileReadOnly") {
+    // One literal file: main never expands a glob, so `[` in a name is just a name (FC15).
+    return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && fields.rel !== "" && isFsRel(fields.rel) ? { op, session, fields } : null;
+  }
   if (op === "pageOf") return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && isRel(fields.rel) ? { op, session, fields } : null;
   // LF65: a move names what moves and the folder it goes into, never a new name; "" is the top.
   if (op === "move") {

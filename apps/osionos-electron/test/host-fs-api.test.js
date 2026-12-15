@@ -2,7 +2,7 @@
 // origin and a files frame of the main window only, a body capped on the bytes that arrive, no CORS header
 // on any answer, and an events long-poll that ends by its deadline or its stream's cancel (U2).
 // `windowFocus` accepts only `{ op: "windowFocus", session }` (FP19).
-const { describe, it, beforeEach } = require("node:test");
+const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -58,7 +58,24 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
     api = open();
   });
 
+  afterEach(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
+
   const hello = async () => (await (await api.handle(post({ op: "hello" }))).json()).session;
+
+  it("accepts only a single literal file and no page approval for permission changes", async () => {
+    const session = await hello();
+    for (const op of ["unlockable", "makeFileWritable", "makeFileReadOnly"]) {
+      const call = { session, op, root: ID_A, rel: "a.md" };
+      assert.equal((await api.handle(post(call))).status, 200);
+      for (const extra of [{ yes: true }, { recursive: true }, { mode: 420 }, { root: [] },
+        ...["", "../a", ["a"]].map((rel) => ({ rel }))]) {
+        assert.equal((await api.handle(post({ ...call, ...extra }))).status, 400);
+      }
+      // Main never expands a glob: `[`, `*` and `{` are part of a real file's name.
+      assert.equal((await api.handle(post({ ...call, rel: "notes [draft] *{1}.md" }))).status, 200);
+    }
+    assert.deepEqual(performed, ["unlockable", "unlockable", "makeFileWritable", "makeFileWritable", "makeFileReadOnly", "makeFileReadOnly"]);
+  });
 
   it("mints a session for the files frame and serves an op with it", async () => {
     const session = await hello();
