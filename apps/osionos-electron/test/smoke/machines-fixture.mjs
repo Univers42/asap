@@ -29,6 +29,24 @@ export const TEXT_MODE = 0o640;
 export const SHARED_DIR = "shared";
 export const SHARED_DOC = "doc.txt";
 export const SHARED_BODY = "Under a folder others can change.\n";
+// A machine HTML page with its relative assets (BF31–BF43), and a file beside its folder that the
+// page's token must not reach (its root is the page's own folder).
+export const SITE_DIR = "site";
+export const SITE_PAGE = "index.html";
+export const SITE_PARENT_FILE = "beside-site.txt";
+const SITE = {
+  [SITE_PAGE]: '<!doctype html><html><head><title>machine page</title><link rel="stylesheet" href="css/a.css"><script src="js/a.js"></script></head><body><p id="p">styled</p><img id="i" src="img/dot.png" alt="dot"></body></html>\n',
+  "css/a.css": "#p { color: rgb(1, 2, 3); }\n",
+  "js/a.js": 'document.documentElement.dataset.js = "ran";\n',
+};
+const DOT_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+
+function writeSite(root) {
+  for (const sub of ["css", "js", "img"]) mkdirSync(join(root, SITE_DIR, sub), { recursive: true });
+  for (const [rel, body] of Object.entries(SITE)) writeFileSync(join(root, SITE_DIR, rel), body);
+  writeFileSync(join(root, SITE_DIR, "img", "dot.png"), Buffer.from(DOT_PNG, "base64"));
+  writeFileSync(join(root, SITE_PARENT_FILE), "beside the page's folder\n");
+}
 
 function writeFolder() {
   const root = join(PASSWD_HOME, FOLDER);
@@ -44,6 +62,7 @@ function writeFolder() {
   writeFileSync(join(root, "deep", "inner", "leaf.txt"), "leaf\n");
   writeFileSync(join(PASSWD_HOME, "Outside", "secret.txt"), "outside the folder\n");
   symlinkSync(join(PASSWD_HOME, "Outside"), join(root, "escape"));
+  writeSite(root);
   return root;
 }
 
