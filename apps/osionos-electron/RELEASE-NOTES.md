@@ -25,7 +25,13 @@ corrupted, not where it came from.
 A file opens editable unless your system forbids writing it, as in VS Code. A file you may not
 change (its permissions, its owner, a locked flag or an access rule) opens read-only and says
 "Your system does not let you change this file."; change its permissions in a terminal and the open
-tab unlocks. After one click in a file you can switch to another app and back, or let a notice pass
+tab unlocks. On macOS and Linux, a file you own whose permissions alone forbid writing also offers
+**Make writable…**: ASAP asks in its own window, then gives your account, and only yours, the right
+to write it. **Make file read-only** in a file's menu takes that right away again. Neither follows a
+link or touches a file with a second name (a hard link); on Windows, change permissions in File
+Explorer for now. On a machine you reach over ssh, a folder only your own private group can write
+(Ubuntu's default) now takes your writes when that machine's /etc shows the group is yours alone; a
+folder another account can change still refuses. After one click in a file you can switch to another app and back, or let a notice pass
 over it, and keep typing without clicking again.
 
 Under the Liquid Glass look, a profile made with this version has glass buttons and sliders that

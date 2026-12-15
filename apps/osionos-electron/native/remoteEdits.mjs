@@ -9,7 +9,7 @@ import { createKeyedQueue, saveMode, sensitivePattern } from "./hostFsWrites.mjs
 import { createDeleteEdits } from "./remoteDeleteEdits.mjs";
 import { createEntryEdits } from "./remoteEntryEdits.mjs";
 import { makeFolder, saveFile } from "./remoteSave.mjs";
-import { chainRefusal, learnUid, refused, renameRefusesTaken } from "./remoteTrust.mjs";
+import { chainRefusal, learnUid, readPrivateGroup, trustedClient, refused, renameRefusesTaken } from "./remoteTrust.mjs";
 
 // The sessions' run() keeps only a rejection's wire code, so a refusal that names a `why` travels
 // as a value and is unwrapped once the queue answers.
@@ -23,17 +23,27 @@ async function outcome(work) {
 }
 const unwrapped = (answer) => answer.refusal ?? answer;
 
-// What one link client has proven about its server (MW5, MW6, MW13).
+async function identify(client, path) {
+  const identity = {};
+  identity.uid = await learnUid(client, path, identity);
+  if (identity.uid === null) throw refused("ReadOnly", "server-read-only");
+  const group = await readPrivateGroup(client, identity);
+  return { uid: identity.uid, group };
+}
+
+// What one link client has proven about its server (MW5, MW6, MW13, and ruling A's private group).
 // Caveat: kept per link client, so "at each ready link" is checked on the first edit op of a new
 // connection, not when it comes up; a server whose behaviour changes while one connection stays up
-// is caught only by the per-write chain check in remoteSave and the next reconnect.
+// is caught only by the per-write chain check in remoteSave and the next reconnect. Group membership
+// changed during a link is seen only after a fresh grant (Allow edits) or a new client.
 function createLinkTrust() {
   const links = new Map();
 
-  function knownOf(machine, client) {
+  function knownOf(machine, client, fresh) {
     let known = links.get(machine);
-    if (!known || known.client !== client) {
-      known = { client, uid: null, chained: new Set(), tested: new Map() };
+    if (fresh || !known || known.client !== client) {
+      const tested = known?.client === client ? known.tested : new Map();
+      known = { client, group: null, uid: null, chained: new Set(), tested };
       links.set(machine, known);
     }
     return known;
@@ -41,19 +51,26 @@ function createLinkTrust() {
 
   // `fresh` (Allow edits) checks again whatever this link already proved for the folder.
   async function prepared(record, client, { fresh = false } = {}) {
-    const known = knownOf(record.machine, client);
+    const known = knownOf(record.machine, client, fresh);
     // Caveat: the uid's temp is made in the folder before its chain is checked, since the chain
     // check needs the uid; the temp is ours, EXCL, and removed at once (MW5).
-    known.uid ??= await learnUid(client, record.path);
-    if (known.uid === null) throw refused("ReadOnly", "server-read-only");
-    if (fresh || !known.chained.has(record.id)) {
-      const chain = await chainRefusal(client, { uid: known.uid, dir: record.path });
+    if (known.uid === null) {
+      known.pending ??= identify(client, record.path);
+      try {
+        Object.assign(known, await known.pending);
+      } finally {
+        known.pending = null;
+      }
+    }
+    const identity = { uid: known.uid, group: known.group };
+    if (!known.chained.has(record.id)) {
+      const chain = await chainRefusal(client, { ...identity, dir: record.path });
       if (chain) throw refused(chain.error, chain.why);
       known.chained.add(record.id);
     }
     if (fresh || !known.tested.has(record.id)) known.tested.set(record.id, await renameRefusesTaken(client, record.path));
     if (!known.tested.get(record.id)) throw refused("ReadOnly", "unsafe-rename");
-    return known.uid;
+    return identity;
   }
 
   return { prepared, forget: (machine) => links.delete(machine) };
@@ -72,7 +89,8 @@ export function createMachineEdits(deps) {
   async function committed(session, record, work) {
     const answer = await enqueue(session, () => gate(record.machine, (client) => outcome(async () => {
       if (!granted(record)) throw fsFail("ReadOnly");
-      return work(client, await trust.prepared(record, client));
+      const { uid, group } = await trust.prepared(record, client);
+      return work(trustedClient(client, group), uid);
     }), record), direct);
     return unwrapped(answer);
   }
@@ -171,7 +189,8 @@ export function createMachineEdits(deps) {
   // `reading` runs `work(client)` on a folder that may be read-only.
   const linked = (record, work) => gate(record.machine, async (client) => {
     if (!granted(record)) throw fsFail("ReadOnly");
-    return work(client, await trust.prepared(record, client));
+    const { uid, group } = await trust.prepared(record, client);
+    return work(trustedClient(client, group), uid);
   }, record);
   const reading = (record, work) => gate(record.machine, work, record);
 

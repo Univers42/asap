@@ -282,7 +282,9 @@ it("a local Connector save refusal reaches the page with its OS reason", async (
   const path = require("node:path");
   const { createEditOps } = await import("../native/hostFsEdits.mjs");
   const { fsFail } = await import("../native/.generated/hostfs/fs-errors.mjs");
-  const real = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "local-refusal-"));
+  // The real path: macOS's tmpdir is under the /var link and Windows's may be an 8.3 short name, and
+  // saveLanding refuses either before the injected save runs.
+  const real = fs.realpathSync.native(fs.mkdtempSync(path.join(require("node:os").tmpdir(), "local-refusal-")));
   t.after(() => fs.rmSync(real, { recursive: true, force: true }));
   const edits = createEditOps({
     roots: { access: async () => ({ real, allowEdits: true }) },
