@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const native = path.join(__dirname, "..", "native");
 
@@ -33,8 +34,8 @@ describe("host actions (ADR 0109 WB4 WB5 WB6)", { skip: process.platform === "wi
   const hello = async () => (await ask({ op: "hello" })).body.session;
 
   beforeEach(async () => {
-    const { createFsApi } = await import(path.join(native, "hostFsApi.mjs"));
-    const { createFsSessions } = await import(path.join(native, "hostFsSessions.mjs"));
+    const { createFsApi } = await import(pathToFileURL(path.join(native, "hostFsApi.mjs")).href);
+    const { createFsSessions } = await import(pathToFileURL(path.join(native, "hostFsSessions.mjs")).href);
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-actions-")));
     fs.mkdirSync(path.join(dir, "notes"));
     fs.writeFileSync(path.join(dir, "notes", "a.md"), "# a");
@@ -135,8 +136,8 @@ describe("host actions (ADR 0109 WB4 WB5 WB6)", { skip: process.platform === "wi
 
 describe("host actions with no host (a build without them)", () => {
   it("answers Unsupported", async () => {
-    const { createFsApi } = await import(path.join(native, "hostFsApi.mjs"));
-    const { createFsSessions } = await import(path.join(native, "hostFsSessions.mjs"));
+    const { createFsApi } = await import(pathToFileURL(path.join(native, "hostFsApi.mjs")).href);
+    const { createFsSessions } = await import(pathToFileURL(path.join(native, "hostFsSessions.mjs")).href);
     const roots = { list: async () => [], resolve: async () => os.tmpdir(), remove: async () => true };
     const sessions = createFsSessions({ roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true });
     const api = createFsApi({ sessions, frameOf: () => "7:3", log: () => {} });

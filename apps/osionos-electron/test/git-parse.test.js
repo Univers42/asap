@@ -3,8 +3,9 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
-const load = () => import(path.join(__dirname, "..", "native", "gitParse.mjs"));
+const load = () => import(pathToFileURL(path.join(__dirname, "..", "native", "gitParse.mjs")).href);
 const HASH = "a".repeat(40);
 
 describe("git output parsing (WB29)", () => {

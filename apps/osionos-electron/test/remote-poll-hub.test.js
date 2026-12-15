@@ -3,9 +3,10 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { createFakeClock } = require("./support/fake-clock.js");
 
-const load = () => import(path.join(__dirname, "..", "native", "remotePollHub.mjs"));
+const load = () => import(pathToFileURL(path.join(__dirname, "..", "native", "remotePollHub.mjs")).href);
 
 const entry = (name, size = 1, mtimeMs = 1000) => ({ name, kind: "file", size, mtimeMs });
 
@@ -83,7 +84,7 @@ test("the 33rd watch on one machine answers null across sockets, another machine
 
 test("a folder that went away gets one last rescan and its watch ends; a refused poll keeps it", async () => {
   const { createPollHub, POLL_LIMITS } = await load();
-  const { FsWireError } = await import(path.join(__dirname, "..", "native", ".generated", "hostfs", "fs-errors.mjs"));
+  const { FsWireError } = await import(pathToFileURL(path.join(__dirname, "..", "native", ".generated", "hostfs", "fs-errors.mjs")).href);
   const { clock, folder, relist, options } = setup();
   const sent = [];
   const socket = createPollHub(options).forSocket((message) => sent.push(message));

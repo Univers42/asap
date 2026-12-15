@@ -5,6 +5,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { gitWorld, git, post, ID_A } = require("./support/git-world.js");
 
 const skip = process.platform === "win32" && "Windows is off this round (LF23)";
@@ -92,7 +93,7 @@ describe("Source Control reads (ADR 0109 U3)", { skip }, () => {
   });
 
   it("runs no argv that names a remote or the network (WB35)", async () => {
-    const { ARGV } = await import(path.join(__dirname, "..", "native", "hostFsGit.mjs"));
+    const { ARGV } = await import(pathToFileURL(path.join(__dirname, "..", "native", "hostFsGit.mjs")).href);
     const network = /^(push|fetch|pull|clone|remote|ls-remote|submodule|archive|send-email|request-pull|daemon|http-.*|bundle)$/;
     for (const [name, argv] of Object.entries(ARGV)) {
       assert.ok(!network.test(argv[0]), `${name}: ${argv[0]}`);

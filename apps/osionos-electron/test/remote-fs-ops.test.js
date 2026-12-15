@@ -3,8 +3,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
-const load = () => import(path.join(__dirname, "..", "native", "remoteFsOps.mjs"));
+const load = () => import(pathToFileURL(path.join(__dirname, "..", "native", "remoteFsOps.mjs")).href);
 
 const { HOME, ROOT, TREE, dir, file, fakeClient } = require("./support/fake-remote-client.js");
 

@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { localWorld } = require("./support/local-fs-world.js");
 
 const ID = "c".repeat(16);
@@ -14,7 +15,7 @@ const ID = "c".repeat(16);
 describe("the ASAP workspace folder and open (ADR 0113 BF12)", { skip: process.platform === "win32" && "Windows is off this round (LF23)" }, () => {
   let base, home, userData, asapDir, roots;
   beforeEach(async () => {
-    const { openHostRoots } = await import(path.join(__dirname, "..", "native", "hostRoots.mjs"));
+    const { openHostRoots } = await import(pathToFileURL(path.join(__dirname, "..", "native", "hostRoots.mjs")).href);
     base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-open-ws-")));
     home = path.join(base, "home");
     userData = path.join(home, ".config", "ASAP");

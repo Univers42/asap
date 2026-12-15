@@ -6,11 +6,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { execFileSync } = require("node:child_process");
 const { wantsGit, commitBox, gitSide } = require("../desktop-git");
 
 const NATIVE = path.join(__dirname, "..", "native");
-const load = (file) => import(path.join(NATIVE, file));
+const load = (file) => import(pathToFileURL(path.join(NATIVE, file)).href);
 
 function scratchDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-git-"));

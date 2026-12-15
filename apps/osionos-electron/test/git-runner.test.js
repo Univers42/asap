@@ -6,9 +6,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { execFileSync } = require("node:child_process");
 
-const load = () => import(path.join(__dirname, "..", "native", "gitRunner.mjs"));
+const load = () => import(pathToFileURL(path.join(__dirname, "..", "native", "gitRunner.mjs")).href);
 const GIT = "/usr/bin/git";
 const realGit = { resolve: async () => ({ path: GIT, version: [2, 43, 0] }) };
 let scratch;

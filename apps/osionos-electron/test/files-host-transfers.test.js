@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { defer } = require("./support/defer.js");
 const { post } = require("./support/machine-fs-world.js");
 const { startFilesHost, FRAME_HEADER } = require("../desktop-files-host");
@@ -60,9 +61,9 @@ it("MW15 Cancel on the paste box leaves both folders as they were", async (t) =>
 it("MW29 a temp a crash left in the journal is removed at the next start", async (t) => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "files-host-transfers-")));
   defer(t, () => fs.rmSync(dir, { recursive: true, force: true }));
-  const { openJournal } = await import(path.join(__dirname, "..", "native", "transferJournal.mjs"));
+  const { openJournal } = await import(pathToFileURL(path.join(__dirname, "..", "native", "transferJournal.mjs")).href);
   const journal = await openJournal({ file: path.join(dir, "data", "files-edition", "transfers.journal") });
-  const { tempName } = await import(path.join(__dirname, "..", "native", "remoteNames.mjs"));
+  const { tempName } = await import(pathToFileURL(path.join(__dirname, "..", "native", "remoteNames.mjs")).href);
   const temp = path.join(dir, tempName("part"));
   fs.writeFileSync(temp, "half");
   await journal.record({ id: "t1", temp, phase: "writing" });

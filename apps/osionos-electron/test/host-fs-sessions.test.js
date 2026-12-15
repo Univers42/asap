@@ -8,6 +8,7 @@ const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { fakeRoots } = require("./fake-roots");
 
 const modulePath = path.join(__dirname, "..", "native", "hostFsSessions.mjs");
@@ -30,8 +31,8 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
   });
 
   beforeEach(async () => {
-    ({ createFsSessions } = await import(modulePath));
-    ({ createWatchHub } = await import(hubPath));
+    ({ createFsSessions } = await import(pathToFileURL(modulePath).href));
+    ({ createWatchHub } = await import(pathToFileURL(hubPath).href));
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-sessions-")));
     fs.mkdirSync(path.join(dir, "src"));
     fs.writeFileSync(path.join(dir, "src", "a.md"), "# hello");

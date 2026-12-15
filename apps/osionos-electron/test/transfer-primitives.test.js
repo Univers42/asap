@@ -7,8 +7,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
-const native = (file) => import(path.join(__dirname, "..", "native", file));
+const native = (file) => import(pathToFileURL(path.join(__dirname, "..", "native", file)).href);
 const made = [];
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
 const tmp = (prefix) => {

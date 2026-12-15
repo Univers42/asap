@@ -4,6 +4,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { fakeRoots } = require("./fake-roots");
 
 const modulePath = path.join(__dirname, "..", "native", "hostFsSessions.mjs");
@@ -11,7 +12,7 @@ const ID_A = "a".repeat(16);
 const ID_B = "c".repeat(16);
 
 async function pasteRig(made) {
-  const { createFsSessions, SESSION_LIMITS } = await import(modulePath);
+  const { createFsSessions, SESSION_LIMITS } = await import(pathToFileURL(modulePath).href);
   const mk = (prefix) => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
     made.push(dir);

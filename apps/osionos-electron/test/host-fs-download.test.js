@@ -7,13 +7,14 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { ID_A, localWorld } = require("./support/local-fs-world.js");
 const { MACHINE, setup, addNotes } = require("./support/machine-fs-world.js");
 
 const native = path.join(__dirname, "..", "native");
 const SKIP = { skip: process.platform === "win32" && "Windows is off this round (LF23)" };
 const MIB = 1 << 20;
-const load = () => import(path.join(native, "hostFsDownload.mjs"));
+const load = () => import(pathToFileURL(path.join(native, "hostFsDownload.mjs")).href);
 
 function tempDir(t, prefix) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
