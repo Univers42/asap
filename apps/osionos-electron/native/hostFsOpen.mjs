@@ -8,7 +8,7 @@ import types from "../desktop-browser-types.js";
 import serve from "../desktop-browser-preview-serve.js";
 import { refusedFor } from "./hostFsWhy.mjs";
 
-const { browserTypeOf, sniffConfirms, SNIFF_BYTES } = types;
+const { browserTypeOf, typeOf, sniffConfirms, SNIFF_BYTES } = types;
 const { resolveFile, openChecked, MAX_BYTES } = serve;
 
 // BF12: main's own bookkeeping and the engine logins are never served, whatever their extension.
@@ -43,6 +43,8 @@ async function headOf(real) {
  */
 export async function openLocal({ rootReal, rel, real, preview }) {
   if (!(await fsp.stat(real)).isFile()) throw refusedFor("not-previewable");
+  // BF46: audio and video open as a file until the media spike (S2) rules on a player.
+  if (typeOf(path.basename(real)).kind === "media") return asFile("media");
   const type = browserTypeOf(path.basename(real));
   if (!type) return asFile(null);
   if (touchesPrivate(rel) || touchesPrivate(path.relative(rootReal, real))) throw refusedFor("private");

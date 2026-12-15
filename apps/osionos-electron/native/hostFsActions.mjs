@@ -1,15 +1,17 @@
 // The host actions a files frame asks of main (ADR 0109, ruling WB5 WB6 WB10): copy a path, reveal an
-// entry in the OS file manager, open a terminal in a folder, preview a page in the web tab (ADR 0112).
+// entry in the OS file manager, open a terminal in a folder, preview a page in the web tab (ADR 0112), and stream a file to a copy the owner places (ADR 0113 BF45).
 // The frame names root + rel only (LF25); main resolves the realpath inside the granted root, never
 // under `.git` (LF37), and answers `{ok}` or, for a preview, the minted URL: no path ever travels back.
 // The clipboard, the file manager, the terminal and the preview registry are main's deps.
+import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { resolveTarget } from "./.generated/hostfs/fs-confine.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { relOf } from "./hostFsEntryChecks.mjs";
 import { touchesGit } from "./hostFsWrites.mjs";
-import { openLocal } from "./hostFsOpen.mjs";
+import { CHUNK } from "./hostFsDownload.mjs";
+import { openLocal, touchesPrivate } from "./hostFsOpen.mjs";
 import { refusedFor } from "./hostFsWhy.mjs";
 
 export const ACTION_OPS = new Set(["reveal", "copyPath", "openTerminal", "preview", "open"]);
@@ -63,6 +65,17 @@ export function createHostActions({ rootOf, copyText, reveal, openTerminal, prev
     async open({ root, rel }) {
       const rootReal = await rootOf(root);
       return openLocal({ rootReal, rel, real: await realInside(rootReal, rel), preview });
+    },
+    // ADR 0113 BF45: what "Download a copy" streams; refused before any dialog when it is not a
+    // plain file or names a private entry (BF12), by the name asked or the name it resolves to.
+    async sourceOf({ root, rel }) {
+      const rootReal = await rootOf(root);
+      const real = await realInside(rootReal, rel);
+      if (touchesPrivate(rel) || touchesPrivate(relOf(rootReal, real))) throw refusedFor("private");
+      const found = await stat(real);
+      if (found.isDirectory()) throw fsFail("IsADirectory");
+      if (!found.isFile()) throw fsFail("Unsupported");
+      return { name: path.basename(rel), chunks: (signal) => createReadStream(real, { highWaterMark: CHUNK, signal }) };
     },
     // Deprecated by ADR 0113 BF4 (`open`); kept until the app's last caller moves.
     // LP11: the token serves the realpath's folder, so a link inside the root previews its target's.

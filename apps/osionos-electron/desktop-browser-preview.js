@@ -17,6 +17,9 @@ const UNBOUND_MS = 60 * 1000;
 const MAX_TOKENS = 64;
 // BF13-cap3: the most machine-preview bytes main holds at once, across every window and tab.
 const BUFFER_BUDGET = 48 << 20;
+// BF35: the most link reads one machine page's token makes, misses included.
+// Caveat: a page with more than 256 distinct assets renders partially (the rest answer 429).
+const TOKEN_READS = 256;
 
 const tokenOf = (url) => {
   const match = typeof url === "string" ? PREVIEW_URL.exec(url) : null;
@@ -46,6 +49,8 @@ function base32(bytes) {
 function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = globalThis, clearOrigin = () => {} } = {}) {
   // Insertion order is minting order, so the first unbound entry is the oldest.
   const tokens = new Map();
+  // BF35: machine-page cache items no answer is streaming, oldest first; the first to go for room.
+  const idle = new Map();
 
   function kill(token) {
     const entry = tokens.get(token);
@@ -53,6 +58,11 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
     if (entry.timer) timers.clearTimeout(entry.timer);
     tokens.delete(token);
     entry.buffer = null;
+    if (entry.cache) {
+      for (const item of entry.cache.values()) idle.delete(item);
+      entry.cache.clear();
+      entry.holds.clear();
+    }
     clearOrigin(`${PREVIEW_SCHEME}://${token}`);
   }
 
@@ -81,13 +91,35 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
     return urlOf(token, name);
   }
 
-  const reserved = () => { let sum = 0; for (const entry of tokens.values()) sum += entry.bytes; return sum; };
+  // What a reservation may not evict: whole-file buffers, pending asset reads, assets being streamed.
+  function reserved() {
+    let sum = 0;
+    for (const entry of tokens.values()) {
+      sum += entry.bytes;
+      if (!entry.cache) continue;
+      for (const hold of entry.holds) sum += hold.bytes;
+      for (const item of entry.cache.values()) if (item.pins > 0) sum += item.bytes;
+    }
+    return sum;
+  }
+  const idleBytes = () => { let sum = 0; for (const item of idle.keys()) sum += item.bytes; return sum; };
+
+  // BF36: room for `bytes` by evicting idle cache items oldest-first; never a pinned one.
+  function roomFor(bytes) {
+    if (reserved() + bytes > BUFFER_BUDGET) return false;
+    for (const [item, owner] of idle) {
+      if (reserved() + idleBytes() + bytes <= BUFFER_BUDGET) break;
+      idle.delete(item);
+      owner.cache.delete(item.key);
+    }
+    return true;
+  }
 
   // BF13-cap3: the bytes are reserved before the read, under a token that serves nothing until it is
   // filled; past the budget the answer is null (busy), never an eviction. The token dying (its tab
   // closed, LP9 room, quit) is how a read in flight learns it was cancelled (cap7).
   function reserve(bytes) {
-    if (reserved() + bytes > BUFFER_BUDGET) return null;
+    if (!roomFor(bytes)) return null;
     makeRoom();
     const token = `p${base32(randomBytes(16))}`;
     const entry = { folder: null, only: null, buffer: null, bytes, pending: true, tabId: null, timer: null };
@@ -101,6 +133,53 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
         return urlOf(token, name);
       },
     };
+  }
+
+  // BF31 BF35 BF36: a machine page's token. `source.fetch(segments, machine)` reads one asset over the
+  // link; `machine` is what the asap-preview handler and the fetch share: the per-token read count, the
+  // cache keyed by the asked path, and reservations that die with the token (BF40).
+  function machineOf(token, entry) {
+    const live = () => tokens.get(token) === entry;
+    const pin = (item) => { idle.delete(item); item.pins += 1; return item; };
+    return {
+      dead: () => !live(),
+      spend: () => live() && entry.reads++ < TOKEN_READS,
+      cached: (key) => { const item = live() ? entry.cache.get(key) : null; return item ? pin(item) : null; },
+      unpin(item) {
+        if (item.pins === 0) return;
+        item.pins -= 1;
+        if (item.pins === 0 && live() && entry.cache.get(item.key) === item) idle.set(item, entry);
+      },
+      reserve(bytes) {
+        if (!live() || !roomFor(bytes)) return null;
+        const hold = { bytes };
+        entry.holds.add(hold);
+        const holds = () => live() && entry.holds.has(hold);
+        return {
+          dead: () => !holds(),
+          release: () => { entry.holds.delete(hold); },
+          fill(key, buffer, type) {
+            if (!holds()) return null;
+            entry.holds.delete(hold);
+            const item = { key, buffer, type, bytes, pins: 1 };
+            const old = entry.cache.get(key);
+            if (old) idle.delete(old);
+            entry.cache.set(key, item);
+            return item;
+          },
+        };
+      },
+    };
+  }
+
+  /** A machine page (BF31): `name` is the page under the token's folder, served through `source`. */
+  function mintSource(source, name) {
+    makeRoom();
+    const token = `p${base32(randomBytes(16))}`;
+    const entry = { folder: null, only: null, buffer: null, bytes: 0, tabId: null, timer: startUnbound(token), source, reads: 0, cache: new Map(), holds: new Set() };
+    entry.machine = machineOf(token, entry);
+    tokens.set(token, entry);
+    return urlOf(token, name);
   }
 
   const entryOf = (url) => tokens.get(tokenOf(url)) || null;
@@ -129,6 +208,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
     folderOf: (token) => (tokens.get(token) || { folder: null }).folder,
     entryOf: (token) => tokens.get(token) || null,
     reserve,
+    mintSource,
     reservedBytes: reserved,
     releaseTab: (tabId) => { for (const [token, entry] of tokens) if (entry.tabId === tabId) kill(token); },
     killAll: () => { for (const token of [...tokens.keys()]) kill(token); },

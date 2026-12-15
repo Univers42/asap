@@ -2,12 +2,18 @@
 // startWebTab is main's one call for the web tab (BD6 gate, C12 channels), and the tabs follow
 // whichever main window they open in without main attaching them (BD13).
 
-const { describe, it } = require("node:test");
+const { describe, it, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const { startWebTab, createBrowserTabs } = require("../desktop-browser");
 const { fakeSession, fakeViewClass, fakeWindow } = require("./support/fake-browser");
 const { createFakeClock } = require("./support/fake-clock");
+
+const HISTORY_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "web-tab-history-"));
+after(() => fs.rmSync(HISTORY_ROOT, { recursive: true, force: true }));
 
 const RECT = { x: 10, y: 40, width: 800, height: 600 };
 
@@ -22,7 +28,7 @@ function started(gate, allowed = () => true) {
   const tabs = startWebTab({
     edition: "full", remote: false, noSandbox: false, ...gate, ipcMain, allowed,
     mainWindow: () => current, session: { fromPartition: () => ses }, shell: { openExternal() {} },
-    app: new EventEmitter(), View, now: clock.now, timers: clock, resolveHost: async () => ({ endpoints: [] }), networkInterfaces: () => ({}), platform: "linux",
+    app: new EventEmitter(), historyDir: path.join(HISTORY_ROOT, String(clock.now())), profile: "local", View, now: clock.now, timers: clock, resolveHost: async () => ({ endpoints: [] }), networkInterfaces: () => ({}), platform: "linux",
   });
   const swap = () => { current = fakeWindow(); return current; };
   return { tabs, handles, ons, made, win: () => current, swap };
@@ -37,10 +43,10 @@ describe("startWebTab", () => {
     });
   }
 
-  it("registers the six channels behind the sender check (C12)", async () => {
+  it("registers the six channels, the history's four and the suggestions' two behind the sender check (C12)", async () => {
     const s = started({}, () => false);
-    assert.deepEqual(Object.keys(s.handles), ["browser:open", "browser:search", "browser:preview"]);
-    assert.deepEqual(Object.keys(s.ons).sort(), ["browser:act", "browser:close", "browser:place"]);
+    assert.deepEqual(Object.keys(s.handles), ["suggest:query", "history:snapshot", "history:clear", "history:forget", "history:user", "browser:open", "browser:search", "browser:preview"]);
+    assert.deepEqual(Object.keys(s.ons).sort(), ["browser:act", "browser:close", "browser:place", "suggest:cancel"]);
     assert.deepEqual(await s.handles["browser:open"]({}, "t1", "example.com"), { ok: false, reason: "off" });
     assert.equal(s.made.length, 0);
   });
@@ -49,6 +55,14 @@ describe("startWebTab", () => {
     const s = started({});
     assert.deepEqual(await s.handles["browser:open"]({}, "t1", "example.com"), { ok: true, url: "https://example.com/" });
     assert.deepEqual(s.win().children, [s.made[0]]);
+  });
+
+  it("sends the app a visit the tab's view commits (ADR 0114 LS10, LS14)", async () => {
+    const s = started({});
+    await s.handles["history:user"]({}, "u1");
+    await s.handles["browser:open"]({}, "t1", "example.com");
+    const visits = s.win().webContents.sent.filter((m) => m.channel === "history:visit");
+    assert.deepEqual(visits.map((m) => m.payload.url), ["https://example.com/"]);
   });
 });
 

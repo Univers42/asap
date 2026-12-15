@@ -21,6 +21,7 @@ import { createEditOps } from "./hostFsEdits.mjs";
 import { createTransfers } from "./transferEngine.mjs";
 import { refusalOf } from "./hostFsWhy.mjs";
 import { ACTION_OPS, createHostActions } from "./hostFsActions.mjs";
+import { createDownloads } from "./hostFsDownload.mjs";
 import { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
 export { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
@@ -52,6 +53,8 @@ export function createFsSessions({
   // W3 (machines-writes MW21-MW32): main's copy box, the transfer journal (null: no paste), the
   // monotonic clock a clip also expires on, and the free bytes under a folder (null: statfs).
   confirmTransfer = async () => false, journal = null, monotonic = () => performance.now(), freeBytes = null,
+  // ADR 0113 BF45: main's save dialog for "Download a copy", `(name) => path | null`; null: Unsupported.
+  chooseSave = null,
 }) {
   const sessions = new Map();
   const limiter = createLimiter(nodeWide);
@@ -63,6 +66,7 @@ export function createFsSessions({
     session.watches.closeAll();
     session.watchRoots.clear();
     remote?.close(session);
+    downloads.cancel(session);
     transfers.dropSession(session.id);
     wake(session);
   }
@@ -83,7 +87,9 @@ export function createFsSessions({
   const broadcast = (message) => { for (const session of sessions.values()) push(session, message); };
   const spaces = createWorkspaceOps({ roots, workspaces, confirmWorkspace, inOneBox, broadcast });
   const { allowEdits, makeReadOnly, sensitiveRefusal, editable, write, inTurnFile } = createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue });
-  const remote = machines?.({ inOneBox, broadcast, enqueue, copyText: host?.copyText ?? null, previewBuffer: host?.previewBuffer ?? null }) ?? null;
+  // A download runs outside the session queue: its 10 s answer deadline would cut a long copy (BF45).
+  const downloads = createDownloads({ inOneBox, chooseSave });
+  const remote = machines?.({ inOneBox, broadcast, enqueue, copyText: host?.copyText ?? null, previewBuffer: host?.previewBuffer ?? null, previewSource: host?.previewSource ?? null, download: downloads.copy }) ?? null;
   const folders = createFolderOps({
     platform, ops, editable, sensitiveRefusal, enqueue,
     claimedDirs: () => roots.claimedDirs(), isWorkspaceRoot: (rootId) => Boolean(workspaces?.forRoot(rootId)),
@@ -228,6 +234,14 @@ export function createFsSessions({
   // Out of scope reads as an unknown root, so a frame cannot learn which ids the other scope holds.
   const inScope = (session, rootId) => (remote?.machineOf(rootId) ?? null) === session.scope;
 
+  async function download(session, request) {
+    try {
+      return await downloads.copy(session, await actions.sourceOf(request));
+    } catch (error) {
+      return refusalOf(error);
+    }
+  }
+
   /** One op for a session; resolves to the wire answer, rejects with GateRefusal (403, 429). */
   async function call(id, frameKey, request) {
     const session = sessionOf(id, frameKey);
@@ -248,6 +262,7 @@ export function createFsSessions({
     if (request.op === "rename") return folders.rename(session, request);
     if (request.op === "delete") return folders.delete(session, request);
     if (TRANSFER_OPS.has(request.op)) return transfers[request.op](session, request);
+    if (request.op === "downloadCopy") return download(session, request);
     if (ACTION_OPS.has(request.op)) return enqueue(session, () => actions[request.op](request));
     if (CONNECTOR_ONLY.has(request.op) || !Object.hasOwn(PERFORM, request.op)) return { error: "Unsupported" };
     return enqueue(session, () => PERFORM[request.op](session, request));
