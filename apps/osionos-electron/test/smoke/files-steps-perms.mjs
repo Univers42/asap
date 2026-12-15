@@ -37,7 +37,9 @@ async function openFile({ fr, tree }, name) {
   const before = new Set((await fr.live()).map((f) => f.id));
   if (!await fr.press(tree, IFRAME, rowOf(name))) return null;
   const local = (u, f) => u.startsWith(FILES_PAGE) && !u.includes("?machine=") && !before.has(f.id);
-  return fr.find(local, `Boolean(${editor} && document.querySelector('span[title="${name}"]'))`, 15_000);
+  // A file in a folder is titled by its path (os-locked-dir/inside.txt), a top-level one by its name.
+  const titled = `[...document.querySelectorAll("span[title]")].some((n) => n.title === ${JSON.stringify(name)} || n.title.endsWith(${JSON.stringify(`/${name}`)}))`;
+  return fr.find(local, `Boolean(${editor} && ${titled})`, 15_000);
 }
 
 async function type({ fr, p, c }, pane, text) {
@@ -98,10 +100,17 @@ export async function stepsPerms(ctx) {
   const dir = join(DISK_ROOT, DISK.osLockedDir);
   const immutable = join(DISK_ROOT, DISK.osImmutable);
   try {
-    if (ctx.tree) await ctx.fr.press(ctx.tree, IFRAME, rowOf(DISK.osLockedDir));
-    // The folder lists its files after a round trip to main: wait for the row before pressing it.
-    if (ctx.tree) await until(() => ctx.fr.evaluate(ctx.tree, `Boolean(${treeRow("inside.txt")})`), Boolean, 6000);
-    await checkLocked(ctx, "inside.txt", join(dir, "inside.txt"), FOLDER);
+    // The folder lists its files after a round trip to main. It may already be open (no press), or a
+    // press may land before the row is live (press again): open it until its file is listed.
+    const listed = `Boolean(${treeRow("inside.txt")})`;
+    for (let tries = 0; ctx.tree && tries < 2 && !await ctx.fr.evaluate(ctx.tree, listed); tries++) {
+      await ctx.fr.press(ctx.tree, IFRAME, rowOf(DISK.osLockedDir));
+      await until(() => ctx.fr.evaluate(ctx.tree, listed), Boolean, 4000);
+    }
+    if (ctx.tree && !await ctx.fr.evaluate(ctx.tree, listed)) {
+      const rows = await ctx.fr.evaluate(ctx.tree, `[...document.querySelectorAll("[role=treeitem]")].map((n) => n.getAttribute("aria-label") + (n.getAttribute("aria-expanded") === "true" ? "/open" : ""))`);
+      ctx.say(FOLDER, false, `inside.txt never listed under ${DISK.osLockedDir}: rows ${JSON.stringify(rows)}`);
+    } else await checkLocked(ctx, "inside.txt", join(dir, "inside.txt"), FOLDER);
     if (process.platform === "darwin") await checkLocked(ctx, DISK.osImmutable, immutable, IMMUTABLE);
     else ctx.say(IMMUTABLE, null, "macOS only");
     await lift(ctx);
