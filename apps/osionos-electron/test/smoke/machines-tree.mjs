@@ -201,7 +201,8 @@ export const rowAgainstEdge = (name) => `(() => {
   const room = Math.round(seen - r.bottom);
   const hit = document.elementFromPoint(x, seen - 6);
   const under = hit && (hit.closest("[role=treeitem]")?.getAttribute("aria-label") || hit.tagName + "." + String(hit.className).slice(0, 40));
-  return { x, y: r.y + r.height / 2, room, hidden: r.top >= seen, clipped: Math.round(box.bottom - seen), span: [r.top, r.bottom], view: [box.top, seen], edge: { x, y: seen - 6 }, scrollTop: Math.round(area.scrollTop), box: [Math.round(box.top), Math.round(box.bottom)], under };
+  const stack = row.closest("[data-explorer-section]")?.parentElement;
+  return { stack: stack && [stack.clientHeight, stack.scrollHeight, Math.round(stack.scrollTop)], x, y: r.y + r.height / 2, room, hidden: r.top >= seen, clipped: Math.round(box.bottom - seen), span: [r.top, r.bottom], view: [box.top, seen], edge: { x, y: seen - 6 }, scrollTop: Math.round(area.scrollTop), box: [Math.round(box.top), Math.round(box.bottom)], under };
 })()`;
 
 // Presses at `from`, carries the drag to the tree's shown bottom edge and steers it the way a person
