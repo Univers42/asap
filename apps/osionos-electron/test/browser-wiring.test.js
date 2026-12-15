@@ -41,6 +41,17 @@ describe("web tab wiring", () => {
     assert.match(main, /hostActionsFor\(\{[^\n]*, preview: webTab && webTab\.mintPreview, previewBuffer: webTab && webTab\.reservePreview, previewSource: webTab && webTab\.mintPreviewSource \}\)/);
   });
 
+  // HL1: a regex over the line passes `corsEnabled: false` and misses a key added on another line;
+  // evaluating the registered array pins the privileges object itself.
+  it("HL1: asap-preview's privileges are exactly { standard, secure }, so the page reads no CORS-mode load", () => {
+    const list = source("main.js").match(/registerSchemesAsPrivileged\((\[[\s\S]*?\])\);/);
+    assert.ok(list, "main.js registers its schemes in one call");
+    const schemes = vm.runInNewContext(`(${list[1]})`);
+    const preview = schemes.filter((entry) => entry.scheme === "asap-preview");
+    assert.equal(preview.length, 1);
+    assert.deepEqual({ ...preview[0].privileges }, { standard: true, secure: true });
+  });
+
   it("C12: main answers the browser channels only behind the app's top frame check", () => {
     assert.match(source("main.js"), /startWebTab\(\{[^\n]*, ipcMain, allowed: appTopFrame, mainWindow: \(\) => mainWindow,/);
     assert.match(source("main.js"), /const appTopFrame = \(event\) => senderAllowed\(event, mainWindow && mainWindow\.webContents\);/);
