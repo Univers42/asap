@@ -21,10 +21,12 @@ test("WRITES-CONTRACT: a machine why is one of a closed set and always travels w
   assert.deepEqual({ ...MACHINE_WHY }, {
     os: "PermissionDenied", git: "PermissionDenied", "too-large": "TooLarge", "shared-path": "PermissionDenied", "not-yours": "ReadOnly",
     "unsafe-rename": "ReadOnly", "no-atomic-replace": "Unsupported", name: "Unsupported", "server-read-only": "ReadOnly",
+    "cannot-repair": "PermissionDenied",
   });
   assert.ok(Object.isFrozen(MACHINE_WHY));
   for (const [why, code] of Object.entries(MACHINE_WHY)) {
-    const error = refused(code, why);
+    // "cannot-repair" travels only with its own closed reason (MC22).
+    const error = why === "cannot-repair" ? refused(code, why, "root") : refused(code, why);
     assert.deepEqual([error.wireCode, error.why], [code, why]);
   }
   assert.throws(() => refused("ReadOnly", "git"), /git/);
