@@ -8,7 +8,8 @@ const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { startWebTab, createBrowserTabs } = require("../desktop-browser");
+const { createBrowserTabs } = require("../desktop-browser");
+const { startWebTab } = require("../desktop-browser-ipc");
 const { fakeSession, fakeViewClass, fakeWindow } = require("./support/fake-browser");
 const { createFakeClock } = require("./support/fake-clock");
 

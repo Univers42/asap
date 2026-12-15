@@ -6,7 +6,8 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { registerBrowserIpc, webTabFor, MAX_LIVE, IDLE_MS } = require("../desktop-browser");
+const { MAX_LIVE, IDLE_MS } = require("../desktop-browser");
+const { registerBrowserIpc, webTabFor } = require("../desktop-browser-ipc");
 const { fakeEvent } = require("./support/fake-browser");
 const { world } = require("./support/browser-world");
 

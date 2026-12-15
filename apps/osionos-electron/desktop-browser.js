@@ -9,7 +9,6 @@ const { openPartition, PARTITION } = require("./desktop-browser-partition");
 const { createOwnNetwork } = require("./desktop-browser-network");
 const { guardView } = require("./desktop-browser-view");
 const { viewBounds } = require("./desktop-view-bounds");
-const { HARDENED_EDITIONS } = require("./desktop-guards");
 const { createPreviewRegistry } = require("./desktop-browser-preview");
 const { createPreviewHandler } = require("./desktop-browser-preview-serve");
 
@@ -30,11 +29,6 @@ const PAGE_BACKGROUND = "#ffffff";
 
 const isTabId = (tabId) => typeof tabId === "string" && TAB_ID.test(tabId);
 const liveContents = (tab) => (tab && tab.view && !tab.view.webContents.isDestroyed() ? tab.view.webContents : null);
-
-/** BD6: off with a remote profile, off under no-sandbox, on only in the hardened editions. */
-function webTabFor(edition, { remote, noSandbox }) {
-  return HARDENED_EDITIONS.has(edition) && !remote && !noSandbox;
-}
 
 // BD3: the one place a URL reaches a view, and it is checked here whatever the caller checked. A
 // preview passes only with the registry, which only openPreview hands over, and binds it (LP9).
@@ -280,23 +274,4 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   return { open, search, openPreview, mintPreview: previews.mint, reservePreview: previews.reserve, mintPreviewSource: previews.mintSource, place, act, close, ownsContents };
 }
 
-/** The contract of 2026-12-14; allowed(event) is the C12 check (main window top frame, app page). */
-function registerBrowserIpc(ipcMain, tabs, allowed) {
-  ipcMain.handle("browser:open", async (event, tabId, text) => (allowed(event) ? tabs.open(tabId, text) : OFF));
-  ipcMain.handle("browser:search", async (event, tabId, template, query) => (allowed(event) ? tabs.search(tabId, template, query) : OFF));
-  ipcMain.handle("browser:preview", async (event, tabId, url) => (allowed(event) ? tabs.openPreview(tabId, url) : OFF));
-  ipcMain.on("browser:place", (event, tabId, rect) => { if (allowed(event)) tabs.place(tabId, rect); });
-  ipcMain.on("browser:act", (event, tabId, action) => { if (allowed(event)) tabs.act(tabId, action); });
-  ipcMain.on("browser:close", (event, tabId) => { if (allowed(event)) tabs.close(tabId); });
-}
-
-// The web tab (ADR 0111) and its suggestions (ADR 0114 LS18): main's one call; null when the gate is shut (BD6, SB1).
-function startWebTab({ edition, remote, noSandbox, ipcMain, allowed, historyDir, profile, ...electron }) {
-  if (!webTabFor(edition, { remote, noSandbox })) return null;
-  require("./desktop-web-suggest-ipc").startWebSuggest({ ipcMain, allowed });
-  const tabs = createBrowserTabs({ ...electron, history: require("./desktop-browsing-history-ipc").startBrowsingHistory({ ipcMain, allowed, historyDir, profile, ...electron }) });
-  registerBrowserIpc(ipcMain, tabs, allowed);
-  return tabs;
-}
-
-module.exports = { startWebTab, createBrowserTabs, registerBrowserIpc, webTabFor, MAX_LIVE, IDLE_MS };
+module.exports = { createBrowserTabs, OFF, MAX_LIVE, IDLE_MS };
