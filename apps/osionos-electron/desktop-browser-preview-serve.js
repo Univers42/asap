@@ -7,6 +7,10 @@
 // Caveat (LP23): an HTML preview is an opaque origin like file://, so a page that uses localStorage,
 // fetches local JSON or loads module scripts breaks; it can still reach the public internet as any
 // browser page can, and so tell its author it was opened.
+// Caveat (HL3): the scheme is registered without corsEnabled (HL1), so the page gets zero bytes from
+// every CORS-mode load (@font-face fonts, fetch, XHR, module scripts, CSS and JSON modules, workers),
+// even though such a request may still reach this handler. Text falls back to system fonts; a
+// return of fonts needs a new ruling.
 
 const fs = require("node:fs");
 const path = require("node:path");
