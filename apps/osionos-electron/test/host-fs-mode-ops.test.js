@@ -26,17 +26,17 @@ for (const [platform, uid] of [["win32", 1000], ["linux", 0]]) {
   });
 }
 
-it("routes only a machine root's unlockable and makeFileWritable to the machine side (R261)", async (t) => {
+it("routes only a machine root's unlockable, makeFileWritable and makePrivate to the machine side (R261, R265)", async (t) => {
   const { createFsSessions } = await import("../native/hostFsSessions.mjs");
   const route = t.mock.fn(async () => ({ ok: true, routed: true }));
-  const owned = new Set(["unlockable", "makeFileWritable"]);
+  const owned = new Set(["unlockable", "makeFileWritable", "makePrivate"]);
   const machines = () => ({ scope: () => true, machineOf: () => "m", open() {}, close() {}, route, ownsModeOp: (req) => owned.has(req.op) });
   const sessions = createFsSessions({ machines, isLive: () => true });
   t.after(() => sessions.closeAll());
   const id = sessions.hello("frame", "m");
   for (const op of owned) assert.deepEqual(await sessions.call(id, "frame", { op, ...request }), { ok: true, routed: true });
   assert.deepEqual(await sessions.call(id, "frame", { op: "makeFileReadOnly", ...request }), unsupported);
-  assert.equal(route.mock.callCount(), 2);
+  assert.equal(route.mock.callCount(), owned.size);
 });
 
 describe("local permission requests", { skip: process.platform === "win32" }, () => {

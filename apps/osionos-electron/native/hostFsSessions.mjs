@@ -35,6 +35,7 @@ const readOnlyOn = (platform, listed) => (platform === "win32" ? listed.map((roo
 
 export function createFsSessions({
   roots, chooseFolder, confirmWritable = async () => false, confirmEdits = async () => false, confirmSensitive = async () => false, isFocused, isLive,
+  confirmPrivate = async () => false, tellCannotRepair = async () => false,
   // The files edition's workspace registry and the owner's yes to a folder as workspace (ADR 0100).
   workspaces = null, confirmWorkspace = async () => false,
   ops = { ...fsOps, save: fsSave }, hub = createWatchHub(),
@@ -92,7 +93,7 @@ export function createFsSessions({
   const broadcast = (message) => { for (const session of sessions.values()) push(session, message); };
   const spaces = createWorkspaceOps({ roots, workspaces, confirmWorkspace, inOneBox, broadcast });
   const { allowEdits, makeReadOnly, sensitiveRefusal, editable, write, inTurnFile } = createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue });
-  const modes = createModeOps({ roots, spaces, editable, sensitiveRefusal, inOneBox, confirmSensitive, confirmWritable, enqueue, inTurnFile, platform, now: monotonic });
+  const modes = createModeOps({ roots, spaces, editable, sensitiveRefusal, inOneBox, confirmSensitive, confirmWritable, confirmPrivate, tellCannotRepair, enqueue, inTurnFile, platform, now: monotonic });
   // A download runs outside the session queue: its 10 s answer deadline would cut a long copy (BF45).
   const downloads = createDownloads({ inOneBox, chooseSave });
   const remote = machines?.({ inOneBox, broadcast, enqueue, copyText: host?.copyText ?? null, previewBuffer: host?.previewBuffer ?? null, previewSource: host?.previewSource ?? null, download: downloads.copy }) ?? null;

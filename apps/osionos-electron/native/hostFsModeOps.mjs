@@ -8,6 +8,7 @@ import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { stat } from "./.generated/hostfs/fs-ops.mjs";
 import { GateRefusal } from "./hostFsLimits.mjs";
 import { finderLocks } from "./finderLock.mjs";
+import { createChainOps } from "./hostFsChain.mjs";
 import { changeOwnerWrite, liftCause, lockable, supported } from "./hostFsMode.mjs";
 import { saveLanding, touchesGit } from "./hostFsWrites.mjs";
 import { refusalOf } from "./hostFsWhy.mjs";
@@ -135,5 +136,6 @@ export function createModeOps(deps) {
     unlockable,
     makeFileWritable: (session, request) => change(session, request, true),
     makeFileReadOnly: (session, request) => change(session, request, false),
+    ...createChainOps({ ...deps, platform, uid, served: (root) => servedReal(deps.roots, root) }),
   };
 }

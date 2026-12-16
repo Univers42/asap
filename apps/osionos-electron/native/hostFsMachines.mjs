@@ -25,8 +25,8 @@ const SERVED = new Set(["list", "stat", "read", "watch"]);
 // Copy, cut and paste reach a machine root through the window's transfers (MW21-MW32), not here.
 const TRANSFERS = new Set(["clip", "paste", "duplicate"]);
 const EDITS = new Set(["allowEdits", "makePrivate", "makeReadOnly", "unlockable", "makeFileWritable", "write", "mkdir", "rename", "move", "delete"]);
-// The mode ops a machine root answers itself (ruling R261); the rest stay with this computer's own (P4, FC17).
-const MACHINE_MODE_OPS = new Set(["unlockable", "makeFileWritable"]);
+// The mode ops a machine root answers itself (rulings R261, R265); the rest stay with this computer's own (P4, FC17).
+const MACHINE_MODE_OPS = new Set(["unlockable", "makeFileWritable", "makePrivate"]);
 // "connecting" goes on to run(), whose client() waits up to 5 s for the sweep; any other state is
 // refused here, so a key-changed, offline or forgotten machine is never dialled by a file op.
 const USABLE = new Set(["ready", "connecting"]);

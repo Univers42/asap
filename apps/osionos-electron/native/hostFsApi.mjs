@@ -65,7 +65,7 @@ function readCall(message) {
   if (typeof session !== "string" || !SESSION.test(session)) return null;
   if (op === "chooseRoot") return keysAre(fields, []) ? { op, session, fields } : null;
   if (op === "allowEdits" || op === "makeReadOnly" || op === "asWorkspace") return keysAre(fields, ["root"]) && isRoot(fields.root) ? { op, session, fields } : null;
-  if (op === "makePrivate" || op === "unlockable" || op === "makeFileWritable" || op === "makeFileReadOnly") {
+  if (["makePrivate", "chainCheck", "dismissChain", "unlockable", "makeFileWritable", "makeFileReadOnly"].includes(op)) {
     // One literal file: main never expands a glob, so `[` in a name is just a name (FC15).
     return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && fields.rel !== "" && isFsRel(fields.rel) ? { op, session, fields } : null;
   }
