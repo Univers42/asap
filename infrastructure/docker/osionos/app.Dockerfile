@@ -26,7 +26,7 @@
 # same commit (new toolchain, new digest) lands at an unchanged URL that browsers cache as
 # immutable for a year, so they keep the old bytes. Never bump the digest alone: a same-commit
 # rebuild needs its own path first.
-ARG GRAPH_STUDIO_PACK=ghcr.io/univers42/graph-studio-pack@sha256:408f66ffd50e0422d1c6f595019c75af151a2105cb91105d42ce185176727d71
+ARG GRAPH_STUDIO_PACK=ghcr.io/univers42/graph-studio-pack@sha256:e8fd04b21251177c5cdc6dc8528baa8861bcc53ed5da98ce69dedf7943ea0c6e
 FROM ${GRAPH_STUDIO_PACK} AS graph-studio-pack
 
 FROM public.ecr.aws/docker/library/node:22-alpine AS builder
