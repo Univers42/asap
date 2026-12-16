@@ -51,6 +51,8 @@ export function createServeOps({ rootOf, inOneBox, broadcast, confirmServe, open
   const ownedBy = (root, id) => servers.list().find((entry) => entry.id === id && entry.rootId === root) ?? null;
 
   async function start(root) {
+    // No browser was measured on Windows (HL20), so no server starts there.
+    if (platform === "win32") throw refusedFor("platform");
     const real = await rootOf(root);
     if (isBroadRoot(real, await homeOf(), platform)) throw refusedFor("broad");
     // Not worth a box when it cannot start; servers.start checks again for a start that raced this one.

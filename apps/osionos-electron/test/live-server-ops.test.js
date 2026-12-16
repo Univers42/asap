@@ -19,7 +19,7 @@ const refusedAt = (url) => new Promise((resolve) => {
   socket.on("error", () => resolve(true));
 });
 
-/** options: answer (the box's yes), home ((served dir) => the home folder main reads). */
+/** options: answer (the box's yes), home ((served dir) => the home folder main reads), platform. */
 async function serveWorld(t, options = {}) {
   const { createFsApi } = await load("hostFsApi.mjs");
   const { createFsSessions } = await load("hostFsSessions.mjs");
@@ -41,7 +41,7 @@ async function serveWorld(t, options = {}) {
   const sessions = createFsSessions({
     roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true, now: () => world.clock,
     serve: (deps) => (ops = createServeOps({
-      ...deps, home: options.home ? options.home(dir) : path.join(scratch, "home"),
+      ...deps, home: options.home ? options.home(dir) : path.join(scratch, "home"), platform: options.platform ?? "linux",
       confirmServe: async (box) => { world.boxes.push(box); return world.answer; },
       openUrl: async (url) => { world.opened.push(url); },
     })),
@@ -105,6 +105,12 @@ describe("live server ops (ADR 0122)", { skip: process.platform === "win32" && "
     const aboveHome = await serveWorld(t, { home: (dir) => path.join(dir, "me") });
     for (const world of [asHome, aboveHome]) assert.deepEqual(await world.op({ op: "serveStart" }), { error: "PermissionDenied", why: "broad" });
     assert.deepEqual([asHome.boxes, aboveHome.boxes], [[], []]);
+  });
+
+  it("starts nothing on Windows, where no browser was measured (HL20)", async (t) => {
+    const world = await serveWorld(t, { platform: "win32" });
+    assert.deepEqual(await world.op({ op: "serveStart" }), { error: "Unsupported", why: "platform" });
+    assert.deepEqual(world.boxes, []);
   });
 
   it("refuses a fifth server with limit (HL30)", async (t) => {
