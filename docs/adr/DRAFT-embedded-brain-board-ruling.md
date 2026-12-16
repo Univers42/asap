@@ -206,3 +206,110 @@ the default: it withholds the edition's only whiteboard over a leak of ~60 KiB p
 - **LK6:** EB26 ships UNMEASURED with an issue, and nothing claims it. The 662.7 MiB `ram-budget`
   figure is not EB26 evidence: it came from a small workspace with no board open. EB26 gates the LK5
   release: a 20k-page workspace with the LK2 board open must keep app PSS ≤ 800 MiB.
+
+## Amendment LF (2026-12-16): the fix is vendored; the slopes are re-ruled
+
+Facts (session scratchpad logs; engine `ceaaf13`, osionos `882606b57` vendors built files, not a submodule):
+- Fixed engine, per cycle: nodes 0, listeners 4.2, heap 68 KiB at one warm open (probe-15:7, probe-16:7),
+  10–14 KiB after 20+ cycles (probe-16:11-12). The page alone moved 154 nodes in a round with 0 cycles (probe-16:9-10).
+- wasm `byteLength` open 2 → 10: old +21.6 MiB (probe-14:14,16), fixed +4.0 (probe-15:14,16). In the 20k run, open 2 → 20
+  is +12.0 MiB, with +4 MiB at both 5 → 10 and 10 → 15 (probe-17:16-20). The probe forces three collections at every
+  reading (`board-probe.mjs:98`) and the buffer never shrinks, so the peak with no forced collection is UNKNOWN.
+- probe-17:11 `{"status":404,"pages":0}`: the probe lists `/api/pages?workspaceId=` (`board-probe.mjs:126`), but the app
+  lists `/api/pages/all?workspaceId=` (osionos `src/store/sync/hydratePages.ts:40`). The 404 does not prove the pages are absent.
+  It also leaves the 20 000 count at the reading unproven.
+- Every probe log has `:6 FAIL whiteboard-picture-refused-from-other-origins`. `smoke-7.log` has no verdict yet.
+
+Risk 2/2/3/4 (board view · next release flips it · renderer memory held until a collection · unforced peak and page count
+unproven). Worst: confidence. Verdict: PROCEED-WITH-CONDITIONS on (c). Option (a) is refused as worded: its own log fails
+it (probe-17:17-19). Only 15 → 20 is flat, under forced collections.
+
+- **LF1 (replaces LK5's step limits):** The step as committed stands: WARM 5, 20 cycles, nodes < +300 absolute,
+  heap ≤ 0.05 MiB/cycle, listeners ≤ 5/cycle. My "within 1 %" is withdrawn. Before the push:
+  - the header says two readings (code `:76-93`, header `:5` says three) and that nodes move by 0 to 154;
+  - the 4 listeners/cycle cite an issue of their own. hydrawn#35 is the fix PR, not a tracker;
+  - WARM 5 heap is unmeasured, so the step must PASS in three runs with per-cycle heap ≤ 0.05 in each. If it fails, raise
+    WARM, never KEPT.
+- **LF2 (replaces LK2/LK5 byteLength limits):** One run on the LF4 workspace with the 2 MiB board, 40 opens, and no forced
+  collection between the open-2 and open-40 readings. byteLength growth must be ≤ 32 MiB (692.2 + 32 + 60 noise < 800).
+  If it is over, or unread, option B applies until destroy releases without the collector.
+- **LF3:** File a draw-engine issue: "destroy() leaves the scene to the collector". Include probe-15/-17, LF2's caveat,
+  and the question of whether destroy should drop the scene or the host should call `free()`. Done-when: LF2's run grows
+  ≤ 4 MiB. There is no contract change this release.
+- **LF4 (EB26):** The scratch driver counts as evidence only once the issue carries it verbatim, with the command and
+  `PROBE_PAGES`, or once it is committed as an opt-in mode. A default step is refused, because its high-water would land
+  in `ram-budget` (`files-steps-problems.mjs:144`). Fix the list route and require ≥ 20 000 listed after the reload.
+  Then one run decides EB26: PSS with the board open must be ≤ 740 MiB (800 − 60 noise). It is a figure, not a recurring
+  gate. Until that run, EB26 stays UNMEASURED.
+- **LF5 (replaces LK4), release note:** "Closing a board gives its page memory back. About 4 event listeners and a few
+  KiB per open remain (issue). A large board's engine memory returns when the collector runs, so several opens of a
+  large board can hold tens of MiB until then. Restarting the app returns everything." Add "Memory with a 20 000-page
+  workspace is unmeasured" until LF4 passes.
+- **LF6 (push gate):** Push only after all of these:
+  - a full files smoke log in which every step passes, including the CS picture step;
+  - `vendor/hydrawn-board/VERSION`, which today holds only the two SHAs, marks them as open PRs (draw-engine#10, hydrawn#35), and an issue re-vendors from hydrawn main after
+    merge;
+  - WB6 skips `renderer/` with its reason, or has an issue. The renderer has no `shell` (`main.js:180-181`), and the hits are the board
+    palette's `openPath:` key and Monaco's `openExternal`;
+  - the two canvas-all fails are accepted as timing (AO42 at 71.36 ms; T8 at `:145` after `settle(150)`), because both
+    pass alone. If T8 recurs, it gets an issue, because it guards data loss.
+
+## Amendment LG (2026-12-16): EB26 judges the board's own cost, paired
+
+Facts (logs in `/mnt/storage/dlesieur/tmp/embed-work`):
+- No board, 20 000 pages: `rows-20k-1.log:4` FAIL 824.1 MiB. Before any open: `board-memory-2.log:6` 854.1. So an absolute
+  800/740 at 20k cannot be met by any board. Option B on it is a permanent block from a number the board does not own.
+- The coordinator's "the 20k over 800 is a rows issue" is UNPROVEN. No 20k run exists on the develop tree. The board loads
+  through `import()` (osionos `BoardGallery.tsx:31`, `InProcessBoard.tsx:39`), but the Second Brain's load is UNKNOWN.
+- The baseline is one reading right after the renderer built and PUT 2 MB (`board-memory-smoke.mjs:49-63,79`). The median
+  of opens 3..40 is about 835, which is −19 against it (`board-memory-2.log:6`). Read as a cost that is impossible: it shows the
+  baseline is inflated. It is not proof that the board sits inside noise. "Median ≤ baseline+60" is vacuous. The +104 peak
+  against a 150 limit passes on luck at ~60 noise and load 29 on 20 CPUs. Run 1 has no baseline (`board-memory-1.log:6`).
+- "The committed opt-in mode": `beforeAnyOpen` and the per-open list are uncommitted (`git status`: ` M
+  board-memory-smoke.mjs`). board-memory-2 came from that diff.
+- The wasm Memory is reused across opens and never shrinks (open 2 → 40: +8.0 / +12.0 MiB, `-1.log:5`, `-2.log:5`).
+  LF5's "returns when the collector runs" is wrong. That memory is reused by the next board and returned on restart.
+- Default smoke `ram-budget` is read after both embedded views (`files-smoke.mjs:176-183`). 614–692 MiB before them; since
+  them 737.8, 812.3, 826.3, 860.6, 789.7, 725 (smoke-7..12): 3/6 FAIL. Retained after close: +51.3/+32.9
+  (smoke-12:3615), +64.3/+26.4 (smoke-11:1511).
+- `isPictureSendLine` (`files-steps-board-picture.mjs:84-86`) drops every `/thumbnail?` line ending ` canceled`. That
+  includes the app's own save with no `lane=` (smoke-10:1553). An abort of a real thumbnail save is now invisible.
+- groot index pins osionos `d09ab67a` (`git ls-files -s`). It is an ancestor with no whiteboard commits. The worktree is a
+  symlink (` T apps/osionos/app`). Tested HEAD `e48e70f31` is on no remote branch (`git branch -r --contains` empty). LF's
+  `882606b57` is not its ancestor (rebased). `/mnt/storage` is 99 % used, 19 G free.
+
+Risk 2/2/3/4 (board + default gate · flag flip/next release · ~100 MiB at first open, a gate that flips on noise ·
+single-reading baseline, no develop A/B, uncommitted driver). Worst: confidence. Verdict: PROCEED-WITH-CONDITIONS on
+re-wording EB26 as the board's cost. The coordinator's limits are refused as worded.
+
+- **LG1 (EB26 re-worded):** EB26 is met by the committed board-memory mode, measured paired:
+  - The baseline is the median of ≥ 5 PSS readings at the 2.5 s cadence after a 10 s settle past the PUT.
+  - There is one reading 2.5 s after each close.
+  - First-open cost: open 1 − baseline ≤ 150 MiB.
+  - Steady cost: median(open 3..40) − median(closed 3..40) ≤ 60.
+  - Retained (median closed − baseline), the absolutes and the 1-min load average are printed, not judged.
+  - Two runs both pass. Until then EB26 stays UNMEASURED and the flag stays off.
+- **LG2:** At the end, re-query `WebAssembly.Memory` and print the count. If it differs from open 2's count, growth is
+  unread and LF2's option B applies.
+- **LG3 (800 at 20k):** One `rows` run at 20 000 on the develop tree and on the embed tree, back to back, same session.
+  If embed − develop > 60 MiB, it is this branch's regression and holds the flag. Otherwise file it against the rows
+  ceiling.
+- **LG4 (replaces LF5's 20k line and its collector clause):** "With 20 000 pages the app uses about [LG1 baseline] MiB
+  before any board opens; the first large board you open adds about [first-open] MiB, and later opens add about
+  [steady] MiB while the board is open. Memory a board's engine took is kept for the next board and returned when the app
+  restarts." Fill from LG1's worse run, rounded up to 10 MiB.
+- **LG5 (retention gates the default smoke):** File the retention issue (Second Brain ~51–64, board ~26–33 MiB). Read
+  `ram-budget` (≤ 800, unchanged) before the embedded steps. Judge `embedded-views-retained` (after − before) ≤ 150.
+  Do not raise 800.
+- **LG6:** `isPictureSendLine` matches only `lane=` lines. The app's own thumbnail save is judged, not filtered: either no
+  cancel, or the board's picture file exists after close.
+- **LG7 (push, in order):**
+  1. Free `/mnt/storage` to ≥ 50 G.
+  2. Commit the driver, LG2, LG5 and LG6.
+  3. Push osionos `e48e70f31` (or its pushed equivalent).
+  4. Restore the gitlink to that SHA. Never commit the symlink.
+  5. Run a full files smoke with every verdict PASS on the pinned tree, then push groot.
+  - The release also needs LG1 ×2, LG3 and LG4.
+- **LG8 (hydrawn#37):** It does not gate the develop push. A null `BARE_SPAN` already FAILs the step
+  (`files-steps-board.mjs:153-154`). Before the release, the Mac shows a board at 1280×832 (`main.js:170-171`) in one pane and in a split at the
+  960 min width. If the style panel covers the drawable middle, fix it or release-note it.
