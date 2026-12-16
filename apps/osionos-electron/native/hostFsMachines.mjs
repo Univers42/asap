@@ -108,12 +108,12 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
     return { name: posix.basename(rel), chunks };
   }
 
-  return function machinesFor({ inOneBox, broadcast, enqueue, copyText = null, previewBuffer = null, previewSource = null, download = null }) {
+  return function machinesFor({ inOneBox, broadcast, enqueue, copyText = null, previewBuffer = null, previewSource = null, previewSaved = null, download = null }) {
     // A dropped machine root's id answers NotFound and never falls through to this computer's
     // folders (F12). Caveat: kept in memory for this run only, so after a relaunch the id is just
     // unknown again; a local root later drawn with the same id (chance 2^-64) would answer NotFound.
     const goneRoots = new Set();
-    const edits = createMachineEdits({ store, systems, gate, direct, inOneBox, confirmEdits, confirmPrivate, tellCannotRepair, confirmSensitive, confirmDelete, confirmWritable, broadcast, enqueue });
+    const edits = createMachineEdits({ store, systems, gate, direct, inOneBox, confirmEdits, confirmPrivate, tellCannotRepair, confirmSensitive, confirmDelete, confirmWritable, broadcast, enqueue, onSaved: previewSaved });
 
     registry.onForget(async (machine) => {
       for (const record of store.removeAllOf(machine)) goneRoots.add(record.id);

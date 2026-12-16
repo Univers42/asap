@@ -34,11 +34,11 @@ describe("web tab wiring", () => {
     assert.equal((main.match(/createBrowserTabs|registerBrowserIpc|webTabFor/g) || []).length, 0);
   });
 
-  it("LP6/LP8: main registers asap-preview standard and secure only, and hands the files ops the web tab's mint and reserve", () => {
+  it("LP6/LP8: main registers asap-preview standard and secure only, and hands the files ops the web tab's mint, reserve and machine-save hook (#242)", () => {
     const main = source("main.js");
     assert.match(main, /\{ scheme: "asap-preview", privileges: \{ standard: true, secure: true \} \}/);
     assert.equal((main.match(/asap-preview/g) || []).length, 1);
-    assert.match(main, /hostActionsFor\(\{[^\n]*, preview: webTab && webTab\.mintPreview, previewBuffer: webTab && webTab\.reservePreview, previewSource: webTab && webTab\.mintPreviewSource \}\)/);
+    assert.match(main, /hostActionsFor\(\{[^\n]*, preview: webTab && webTab\.mintPreview, previewBuffer: webTab && webTab\.reservePreview, previewSource: webTab && webTab\.mintPreviewSource, previewSaved: webTab && webTab\.machineSaved \}\)/);
   });
 
   // HL1: a regex over the line passes `corsEnabled: false` and misses a key added on another line;

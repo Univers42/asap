@@ -294,7 +294,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     report: (tab, patch = {}) => { if (tabs.get(tab.id) === tab) report(tab, patch); }, adopt, onReport,
   };
 
-  return { open, search, openPreview, refreshPreview, mintPreview: previews.mint, reservePreview: previews.reserve, mintPreviewSource: previews.mintSource, place, act, close, ownsContents, lanes };
+  return { open, search, openPreview, refreshPreview, mintPreview: previews.mint, reservePreview: previews.reserve, mintPreviewSource: previews.mintSource, machineSaved: live.saved, place, act, close, ownsContents, lanes };
 }
 
 module.exports = { createBrowserTabs, OFF, MAX_LIVE, IDLE_MS };

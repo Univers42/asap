@@ -94,7 +94,7 @@ export function createFsSessions({
   const modes = createModeOps({ roots, spaces, editable, sensitiveRefusal, inOneBox, confirmSensitive, confirmWritable, confirmPrivate, tellCannotRepair, enqueue, inTurnFile, platform, now: monotonic });
   // A download runs outside the session queue: its 10 s answer deadline would cut a long copy (BF45).
   const downloads = createDownloads({ inOneBox, chooseSave });
-  const remote = machines?.({ inOneBox, broadcast, enqueue, copyText: host?.copyText ?? null, previewBuffer: host?.previewBuffer ?? null, previewSource: host?.previewSource ?? null, download: downloads.copy }) ?? null;
+  const remote = machines?.({ inOneBox, broadcast, enqueue, copyText: host?.copyText ?? null, previewBuffer: host?.previewBuffer ?? null, previewSource: host?.previewSource ?? null, previewSaved: host?.previewSaved ?? null, download: downloads.copy }) ?? null;
   const folders = createFolderOps({
     platform, ops, editable, sensitiveRefusal, enqueue,
     claimedDirs: () => roots.claimedDirs(), isWorkspaceRoot: (rootId) => Boolean(workspaces?.forRoot(rootId)),
