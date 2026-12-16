@@ -23,6 +23,7 @@ import { stepsProblems } from "./files-steps-problems.mjs";
 import { stepsScm } from "./files-steps-scm.mjs";
 import { stepsRun } from "./files-steps-run.mjs";
 import { stepsBoard } from "./files-steps-board.mjs";
+import { isPictureSendLine } from "./files-steps-board-picture.mjs";
 import { stepsGraph } from "./files-steps-graph.mjs";
 
 const OUT = process.env.SMOKE_OUT || "/out";
@@ -165,11 +166,28 @@ if (process.platform === "darwin") {
 }
 const region = await evaluate(`getComputedStyle(document.querySelector('[data-testid="app-topbar"]')).getPropertyValue("-webkit-app-region")`);
 verdict(region === "drag", "titlebar-drags", `top bar app-region: ${region}`);
+// ram-budget is the app signed in with one page: read here, before the two embedded views open.
+const mem = TOUR ? "[mem] not measured on a host tour" : report("files edition, signed in, one page");
+// What those views leave in the package once closed and collected (ruling embedded-brain-board
+// LG5). Caveat: one reading each, after three collections 300 ms apart; memory a closed view
+// returns later than that still counts against it here, and the reading moves by tens of MiB
+// between runs on a busy machine.
+const RETAINED_MIB = 150;
+const heldAfter = async (label) => {
+  for (let pass = 0; pass < 3; pass++) { await c.send("HeapProfiler.collectGarbage"); await sleep(300); }
+  return Number(/PACKAGE TOTAL\s+PSS\s+([\d.]+)/.exec(report(label))?.[1] || Infinity);
+};
+const embedded = TOUR ? [] : [await heldAfter("before the Second Brain")];
 try { await stepsGraph({ evaluate, api, title: TITLE, say: (name, pass, detail) => verdict(pass, name, detail) }); } catch (error) { verdict(false, "graph-steps", `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
-try { await stepsBoard({ c, evaluate, api, title: TITLE, measurePss: !TOUR, say: (name, pass, detail) => verdict(pass, name, detail) }); } catch (error) { verdict(false, "board-steps", `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
+if (!TOUR) embedded.push(await heldAfter("after the Second Brain"));
+let board = {};
+try { board = await stepsBoard({ c, evaluate, api, title: TITLE, measurePss: !TOUR, say: (name, pass, detail) => verdict(pass, name, detail) }); } catch (error) { verdict(false, "board-steps", `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
+if (!TOUR) {
+  embedded.push(await heldAfter("after the whiteboard"));
+  verdict(embedded[2] - embedded[0] <= RETAINED_MIB, "embedded-views-retained", `${(embedded[2] - embedded[0]).toFixed(1)} MiB kept (limit ${RETAINED_MIB}): ${embedded.join(" -> ")} MiB before the Second Brain, after it, after the whiteboard`);
+}
 const shot = await c.send("Page.captureScreenshot", { format: "png" });
 writeFileSync(`${OUT}/files-screen.png`, Buffer.from(shot.result.data, "base64"));
-const mem = TOUR ? "[mem] not measured on a host tour" : report("files edition, signed in, one page");
 
 // The terminal (ADR 0097): the app's page holds no pty and cannot load the terminal's origin; its
 // own Terminal menu opens the shell in the panel, the same way on the container and on every OS's tour.
@@ -190,9 +208,11 @@ if (TOUR) verdicts.push("SKIP no-tcp-listener — host tour, not a container"); 
 
 const lines = c.events.map(pick).filter(Boolean);
 // The text/plain probe above is refused on purpose; it is the one expected non-2xx.
-const errors = lines.filter((l) => /^(exception|console\.error|network failed|http )/.test(l) && l !== "http 415: app://osionos/api/pages");
+// The board's own picture save: its 204 reads as a canceled load; dropped only when the board step saw the picture kept.
+const isOwnPictureSave = (l) => board?.ownPictureKept === true && l.includes(`/boards/${board.slug}/thumbnail?`) && / canceled$/.test(l);
+const errors = lines.filter((l) => /^(exception|console\.error|network failed|http )/.test(l) && l !== "http 415: app://osionos/api/pages" && !isPictureSendLine(l) && !isOwnPictureSave(l));
 // The terminal's one deliberate fetch of app://osionos is refused by its CSP (connect-src 'self'): that line is expected.
-const termCsp = termEvents.filter((l) => /Content Security Policy|Content-Security-Policy/i.test(l) && !l.includes("app://osionos/api/workspaces"));
+const termCsp = termEvents.filter((l) => /Content Security Policy|Content-Security-Policy/i.test(l) && !l.includes("app://osionos/api/workspaces") && !isPictureSendLine(l));
 const termErrors = termEvents.filter((l) => /^(exception|console\.error)/.test(l) && !l.includes("app://osionos/api/workspaces"));
 verdict(termErrors.length === 0 && termCsp.length === 0, "terminal-errors-and-csp", `${termErrors.length} errors, ${termCsp.length} csp: ${[...termErrors, ...termCsp].slice(0, 5).join(" | ")}`);
 const csp = lines.filter((l) => /Content Security Policy|Content-Security-Policy/i.test(l));

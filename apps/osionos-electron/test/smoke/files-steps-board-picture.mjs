@@ -80,6 +80,12 @@ async function framedPage(evaluate, id, attributes) {
 }
 
 // c is the CDP session of the app page; api the signed-in session; token a board token.
+// The lines this file's own sends leave in the smoke's error lists: every one carries `lane=`.
+// Each refused lane is refused on purpose and judged here, and Chromium reports the bodiless 204
+// of a saved picture as a canceled load although the page read 204 (measured: three sends from
+// the app answered 204, three "canceled" lines).
+export const isPictureSendLine = (line) => line.includes("/thumbnail?") && /[?&]lane=/.test(line);
+
 export async function pictureSteps({ c, evaluate, api, say }, slug, token) {
   const route = (mark) => `app://osionos/api/whiteboard/v1/boards/${slug}/thumbnail?workspaceId=${api.workspaceId}&lane=${mark}`;
   const file = join(String(api.localFolder), ".whiteboards", `${slug}.png`);
