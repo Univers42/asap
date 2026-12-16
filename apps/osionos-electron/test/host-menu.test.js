@@ -10,7 +10,7 @@ const item = (id, disabled = false) => ({ id, disabled });
 
 test("readMenuFields keeps known ids in order and refuses every other shape", async () => {
   const { readMenuFields } = await load();
-  const good = { items: [item("open"), item("rename", true)], held: "unarmed" };
+  const good = { items: [item("open"), item("rename", true)], held: "readOnly" };
   assert.deepEqual(readMenuFields(good), good);
   assert.deepEqual(readMenuFields({ items: [item("copy")], held: null }), { items: [item("copy")], held: null });
   const bad = [
@@ -35,7 +35,7 @@ test("menuTemplate takes labels from main's table, parts groups, and ends with t
   assert.deepEqual(chosen, ["open"]);
   assert.equal(menuTemplate({ items: [item("reveal")], held: null }, "darwin", () => {})[0].label, "Reveal in Finder");
   assert.equal(menuTemplate({ items: [item("reveal")], held: null }, "win32", () => {})[0].label, "Reveal in File Explorer");
-  const noneHeld = menuTemplate({ items: [item("open")], held: "unarmed" }, "linux", () => {});
+  const noneHeld = menuTemplate({ items: [item("open")], held: "readOnly" }, "linux", () => {});
   assert.equal(noneHeld.length, 1, "a reason with nothing disabled is not shown");
 });
 

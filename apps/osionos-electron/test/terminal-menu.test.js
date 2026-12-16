@@ -15,7 +15,7 @@ test("readTerminalMenu keeps known command ids and refuses anything else", async
   const good = { items: [item("new"), item("copySelection", true), item("paste")], held: null };
   assert.deepEqual(readTerminalMenu(good), good);
   for (const bad of [
-    null, { items: [item("new")], held: "unarmed" }, { items: [{ id: "workbench.action.files.delete", disabled: false }], held: null },
+    null, { items: [item("new")], held: "readOnly" }, { items: [{ id: "workbench.action.files.delete", disabled: false }], held: null },
     { items: [item("new"), item("new")], held: null }, { items: [{ ...item("new"), label: "Evil" }], held: null }, { items: [], held: null },
   ]) assert.equal(readTerminalMenu(bad), null, JSON.stringify(bad));
 });

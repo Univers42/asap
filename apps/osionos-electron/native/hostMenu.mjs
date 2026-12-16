@@ -21,7 +21,6 @@ const ROWS = new Map([
 
 /** Why the held items wait: the frame's HELD strings, named by key on the wire. */
 export const MENU_HELD = Object.freeze({
-  unarmed: "Click in the Explorer first: Rename and Delete wait for a click inside it.",
   readOnly: "This folder is read-only. Choose Allow edits… to turn edits back on.",
 });
 
