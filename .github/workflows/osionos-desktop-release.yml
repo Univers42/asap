@@ -85,6 +85,14 @@ jobs:
           mkdir -p apps/osionos-electron/router-runtime
           printf 'asap %s\nosionos %s\ngrobase %s\n' "$GITHUB_SHA" "$(git -C apps/osionos/app rev-parse HEAD)" "$GROBASE_REF" > apps/osionos-electron/router-runtime/SOURCES.txt
 
+      # The hosted image carries a Docker Hub login of GitHub's own. On 2026-12-16 from 20:07Z
+      # Docker Hub answered it 401, then 429, and every pull in this job failed, while the same
+      # pull without credentials worked (probe runs 49904072542 and 49904229412). The login is
+      # dropped only when it is refused, because pulls without it are rate-limited by address.
+      - name: Drop the runner's Docker Hub login when Docker Hub refuses it
+        run: |
+          docker pull -q docker/dockerfile:1.7 >/dev/null 2>&1 || { echo "refused with the runner's login"; docker logout; }
+
       - name: The files-edition renderer and the .omd codec
         run: bash apps/osionos-electron/build.sh --files --renderer-only
 
