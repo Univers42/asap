@@ -4,6 +4,7 @@
 
 const { applyProxyBypass } = require("./desktop-proxy");
 const { PREVIEW_SCHEME, FONT_SCHEME, sameToken, fontUrlOf, previewUrlOf } = require("./desktop-browser-preview");
+const { noteMainFrameRequest, isRetryable } = require("./desktop-browser-retry");
 
 const PARTITION = "persist:osionos-browser";
 const NETWORK_SCHEMES = new Set(["http:", "https:", "ws:", "wss:"]);
@@ -40,6 +41,10 @@ function askerUrls(details) {
 // A refused main frame takes the page with it, so the last page's title no longer names the tab.
 const PRIVATE_ADDRESS = { problem: { kind: "blocked", detail: "private-address" }, title: "" };
 const NAME_NOT_RESOLVED = { problem: { kind: "failed", detail: "ERR_NAME_NOT_RESOLVED" }, title: "" };
+// WR-10: with the network down every name fails here, before Chromium asks, so this is the failure a
+// lost connection really gives a web tab. The cancelled load commits nothing, so a reload would show
+// the page before it: `asked` keeps the address, and asking again goes through this same filter.
+const unresolved = (details) => ({ ...NAME_NOT_RESOLVED, asked: String(details.url), problem: { ...NAME_NOT_RESOLVED.problem, code: -105, retryable: isRetryable(details.webContents, -105) } });
 
 // BM1, judged by the one own-network predicate (desktop-browser-network.js). Caveat: the name is
 // resolved here and Chromium resolves it again to connect; an answer that changes in between (DNS
@@ -56,7 +61,7 @@ function privateRequestFilter(network, onReport) {
       if (network.isOwnNetwork(host)) return false;
       const kind = await network.targetKind(host);
       if (kind === "public") return false;
-      onReport(details.webContents, kind === "private" ? PRIVATE_ADDRESS : NAME_NOT_RESOLVED);
+      onReport(details.webContents, kind === "private" ? PRIVATE_ADDRESS : unresolved(details));
       return true;
     }
     return !fromOwnNetwork(details) && network.isPrivateTarget(host);
@@ -124,6 +129,7 @@ async function openPartition({ session, network, onReport, preview = null, name 
   const cancels = filters ? filters.cancels : privateRequestFilter(network, onReport);
   // An unexpected throw cancels: both filters fail closed.
   ses.webRequest.onBeforeRequest((details, callback) => {
+    noteMainFrameRequest(details);
     const url = String(details.url);
     if (url.startsWith(`${PREVIEW_SCHEME}:`) || url.startsWith(`${FONT_SCHEME}:`)) {
       let decision = { cancel: true };

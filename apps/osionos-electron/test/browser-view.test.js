@@ -5,6 +5,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { guardView, moveAllowed, chordOf } = require("../desktop-browser-view");
+const { RETRYABLE, noteMainFrameRequest } = require("../desktop-browser-retry");
 const { isOwnNetworkHost } = require("../desktop-browser-url");
 const { fakeContents, fakeEvent } = require("./support/fake-browser");
 const { guarded } = require("./support/guarded-view");
@@ -231,7 +232,24 @@ describe("guardView", () => {
     wc.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://ads.example/", false);
     assert.equal(seen.patches.some((p) => p.problem), false);
     wc.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://nowhere.example/", true);
-    assert.deepEqual(lastProblem(seen), { kind: "failed", detail: "ERR_NAME_NOT_RESOLVED" });
+    assert.deepEqual(lastProblem(seen), { kind: "failed", detail: "ERR_NAME_NOT_RESOLVED", code: -105, retryable: false });
+  });
+
+  it("says a failed load may be asked again only for a GET that died of the network (WR-10)", () => {
+    const { wc, seen } = guarded();
+    const fail = (method, code) => {
+      noteMainFrameRequest({ resourceType: "mainFrame", webContents: wc, method });
+      wc.emit("did-fail-load", {}, code, `ERR_${code}`, "https://shop.example/pay", true);
+      return lastProblem(seen).retryable;
+    };
+    assert.equal(fail("POST", -101), false, "a POST navigation failing with -101 reports retryable false");
+    for (const code of [-106, -21, -105, -137, -109, -118, -7, -101, -324]) assert.equal(fail("GET", code), true, String(code));
+    for (const code of [-102, -2, -310, -501]) assert.equal(fail("GET", code), false, String(code));
+    // A subframe's request never changes what the top frame is judged by.
+    noteMainFrameRequest({ resourceType: "subFrame", webContents: wc, method: "POST" });
+    wc.emit("did-fail-load", {}, -106, "ERR_INTERNET_DISCONNECTED", "https://shop.example/", true);
+    assert.deepEqual(lastProblem(seen), { kind: "failed", detail: "ERR_INTERNET_DISCONNECTED", code: -106, retryable: true });
+    assert.deepEqual([...RETRYABLE].sort((a, b) => a - b), [-324, -137, -118, -109, -106, -105, -101, -21, -7]);
   });
 
   it("keeps a refused certificate named as one when the load then fails, and drops the last page's title", () => {

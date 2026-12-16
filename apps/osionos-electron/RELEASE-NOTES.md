@@ -89,7 +89,8 @@ Under the Liquid Glass look, a profile made with this version has glass buttons 
 bend the light at their edges. A profile that already existed keeps its painted buttons: choose
 **Refracting** under Settings → Preferences → Style → Glass buttons to get them. On macOS the same
 panel has **See-through window**, which lets a thin layer of the desktop show through. The terminal
-follows the theme you pick.
+follows the theme you pick. With **Refracting** on, the search field grows into its results as one
+rounded piece of glass and comes back the same way; with reduced motion the results appear at once.
 
 Attach your own databases with Ctrl+Shift+D (⌘⇧D on a Mac): PostgreSQL, MySQL/MariaDB,
 SQL Server, MongoDB or a SQLite file, on every system. Engines that speak one of those protocols
@@ -124,6 +125,12 @@ page runs as if opened from disk, with no access to your other files or to ASAP.
 sheets, classic scripts, images and the fonts it names with `@font-face` load. A file named like a
 font that is not one does not load. Module scripts, workers and `fetch` of its local files do not
 load.
+
+A web tab you have not looked at for 15 minutes gives its memory back, and so does the one you
+used longest ago when a fourth is opened. Coming back to it loads the page again by itself; its
+scroll place and anything typed in it are lost, as before. A page that failed for a network reason
+is asked once more, when the network returns or when you come back to it. A form you sent is never
+sent again by the app.
 
 A page that needs them can run in your own browser instead: choose **Start Live Server** from a
 folder's menu. ASAP asks first every time, then serves that folder at a `http://127.0.0.1` address

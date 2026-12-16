@@ -100,15 +100,24 @@ describe("the board folder's upkeep", () => {
     let stale = 0;
     const store = { invalidate: () => { stale += 1; }, reconcile: () => {}, takeChanges: () => ({ changed: [], removed: [] }), setWatched: () => {} };
     const watcher = watchWorkspace({ root, store, onChange: () => {}, debounceMs: 10, rescanMs: 3_600_000 });
+    // WHY a page is written first and the count is read after it: macOS hands a new watch the
+    // folder's own creation, named by the folder (30 of 30 on a Mac, node 24), and on a loaded
+    // runner that arrived after a fixed 100 ms, inside the board save's window. Events come in
+    // order, so once this page's event is in, what the folder held before the watch is in too.
+    const quiet = async () => { for (let seen = -1; seen !== stale; ) { seen = stale; await wait(150); } };
     try {
-      await wait(100);
+      fs.writeFileSync(path.join(root, "Settle.omd"), "a page");
+      for (let waited = 0; stale === 0 && waited < 5000; waited += 20) await wait(20);
+      assert.ok(stale > 0, "the watcher saw nothing at all, so a quiet board save would prove nothing");
+      await quiet();
+      const before = stale;
       fs.writeFileSync(path.join(root, ".whiteboards", `${SLUG}.board.json`), boardFile());
       fs.writeFileSync(path.join(root, ".whiteboards", `${SLUG}.png`), "png");
       await wait(300);
-      assert.equal(stale, 0, "a board save marked the page store stale");
+      assert.equal(stale, before, "a board save marked the page store stale");
       fs.writeFileSync(path.join(root, "Note.omd"), "a page");
-      await wait(300);
-      assert.ok(stale > 0, "the watcher saw nothing at all, so the quiet above proves nothing");
+      for (let waited = 0; stale === before && waited < 5000; waited += 20) await wait(20);
+      assert.ok(stale > before, "the watcher went deaf after the board save");
     } finally { watcher.close(); }
   });
 });
