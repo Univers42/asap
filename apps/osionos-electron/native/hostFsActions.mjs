@@ -4,7 +4,7 @@
 // under `.git` (LF37), and answers `{ok}` or, for a preview, the minted URL: no path ever travels back.
 // The clipboard, the file manager, the terminal and the preview registry are main's deps.
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { lstat, stat } from "node:fs/promises";
 import path from "node:path";
 import { resolveTarget } from "./.generated/hostfs/fs-confine.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
@@ -30,9 +30,13 @@ export function copyRelative(copyText, rel) {
   return {};
 }
 
+// A link whose target leaves the root is refused by name, so the frame can say so instead of "protected" (#264).
 async function realInside(rootReal, rel) {
   if (touchesGit(rel)) throw refusedFor("git");
-  const real = await resolveTarget(rootReal, rel);
+  const real = await resolveTarget(rootReal, rel).catch(async (error) => {
+    const isLink = await lstat(path.join(rootReal, rel)).then((found) => found.isSymbolicLink(), () => false);
+    throw fsFail(error).wireCode === "PermissionDenied" && isLink ? refusedFor("link-outside") : error;
+  });
   if (touchesGit(relOf(rootReal, real))) throw refusedFor("git");
   return real;
 }

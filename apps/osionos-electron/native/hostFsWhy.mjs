@@ -22,6 +22,8 @@ const LOCAL_WHY = Object.freeze({
   "no-web-tab": "Unsupported",
   // ADR 0113 BF12: main's own bookkeeping or the engine logins, refused by name before any mint.
   private: "PermissionDenied",
+  // #264: a link in the root whose target is outside it.
+  "link-outside": "PermissionDenied",
   // ADR 0113 BF45: a second "Download a copy" while one is running in the same frame.
   busy: "Interrupted",
   // Source Control (ADR 0109 U3, ruling WB24-WB36): a folder that is not its own repository (no

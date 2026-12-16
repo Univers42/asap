@@ -111,7 +111,7 @@ describe("host actions (ADR 0109 WB4 WB5 WB6)", { skip: process.platform === "wi
     for (const op of OPS) {
       assert.deepEqual((await ask({ ...op, session, root: ID_A, rel: ".GIT" })).body, { error: "PermissionDenied", why: "git" });
       assert.deepEqual((await ask({ ...op, session, root: ID_A, rel: "g" })).body, { error: "PermissionDenied", why: "git" });
-      assert.deepEqual((await ask({ ...op, session, root: ID_A, rel: "out" })).body, { error: "PermissionDenied" });
+      assert.deepEqual((await ask({ ...op, session, root: ID_A, rel: "out" })).body, { error: "PermissionDenied", why: "link-outside" });
     }
     assert.deepEqual([clip, revealed, opened], ["before", [], []]);
   });
