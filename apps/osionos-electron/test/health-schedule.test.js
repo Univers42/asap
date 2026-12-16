@@ -126,7 +126,7 @@ test("full jitter follows exponential backoff and caps before sampling", async (
   assert.ok(gaps.every((ms) => ms >= 60_000 && ms <= 900_000));
 });
 
-test("throws and rejections preserve prior state until three consecutive failures", async () => {
+test("an address never seen answering is down at its first miss; one seen answering needs three", async () => {
   const detail = { ok: true };
   const answers = [false, detail, false, Promise.reject.bind(Promise), null, detail];
   const s = fixture(() => {
@@ -137,7 +137,7 @@ test("throws and rejections preserve prior state until three consecutive failure
   s.track("a");
   assert.equal(s.stateOf("a"), "unknown");
   await s.advance(300_000);
-  assert.deepEqual(s.results.map((r) => r.state), ["unknown", "up", "up", "up", "down", "up"]);
+  assert.deepEqual(s.results.map((r) => r.state), ["down", "up", "up", "up", "down", "up"]);
   assert.deepEqual(s.results.map((r) => r.failures), [1, 0, 1, 2, 3, 0]);
   assert.equal(s.results[1].detail, detail);
   assert.equal(s.stateOf("a"), "up");

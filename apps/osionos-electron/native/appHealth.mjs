@@ -39,8 +39,9 @@ export function createAppHealth({ scope, rows, endpointsOf, targetOf, probe, cre
       if (!target) return;
       // The scheduler gives no detail when it aborted a check that ran out of time.
       const detail = answer || { ok: false, outcome: "timeout" };
-      // Hysteresis (up after one answer, down after three misses) is the scheduler's; a changed
-      // or refused address is a fact about the address, shown at once.
+      // Hysteresis is the scheduler's (up after one answer; down at the first miss of an address
+      // never seen answering, after three misses of one that was); a changed or refused address
+      // is a fact about the address, shown at once.
       const shown = detail.ok || detail.outcome === "address_changed" || detail.outcome === "refused_address" ? detail.outcome : state;
       publish(key, { appId: target.appId, endpointId: target.endpoint.id, origin: target.endpoint.origin, state: shown === "unknown" ? "checking" : shown, failures, ...detail });
     },
