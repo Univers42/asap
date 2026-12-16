@@ -50,8 +50,10 @@ async function openPanel({ p, fr, say }) {
   return frame;
 }
 
+// The view is drawn before main answers its roots request, and the folder <select> only then: a
+// pick made at once finds no select under load, and the view settles on the first root instead.
 async function readRepo({ fr, say }, frame) {
-  const picked = await fr.evaluate(frame, pickRepo);
+  const picked = await until(() => fr.evaluate(frame, pickRepo), (r) => r === true, 10_000);
   const state = await until(() => fr.evaluate(frame, panelState), (s) => s?.files.includes(`changes:${REPO.file}`), 10_000);
   say("scm-lists-modified-file", state?.files.includes(`changes:${REPO.file}`) === true, `folder pick ${picked}; ${JSON.stringify(state)}`);
   say("scm-shows-branch", state?.branch?.includes(REPO.branch) === true, `branch "${state?.branch}"`);
