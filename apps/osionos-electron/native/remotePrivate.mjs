@@ -21,7 +21,6 @@ export function planPrivate(nodes, paths, trust) {
     if (!isTrusted(node, trust.uid)) return { repair: "other", path };
     // A sticky exception cannot establish ownership of someone else's next entry.
     if ((node.mode & 0o1000) && next && !isTrusted(next, trust.uid)) return { repair: "still-shared", path };
-    if (node.mode & 0o7000) return { repair: "special", path };
     const after = narrow(node.mode);
     simulated[i] = { ...node, mode: after };
     folders.push({ path, node, after });
@@ -50,7 +49,7 @@ export async function applyPrivate(client, folders) {
       try {
         const opened = await client.inspectHandle(handle);
         if (!same(opened, current)) return stop("changed");
-        await client.setMode(handle, narrow(opened.mode));
+        await client.setMode(handle, narrow(opened.mode), { keepSpecial: true });
       } finally {
         await client.closeHandle(handle);
       }

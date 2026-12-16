@@ -119,7 +119,6 @@ const machineCannotRepairBox = ({ machine, path, repair }) => ({
     other: "This entry is not a folder owned by your account.",
     "still-shared": "The path would still be shared after the change.",
     server: "This machine does not allow opening a folder for this change.",
-    special: "It is set up for sharing (setuid, setgid or sticky), so ASAP leaves it as it is.",
   }[repair],
 });
 

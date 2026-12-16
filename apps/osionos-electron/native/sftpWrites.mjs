@@ -65,7 +65,7 @@ export function writeMethods(session, { checkPath, kindOf }) {
     writeAll: (handle, bytes) => writeAll(session, handle, bytes),
     writeAt: (handle, offset, bytes) => writeAll(session, handle, bytes, offset),
     closeHandle: (handle) => session.call("close", { handle }),
-    setMode: (handle, permissions) => session.call("fsetstat", { handle, permissions }),
+    setMode: (handle, permissions, { keepSpecial = false } = {}) => session.call("fsetstat", { handle, permissions, keepSpecial }),
     async fsync(handle) {
       if (!(await advertised("fsync"))) return false;
       await session.call("fsync", { handle });
