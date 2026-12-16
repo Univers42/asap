@@ -1,6 +1,6 @@
 // What the Problems smokes (files-steps-problems.mjs, files-steps-park.mjs) read off the packaged
 // files edition: the status bar's count, the dock's rows, a file opened from the tree, the language
-// workers each files frame started, and the package's PSS after a GC and a 5 s settle.
+// workers each files frame started, and the package's PSS after a 5 s settle (plus an INFO GC reading).
 // Caveat: a worker is seen through Target.setAutoAttach on each files frame this driver attached; a
 // frame that came and went between two polls is never seen, and a worker counts as alive until its
 // frame reports it detached, so a closed frame's workers stay "alive" (count live frames only).
@@ -25,15 +25,18 @@ export function pss(label) {
   console.log(table);
   return Number(/PACKAGE TOTAL\s+PSS\s+([\d.]+)/.exec(table)?.[1] || Infinity);
 }
-// A budget reading: garbage collected in the page and every files frame first, then the 5 s settle.
-// Without it the same ten TS tabs read 832 and 891 MiB on two runs, the difference being garbage
-// the next GC returns (the tree-only baseline moved 658 → 707 MiB with them, 2026-12-14).
-// Caveat: a forced GC reads below what a user's idle app holds until V8 collects on its own.
+// A budget reading: 5 s settle with no forced GC (WB74: the product releases garbage itself).
+// SMOKE_INFO_GC=1 adds a second reading after a forced GC, for diagnosis only: that GC also lowers
+// every later reading, so a budget run leaves it off and `gc` reads "off".
+// Caveat: without a forced GC, V8's collection timing adds run-to-run variance to `mib`.
 export async function collected(ctx, label) {
+  await settle();
+  const mib = pss(label);
+  if (process.env.SMOKE_INFO_GC !== "1") return { mib, gc: "off" };
   await ctx.c.send("HeapProfiler.collectGarbage");
   for (const frame of await ctx.fr.live()) await frame.session.send("HeapProfiler.collectGarbage").catch(() => undefined);
-  await settle();
-  return pss(label);
+  const gc = pss(`${label} (after GC)`);
+  return { mib, gc };
 }
 
 // Each files frame reports the workers it starts (and has started) as Target.attachedToTarget.

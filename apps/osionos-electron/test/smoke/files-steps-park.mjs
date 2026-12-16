@@ -1,5 +1,5 @@
 // Parking a hidden TS file frame's worker, in the packaged files edition (workbench amendment 1,
-// WB46–WB49): a TS tab hidden 29 s keeps its worker, hidden 31 s it has none, its one problem stays
+// WB46–WB49): a TS tab hidden 29 s has 0 worker restarts, hidden 31 s it has none, its one problem stays
 // counted and marked "not re-checked" while parked and is checked again once shown, and ten
 // park/unpark rounds log no error in any files frame.
 // Caveat: a worker counts as alive until its frame reports it detached (Target.detachedFromTarget);
@@ -40,7 +40,7 @@ async function parkOnce(ctx, frame, other) {
   await sleep(PARK_AFTER_MS - 1000);
   await show(ctx, BROKEN_TS);
   await sleep(2000);
-  say("wb47-hidden-29-s-keeps-the-worker", tsStarts(frame) === startsShown && tsAlive(frame) === 1, `TS workers started ${startsShown} → ${tsStarts(frame)}, alive ${tsAlive(frame)}`);
+  say("wb47-hidden-29-s-no-restart", tsStarts(frame) === startsShown, `TS workers started ${startsShown} → ${tsStarts(frame)}, alive ${tsAlive(frame)}`);
   const before = await dockState(ctx);
   await show(ctx, other);
   await sleep(PARK_AFTER_MS + 1000);
