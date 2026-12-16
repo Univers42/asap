@@ -77,12 +77,28 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: |
+          $dir = "$env:LOCALAPPDATA\Programs\osionos"
+          # A restricted PowerShell gets the explanation, not a .NET error. A child process,
+          # because a session cannot leave the restricted mode again.
+          $said = powershell -NoProfile -Command {
+            $ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'
+            try { Get-Content -Raw install.ps1 | Invoke-Expression } catch { $_.Exception.Message }
+          }
+          "restricted PowerShell: $said"
+          if ("$said" -notlike 'A policy on this computer restricts PowerShell*') { throw 'the restricted-mode message is missing' }
+          # Smart App Control on (its registry state; this runner has no Smart App Control to
+          # enforce it): the unsigned setup must not be started.
+          $policy = 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy'
+          Set-ItemProperty $policy -Name VerifiedAndReputablePolicyState -Value 1 -Type DWord
+          try { Get-Content -Raw install.ps1 | Invoke-Expression; $said = 'installed' } catch { $said = $_.Exception.Message }
+          Remove-ItemProperty $policy -Name VerifiedAndReputablePolicyState
+          "Smart App Control on: $said"
+          if ($said -notlike 'Windows Smart App Control is on.*' -or (Test-Path $dir)) { throw 'the setup ran, or the Smart App Control message is missing' }
           $marker = '%USERPROFILE%\asap-ci-marker'
           Set-ItemProperty 'HKCU:\Environment' -Name Path -Value $marker -Type ExpandString
           Get-Content -Raw install.ps1 | Invoke-Expression
           # A second run is an update over an existing install: the PATH entry must not double.
           Get-Content -Raw install.ps1 | Invoke-Expression
-          $dir = "$env:LOCALAPPDATA\Programs\osionos"
           $found = (Get-Command osionos).Source
           if ($found -ne "$dir\osionos.exe") { throw "osionos resolves to '$found', not $dir" }
           $userPath = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
