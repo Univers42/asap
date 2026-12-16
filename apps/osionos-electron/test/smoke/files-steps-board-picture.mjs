@@ -11,7 +11,10 @@
 // sender's bytes. The one request another origin can still send, a no-cors POST with a form's
 // content type, must be answered 415 by the gate.
 // Caveat: no page of the web (https) is tried; the loopback page stands for it. A sender that
-// is missing fails the step, and so does a lane in which no request was seen to leave.
+// is missing fails the step, and so does a lane in which no request was seen to leave. One
+// exception, named in the verdict as not judged: the terminal view in a run that opens no
+// terminal. Only the disk steps open one (SMOKE_DISK=1, native-smoke.sh files); the host tour
+// of a packaged app does not, and its first release run failed here for that reason alone.
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -97,6 +100,7 @@ export async function pictureSteps({ c, evaluate, api, say }, slug, token) {
     `as a Blob ${mine?.blob}, as bytes ${mine?.bytes}, as a buffer ${mine?.buffer}; file ${!readable ? "not readable from here" : holds(mine?.sent) ? "holds the PNG sent" : "does not hold the PNG sent"}`);
 
   const rows = [];
+  const notJudged = [];
   const row = (name, pass, detail) => rows.push({ pass: Boolean(pass), text: `${name}: ${pass ? "refused" : "NOT REFUSED"} (${detail})` });
   const targets = async () => (await fetch(`${CDP_HTTP}/json`)).json();
   for (const domain of ["Runtime", "Network"]) await c.send(`${domain}.enable`);
@@ -104,6 +108,7 @@ export async function pictureSteps({ c, evaluate, api, say }, slug, token) {
   // The app's other views: their own policy stops the send before the network.
   for (const origin of ["app://files", "app://terminal"]) {
     const target = (await targets()).find((candidate) => candidate.url.startsWith(`${origin}/`));
+    if (!target && origin === "app://terminal" && process.env.SMOKE_DISK !== "1") { notJudged.push(`${origin} (sender CSP): not judged, this run opens no terminal (native-smoke.sh files judges it)`); continue; }
     if (!target) { row(`${origin} (sender CSP)`, false, "no such view open"); continue; }
     const session = cdp(target.webSocketDebuggerUrl);
     await session.ready;
@@ -156,5 +161,5 @@ export async function pictureSteps({ c, evaluate, api, say }, slug, token) {
   await evaluate(`document.getElementById("smoke-other-origin")?.remove()`);
   if (listening) await new Promise((resolve) => server.close(resolve));
 
-  say("whiteboard-picture-refused-from-other-origins", rows.every((entry) => entry.pass), rows.map((entry) => entry.text).join("; "));
+  say("whiteboard-picture-refused-from-other-origins", rows.every((entry) => entry.pass), [...rows.map((entry) => entry.text), ...notJudged].join("; "));
 }
