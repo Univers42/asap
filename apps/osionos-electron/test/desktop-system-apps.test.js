@@ -13,6 +13,9 @@ const { pathToFileURL } = require("node:url");
 const { startSystemApps } = require("../desktop-system-apps");
 
 const NATIVE = path.join(__dirname, "..", "native");
+// The Linux listing reads POSIX lists (XDG_DATA_DIRS split on ":"), which a Windows path with its
+// drive letter cannot be; that code runs on Linux only, so its tests do too.
+const POSIX_ONLY = { skip: process.platform === "win32" ? "Linux listing folders are POSIX paths" : false };
 const load = (file) => import(pathToFileURL(path.join(NATIVE, file)).href);
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 let root;
@@ -47,7 +50,7 @@ async function service(platform, { home, env }, extra = {}) {
   return { apps, ran };
 }
 
-describe("Linux desktop entries (AO112, AO118)", () => {
+describe("Linux desktop entries (AO112, AO118)", POSIX_ONLY, () => {
   it("lists what the menu shows, localized, the user's folder masking the system's", async () => {
     const at = linuxHome("lin1");
     put(path.join(at.sys, "org.gnome.Terminal.desktop"), entry("Terminal", "Name[fr]=Terminal FR\nIcon=utilities-terminal"));
@@ -116,7 +119,7 @@ describe("Linux desktop entries (AO112, AO118)", () => {
   });
 });
 
-describe("the owner's own path (AO111)", () => {
+describe("the owner's own path (AO111)", POSIX_ONLY, () => {
   it("adds a program and a folder, hides and removes, and starts an added program bare", async () => {
     const at = linuxHome("own1");
     const tool = put(path.join(at.home, "tools", "mytool"), "#!/bin/sh\n");
@@ -149,19 +152,20 @@ describe("macOS and Windows listing folders", () => {
   it("macOS: bundles by name, one folder down, never inside a bundle; opened with open -a", async () => {
     const { scanRoot } = await load("systemAppScan.mjs");
     const dir = path.join(root, "mac", "Applications");
-    put(path.join(dir, "Safari.app", "Contents", "Info.plist"), "x");
-    put(path.join(dir, "Safari.app", "Contents", "Helpers", "Inner.app", "x"), "x");
-    put(path.join(dir, "Utilities", "Terminal.app", "Contents", "Info.plist"), "x");
+    // Names no runner has in its own /Applications, which the service lists too.
+    put(path.join(dir, "Asap Probe.app", "Contents", "Info.plist"), "x");
+    put(path.join(dir, "Asap Probe.app", "Contents", "Helpers", "Inner.app", "x"), "x");
+    put(path.join(dir, "Utilities", "Asap Tool.app", "Contents", "Info.plist"), "x");
     put(path.join(dir, "readme.txt"), "x");
     const scanned = await scanRoot({ dir, kind: "bundle" }, { platform: "darwin", masked: new Set(), desktops: [] });
-    assert.deepEqual(scanned.apps.map((a) => a.name), ["Safari", "Terminal"]);
+    assert.deepEqual(scanned.apps.map((a) => a.name), ["Asap Probe", "Asap Tool"]);
     const { createSystemApps } = await load("systemApps.mjs");
     const ran = [];
     const apps = createSystemApps({ file: path.join(root, "mac", "p.json"), cacheFile: path.join(root, "mac", "c.json"), iconDir: path.join(root, "mac", "i"), platform: "darwin", env: {}, home: path.join(root, "mac", "home"), platformIcon: async () => null, run: async (c, a) => { ran.push([c, a]); return 0; } });
     await apps.addFolder(dir);
-    const safari = (await apps.list()).apps.find((a) => a.name === "Safari");
-    await apps.launch(safari.id);
-    assert.deepEqual(ran[0], ["/usr/bin/open", ["-a", path.join(dir, "Safari.app")]]);
+    const probe = (await apps.list()).apps.find((a) => a.name === "Asap Probe");
+    await apps.launch(probe.id);
+    assert.deepEqual(ran[0], ["/usr/bin/open", ["-a", path.join(dir, "Asap Probe.app")]]);
   });
 
   it("Windows: Start Menu shortcuts, uninstallers left out, opened by Explorer", async () => {
@@ -178,7 +182,7 @@ describe("macOS and Windows listing folders", () => {
   });
 });
 
-describe("the channel (AO109, AO117)", () => {
+describe("the channel (AO109, AO117)", POSIX_ONLY, () => {
   it("answers the top frame only, ids of its own shape only, and adds through the dialog only", async () => {
     const at = linuxHome("ipc1");
     put(path.join(at.sys, "a.desktop"), entry("Alpha"));
