@@ -20,6 +20,20 @@ machine; Make private… narrows a setgid or sticky team folder on a machine and
 another account on this computer can change a folder on the way to an open file, its tab says so
 in one quiet line, with Make private… when those folders are yours. Saves keep working either way.
 
+The Second Brain (the graph of your pages and the links between them) and the whiteboard are
+drawn by the app itself: nothing else has to run, and neither loads until you open it. A board is
+a file in the workspace folder, under `.whiteboards`, and both views wear the app's theme and
+palette. A shape keeps the colour it was drawn with, so one drawn on the light paper stays dark
+on the dark one. Closing a board gives its page memory back. About 4 event listeners and a few
+KiB per open remain (Univers42/hydrawn#36). After its first use a closed Second Brain keeps about
+50 MiB and a closed whiteboard about 35 MiB (Univers42/asap#290). With 20 000 pages the app uses
+about 740 MiB before any board opens; the first large board you open adds about 60 MiB, and later
+opens add about 20 MiB while the board is open. Memory a board's engine took is kept for the next
+board and returned when the app restarts. In a pane narrower than about 500 px, as beside a split
+editor, the board's style panel covers the left half of the canvas: close the panel or widen the
+pane (Univers42/hydrawn#37). The gallery lists the boards of the workspace you are in, and
+re-reads its list when you come back to it.
+
 **Install with one command.** It finds the newest release, checks the download against
 `SHA256SUMS.txt` and installs it:
 
@@ -43,9 +57,14 @@ corrupted, not where it came from.
 | System | File | Install, after the check passes |
 |---|---|---|
 | macOS (Apple silicon) | `osionos-<version>-arm64.dmg` | Open the dmg and drag osionos to Applications. The first launch is refused: open System Settings → Privacy & Security → **Open Anyway**. |
-| Windows 10/11 (x64) | `osionos-Setup-<version>.exe` | SmartScreen shows "Windows protected your PC": **More info → Run anyway**. |
+| Windows 10/11 (x64) | `osionos-Setup-<version>.exe` | SmartScreen shows "Windows protected your PC": **More info → Run anyway**. With Smart App Control on, see below. |
 | Debian 12+, Ubuntu 22.04+ (x64) | `*.deb` | `sudo apt install ./osionos-desktop_<version>_amd64.deb` |
 | Other Linux (x64, glibc 2.35 or newer) | `*.AppImage` | `chmod +x osionos-*.AppImage && ./osionos-*.AppImage` |
+
+**Windows 11 with Smart App Control on:** Smart App Control only runs apps signed with a
+certificate Windows trusts, and it has no "run anyway". These builds are unsigned, so it blocks
+the installer and the app. Until a signed build exists, ASAP Local runs on such a PC only while
+Smart App Control is off (Windows Security → App & browser control → Smart App Control settings).
 
 A file opens editable unless your system forbids writing it, as in VS Code. A file you may not
 change (its permissions, its owner, a locked flag or an access rule) opens read-only and says

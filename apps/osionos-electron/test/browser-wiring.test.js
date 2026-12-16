@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { appSchemePrivileges } = require("../desktop-guards");
 
 const root = path.join(__dirname, "..");
 const source = (file) => fs.readFileSync(path.join(root, file), "utf8");
@@ -46,7 +47,8 @@ describe("web tab wiring", () => {
   it("HL1: asap-preview's privileges are exactly { standard, secure }, so the page reads no CORS-mode load", () => {
     const list = source("main.js").match(/registerSchemesAsPrivileged\((\[[\s\S]*?\])\);/);
     assert.ok(list, "main.js registers its schemes in one call");
-    const schemes = vm.runInNewContext(`(${list[1]})`);
+    // The app scheme's privileges come from the guards, by edition; the array is evaluated with them.
+    const schemes = vm.runInNewContext(`(${list[1]})`, { appSchemePrivileges, EDITION: "files" });
     const preview = schemes.filter((entry) => entry.scheme === "asap-preview");
     assert.equal(preview.length, 1);
     assert.deepEqual({ ...preview[0].privileges }, { standard: true, secure: true });
@@ -54,12 +56,14 @@ describe("web tab wiring", () => {
 
   it("FR2 (asap #245): asap-font is exactly { standard, secure, corsEnabled }, the preview's only CORS scheme", () => {
     const list = source("main.js").match(/registerSchemesAsPrivileged\((\[[\s\S]*?\])\);/);
-    const schemes = vm.runInNewContext(`(${list[1]})`);
-    const fonts = schemes.filter((entry) => entry.scheme === "asap-font");
+    const schemesOf = (EDITION) => vm.runInNewContext(`(${list[1]})`, { appSchemePrivileges, EDITION });
+    const fonts = schemesOf("files").filter((entry) => entry.scheme === "asap-font");
     assert.equal(fonts.length, 1);
     assert.deepEqual({ ...fonts[0].privileges }, { standard: true, secure: true, corsEnabled: true });
-    const cors = [...schemes.filter((entry) => entry.privileges.corsEnabled).map((entry) => entry.scheme)];
-    assert.deepEqual(cors, ["app", "asap-font"]);
+    const corsOf = (edition) => [...schemesOf(edition).filter((entry) => entry.privileges.corsEnabled).map((entry) => entry.scheme)];
+    // The files edition's app scheme claims no CORS, so the font scheme is the only one there.
+    assert.deepEqual(corsOf("files"), ["asap-font"]);
+    assert.deepEqual(corsOf("full"), ["app", "asap-font"]);
   });
 
   it("C12: main answers the browser channels only behind the app's top frame check", () => {

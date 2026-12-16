@@ -5,11 +5,14 @@
 # Prerequisites: native/.generated/omdCodec.mjs (native/build-codec.mjs) and the image
 # osionos-electron-frontend:files (VITE_API_URL=app://osionos), and the folder view app://files
 # serves, as build.sh step 2c builds it (scripts/docker-run.sh build-editor in the app).
-# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh [files|files-db|rows|profile|machines|menus]   (exit 1 if any check FAILs)
+# Usage: bash apps/osionos-electron/test/smoke/native-smoke.sh [files|files-db|rows|board-memory|profile|machines|menus]   (exit 1 if any check FAILs)
 #   files (default): no backend, pages as .omd in ~/Documents/ASAP, the RAM budget.
 #   files-db: a Postgres sidecar attached through Ctrl+Shift+D (F14 D2/D3). Also needs the router:
 #     router-runtime/data-plane-router (build-router.sh) or SMOKE_ROUTER.
 #   rows: SMOKE_ROWS (default 100000) row pages in one workspace; the RAM budget with them listed (RW8).
+#   board-memory: SMOKE_ROWS (default 20000) pages and a board at the scene limit opened BOARD_OPENS
+#     (default 40) times; what the board adds to the RAM and the engine's memory growth (ruling
+#     embedded-brain-board LF2 LG1). Opt-in: it leaves a large board's memory in the app.
 #   profile: a custom server profile cannot reach local powers or start the router (L14/L15).
 #   machines: machines over SSH against private sshds beside the app (ruling machines-ssh, row S).
 #     Needs the router too (machines are served only with it); screenshots go to NATIVE_SMOKE_SHOTS
@@ -68,6 +71,7 @@ files-db)
   docker exec "$pg" psql -q -U smoke -d shop -c "CREATE TABLE inventory (id int PRIMARY KEY, item text); INSERT INTO inventory VALUES (1, 'desk'), (2, 'lamp');"
   set -- --network "container:$pg" -e SMOKE_PG_PASSWORD="$pass" -e SMOKE_SCRIPT=files-db-smoke.mjs -e ASAP_LOCAL_STORE=files ;;
 rows) set -- -e SMOKE_SCRIPT=rows-smoke.mjs -e SMOKE_ROWS="${SMOKE_ROWS:-100000}" -e ASAP_LOCAL_STORE=files ;;
+board-memory) set -- -e SMOKE_SCRIPT=board-memory-smoke.mjs -e SMOKE_ROWS="${SMOKE_ROWS:-20000}" -e BOARD_OPENS="${BOARD_OPENS:-40}" -e ASAP_LOCAL_STORE=files ;;
 profile) set -- -e SMOKE_SCRIPT=native-profile-smoke.mjs -e SMOKE_SERVE_PORT=8099 \
   -e SMOKE_PROFILE='{"active":"custom","custom":"http://127.0.0.1:8099"}' -e ASAP_LOCAL_STORE=files ;;
 machines)
@@ -77,7 +81,7 @@ machines)
 menus)
   shots="${NATIVE_SMOKE_SHOTS:-$OUT/shots}" && mkdir -p "$shots"
   set -- -v "$shots":/shots -e SMOKE_SHOTS=/shots -e SMOKE_DISK=1 -e SMOKE_SCRIPT=menus-smoke.mjs -e ASAP_LOCAL_STORE=files ;;
-*) echo "usage: $0 [files|files-db|rows|profile|machines|menus]" >&2; exit 2 ;;
+*) echo "usage: $0 [files|files-db|rows|board-memory|profile|machines|menus]" >&2; exit 2 ;;
 esac
 # In the background so a TERM reaches the trap at once instead of after the container ends.
 # /support sits beside /smoke because machines-fixture.mjs loads ../support/sshd-fixture.js.

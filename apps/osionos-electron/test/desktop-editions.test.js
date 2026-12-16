@@ -2,13 +2,25 @@
 // Where the app runs: which edition is hardened, and which BaaS it talks to (desktop-guards.js).
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { editionOf, cspHeaderName, webSecurityFor, baasTargetOf, isLoopbackUrl } = require("../desktop-guards");
+const { readFileSync } = require("node:fs");
+const path = require("node:path");
+const { editionOf, cspHeaderName, webSecurityFor, appSchemePrivileges, baasTargetOf, isLoopbackUrl } = require("../desktop-guards");
 
 describe("edition hardening", () => {
   it("editionOf: files wins over local, and is hardened (ADR 0092 F13)", () => {
     assert.equal(editionOf({ isFiles: true, localCompose: "/x/docker-compose.local.yml" }), "files");
     assert.equal(cspHeaderName("files"), "content-security-policy");
     assert.equal(webSecurityFor("files"), true);
+  });
+  // Ruling embedded-brain-board CS1: a privilege added to the files edition's scheme fails here.
+  it("the app scheme claims no CORS in the files edition, and main.js registers these privileges and no others", () => {
+    assert.deepEqual(appSchemePrivileges("files"), { standard: true, secure: true, supportFetchAPI: true });
+    for (const edition of ["full", "local"]) {
+      assert.deepEqual(appSchemePrivileges(edition), { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true });
+    }
+    const main = readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
+    assert.ok(main.includes('{ scheme: "app", privileges: appSchemePrivileges(EDITION) }'), "main.js registers the guards' privileges for the edition");
+    assert.equal(/scheme: "app", privileges: \{/.test(main), false, "main.js holds no privileges of its own for the app scheme");
   });
   it("editionOf: set localCompose is local", () => {
     assert.equal(editionOf({ localCompose: "/x/docker-compose.local.yml" }), "local");

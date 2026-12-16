@@ -99,6 +99,11 @@ BAKED_BAAS_URL="${OSIONOS_DESKTOP_BAAS_URL:-}"
 printf '{"baasUrl":"%s","localStore":"%s"}\n' "$BAKED_BAAS_URL" "$LOCAL_STORE" >"$EL/desktop-config.json"
 [ -z "$BAKED_BAAS_URL" ] || echo "  ▶ grobase: $BAKED_BAAS_URL · bridge: $API_URL"
 
+# The files edition draws whiteboards itself and keeps them in the workspace folder
+# (native/localBoards.mjs): it frames no whiteboard service, so the address is blank there.
+WHITEBOARD_URL=https://localhost:3007
+[ "$EDITION" != "files" ] || WHITEBOARD_URL=
+
 echo "[1/4] Building standalone osionos frontend ($EDITION, base=./)…"
 docker build -f infrastructure/docker/osionos/app.Dockerfile \
   --build-arg VITE_ALLOW_OFFLINE_MODE=false \
@@ -117,6 +122,7 @@ docker build -f infrastructure/docker/osionos/app.Dockerfile \
   --build-arg VITE_API_URL="$API_URL" \
   --build-arg VITE_MAIL_APP_URL=https://localhost:3002 \
   --build-arg VITE_CALENDAR_APP_URL=https://localhost:3003 \
+  --build-arg VITE_WHITEBOARD_APP_URL="$WHITEBOARD_URL" \
   --build-arg VITE_APP_VERSION="desktop-$EDITION" \
   --build-arg VITE_BASE=./ \
   --build-arg GRAPH_RENDER_SHA="$(git ls-tree HEAD apps/graph_render | awk '{print $3}')" \

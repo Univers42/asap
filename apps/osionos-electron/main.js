@@ -10,7 +10,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, protocol, net, Me
 const path = require("node:path");
 const { existsSync, readFileSync } = require("node:fs");
 const crypto = require("node:crypto");
-const { createExternalOpenThrottle, isExternalHttpUrl, isAppPageUrl, isMachineWindowUrl, isAllowedSubframeUrl, senderAllowed, inlineScriptHashes, frameOriginsFrom, rendererCsp, editionOf, cspHeaderName, webSecurityFor, baasTargetOf, isLoopbackUrl } = require("./desktop-guards");
+const { createExternalOpenThrottle, isExternalHttpUrl, isAppPageUrl, isMachineWindowUrl, isAllowedSubframeUrl, senderAllowed, inlineScriptHashes, frameOriginsFrom, rendererCsp, editionOf, cspHeaderName, webSecurityFor, appSchemePrivileges, baasTargetOf, isLoopbackUrl } = require("./desktop-guards");
 const { applyTailnetBypass } = require("./desktop-proxy");
 const { bootSuite } = require("./desktop-backend");
 const { ptyEnabledFor, terminalViewFor, createPtyBroker } = require("./desktop-pty");
@@ -39,14 +39,6 @@ function bakedBaasUrl() {
 }
 const BAAS_TARGET = baasTargetOf(process.env.OSIONOS_BAAS_URL, bakedBaasUrl());
 
-// Serve the bundled renderer from a stable app:// origin (so the bridge's CORS
-// can allow it) instead of file:// (origin "null", which CORS rejects). Must be
-// registered before the app is ready. webSecurity depends on the edition (see EDITION).
-// standard + secure apply to every host, so app://terminal (ADR 0039) is its own secure origin.
-protocol.registerSchemesAsPrivileged([
-  { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }, { scheme: "asap-preview", privileges: { standard: true, secure: true } },
-  { scheme: "asap-font", privileges: { standard: true, secure: true, corsEnabled: true } }]);
-
 // Chromium GPU: rasterize on the GPU even if the driver is on the blocklist
 // (helps AMD/Mesa on Linux). Safe no-ops elsewhere.
 app.commandLine.appendSwitch("enable-gpu-rasterization");
@@ -74,6 +66,12 @@ const routerBinary = () => [process.resourcesPath, __dirname].filter(Boolean)
   .map((dir) => path.join(dir, "router-runtime", process.platform === "win32" ? "data-plane-router.exe" : "data-plane-router")).find(existsSync) ?? null;
 const { confirmAttach, confirmProvider, confirmConnect, confirmComposio, confirmComposioRun, confirmSystem, confirmRoutes, confirmKey } = require("./desktop-confirms").createConfirms({ dialog, window: () => mainWindow });
 const EDITION = editionOf({ isFiles: IS_FILES, localCompose: process.env.OSIONOS_LOCAL_COMPOSE });
+// Serve the bundled renderer from a stable app:// origin (so the bridge's CORS
+// can allow it) instead of file:// (origin "null", which CORS rejects). Must be
+// registered before the app is ready. webSecurity and the privileges depend on the edition.
+// standard + secure apply to every host, so app://terminal (ADR 0039) is its own secure origin.
+protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: appSchemePrivileges(EDITION) }, { scheme: "asap-preview", privileges: { standard: true, secure: true } },
+  { scheme: "asap-font", privileges: { standard: true, secure: true, corsEnabled: true } }]);
 let filesEdition = null, stopFolderGuard = null, filesHost = null, mountsWindow = null;
 const appHome = () => (filesEdition ? filesEdition.homeUrl() : "app://osionos/index.html");
 // Local runs this build's own app; a remote profile loads that server's web app and starts

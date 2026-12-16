@@ -25,6 +25,17 @@ function webSecurityFor(edition) {
   return HARDENED_EDITIONS.has(edition);
 }
 
+// The app scheme's privileges. FILES does not claim corsEnabled: the scheme's handler implements
+// no CORS (no Origin header reaches a protocol.handle handler), and without the privilege
+// Chromium refuses a cross-origin fetch to app:// in the page that asks (CorsDisabledScheme;
+// measured in Electron 44.8, files smoke 2026-12-16, ruling embedded-brain-board CS1).
+// FULL and LOCAL keep it until a FULL real-app smoke passes without it (CS6, Univers42/asap#287):
+// 05d50dadb added it for the portal's calls to the bridge, and whether they need it is unmeasured.
+function appSchemePrivileges(edition) {
+  const privileges = { standard: true, secure: true, supportFetchAPI: true };
+  return edition === "files" ? privileges : { ...privileges, corsEnabled: true };
+}
+
 function baasTargetOf(envValue, bakedValue) {
   // WHY: Kong binds 127.0.0.1 only and Chromium tries "localhost" as ::1 first (refused -> 502).
   return (envValue || bakedValue || "http://127.0.0.1:8000")
@@ -251,6 +262,7 @@ module.exports = {
   HARDENED_EDITIONS,
   cspHeaderName,
   webSecurityFor,
+  appSchemePrivileges,
   baasTargetOf,
   isLoopbackUrl,
 };

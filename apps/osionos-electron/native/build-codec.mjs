@@ -24,6 +24,10 @@ await build({
       'export { normalizeAppAddress, customAppWrite, appAddressChanged } from "../scripts/bridge-custom-app-rules.mjs";',
       'export { readEndpoints, healthUrl, classOfResolvedAddress } from "@/features/marketplace/model/appEndpoints";',
       'export { parseDroppedFile } from "@/features/marketplace/model/droppedApp";',
+      // The bridge's page-graph builder (no imports): the Second Brain reads one shape everywhere.
+      'export { pagesToGraph } from "../scripts/bridge-graph.mjs";',
+      // The bridge's board contract (no I/O): a board kept in a folder is one the bridge would take.
+      'export * as boardContract from "../scripts/bridge-whiteboard-contract.mjs";',
     ].join("\n"),
     resolveDir: appSrc, loader: "ts",
   },
