@@ -15,7 +15,7 @@ const { sealedFiles } = require("./desktop-seal");
 const { askOwner } = require("./desktop-confirms");
 const { transferBox } = require("./desktop-transfer-box");
 const { showHidden } = require("./desktop-mounts");
-const { commitBox, gitSide } = require("./desktop-git");
+const { commitBox, discardBox, gitSide } = require("./desktop-git");
 const { wantsTasks, tasksSide } = require("./desktop-tasks");
 
 const FRAME_HEADER = "x-asap-frame";
@@ -249,7 +249,8 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
       confirmDelete: (box) => askOver(dialog, live(), machineDeleteBox(box)),
     },
   });
-  const scm = gitFlags ? await gitSide({ load, userDataDir, home, flags: gitFlags, confirmCommit: (box) => askOver(dialog, live(), commitBox(box)), log }) : null;
+  const scm = gitFlags ? await gitSide({ load, userDataDir, home, flags: gitFlags, confirmCommit: (box) => askOver(dialog, live(), commitBox(box)),
+    confirmDiscard: (box) => askOver(dialog, live(), discardBox(box)), log }) : null;
   const tasks = host && host.startTask ? await tasksSide({ load, enabled: tasksOn, dialog, live, startTask: host.startTask }) : null;
   roots = openHostRoots({ userData: userDataDir, home, appPaths, asapDir, workspaceDirs, isTaken: side.isTaken });
   const sessions = createFsSessions({

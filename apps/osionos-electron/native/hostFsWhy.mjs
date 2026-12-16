@@ -40,6 +40,10 @@ const LOCAL_WHY = Object.freeze({
   "git-identity": "PermissionDenied",
   "read-only": "ReadOnly",
   "git-off": "Unsupported",
+  // Ruling scm-row-menus SR5: a discard of a path a filter driver (Git LFS) covers.
+  "git-filter": "Unsupported",
+  // SR3: the file went to the Trash, then git did not restore it.
+  "restore-failed": "Io",
   // Run panel (ADR 0109 U4, WB37 WB41): the list changed since it was shown, Windows, a side turned off.
   "task-changed": "Unsupported",
   platform: "Unsupported",

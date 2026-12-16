@@ -57,7 +57,7 @@ export function createFsSessions({
   chooseSave = null,
   // ADR 0117 HL15: the Open in Browser confirm, `({ name }) => yes`, Cancel by default.
   confirmBrowser = async () => false,
-  // Source Control (ADR 0109 U3): `({ rootOf, editable, inOneBox, platform }) => ops`; null: Unsupported.
+  // Source Control (ADR 0109 U3): `({ rootOf, editable, inOneBox, platform, trash }) => ops`; null: Unsupported.
   git = null,
   // Run panel (ADR 0109 U4): `({ rootOf, inOneBox }) => ops`; null: Unsupported.
   tasks = null,
@@ -164,7 +164,7 @@ export function createFsSessions({
   }
 
   const actions = createHostActions({ rootOf, ...host });
-  const gitOps = git?.({ rootOf, editable, inOneBox, platform }) ?? null;
+  const gitOps = git?.({ rootOf, editable, inOneBox, platform, trash }) ?? null;
   const taskOps = tasks?.({ rootOf, inOneBox }) ?? null;
 
   const PERFORM = createReadOps({ roots, spaces, ops, platform, rootOf, transfers, endWatchesOf, broadcast });

@@ -22,7 +22,9 @@ function post(body, { headers = {}, initiator = "app://files", method = "POST" }
   return request;
 }
 
-/** options: read, write (flags), edits (allowEdits), commitAnswer, focused, platform, identity, empty. */
+/** options: read, write (flags), edits (allowEdits), commitAnswer, discardAnswer (a value or a function
+ *  of the box), trash (null: none; default moves into world.trashDir), failVerb (git's first argv word that
+ *  answers exit 1), focused, platform, identity, empty. */
 async function gitWorld(t, options = {}) {
   const { createFsApi } = await import(pathToFileURL(path.join(native, "hostFsApi.mjs")).href);
   const { createFsSessions } = await import(pathToFileURL(path.join(native, "hostFsSessions.mjs")).href);
@@ -50,7 +52,10 @@ async function gitWorld(t, options = {}) {
     hooksDir: path.join(scratch, "no-hooks"), noProgram: path.join(scratch, "no-such-program"), globalFile, home, platform: process.platform,
   });
   const runner = {
-    run: (root, args, extra) => { world.spawned.push(args); return realRunner.run(root, args, extra); },
+    run: (root, args, extra) => {
+      world.spawned.push(args);
+      return args[0] === options.failVerb ? Promise.resolve({ code: 1, stdout: Buffer.alloc(0) }) : realRunner.run(root, args, extra);
+    },
     ownerValues: (root) => { world.spawned.push(["config", "--get", "owner"]); return realRunner.ownerValues(root); },
   };
   const roots = {
@@ -61,10 +66,20 @@ async function gitWorld(t, options = {}) {
     remove: async () => true,
   };
   const confirmCommit = async (box) => { world.boxes.push(box); return options.commitAnswer ?? true; };
+  world.trashDir = path.join(scratch, "Trash");
+  world.discardBoxes = [];
+  const confirmDiscard = async (box) => {
+    world.discardBoxes.push(box);
+    return typeof options.discardAnswer === "function" ? options.discardAnswer(box) : (options.discardAnswer ?? true);
+  };
+  const trash = options.trash !== undefined ? options.trash : async (entry) => {
+    fs.mkdirSync(world.trashDir, { recursive: true });
+    fs.renameSync(entry, path.join(world.trashDir, path.basename(entry)));
+  };
   const sessions = createFsSessions({
-    roots, chooseFolder: async () => null, isFocused: () => options.focused ?? true, isLive: () => true,
+    roots, chooseFolder: async () => null, isFocused: () => options.focused ?? true, isLive: () => true, trash,
     git: (deps) => createGitOps({
-      ...deps, platform: options.platform ?? deps.platform, runner, confirmCommit,
+      ...deps, platform: options.platform ?? deps.platform, runner, confirmCommit, confirmDiscard,
       canRead: () => world.flags.read, canWrite: () => world.flags.write,
     }),
   });
