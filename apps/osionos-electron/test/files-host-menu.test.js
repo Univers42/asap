@@ -34,6 +34,7 @@ describe("the files host's row menu (hostMenu)", () => {
       buildFromTemplate: (template) => ({
         popup: ({ window }) => { shown.push({ window, labels: template.map((item) => item.label || item.type) }); template[0].click(); },
         closePopup: () => {},
+        once: () => {},
       }),
     };
     const menu = await host(t, Menu);

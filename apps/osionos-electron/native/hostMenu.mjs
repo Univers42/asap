@@ -4,19 +4,20 @@
 // words in main's menu. The chosen id goes back to the frame, which runs it through the same gated ops a
 // click would; choosing writes nothing here. Measured (Electron 44.8, Xvfb, 2026-12-15): the frame keeps
 // its focus while the menu is up, so LF31's arm gate is not dropped by it.
+import menuReplay from "../desktop-menu-replay.js";
 
 const REVEAL = { darwin: "Reveal in Finder", win32: "Reveal in File Explorer" };
 
 // The frame's DesktopMenuItemId table (osionos desktopMenu.ts), label and group.
 const ROWS = new Map([
-  ["open", ["Open", 0]], ["preview", ["Open Preview to the Side", 0]], ["livePreview", ["Open Live Preview", 0]], ["previewFull", ["Open Preview Full Size", 0]],
-  ["openToSide", ["Open to the Side", 0]], ["newFile", ["New file", 0]], ["newFolder", ["New folder", 0]],
-  ["reveal", [null, 1]], ["openTerminal", ["Open in Integrated Terminal", 1]],
+  ["open", ["Open", 0]], ["preview", ["Open Preview to the Side", 0]], ["livePreview", ["Open Live Preview", 0]], ["openInBrowser", ["Open in Browser", 0]],
+  ["previewFull", ["Open Preview Full Size", 0]], ["openToSide", ["Open to the Side", 0]], ["newFile", ["New file", 0]], ["newFolder", ["New folder", 0]],
+  ["reveal", [null, 1]], ["openTerminal", ["Open in Integrated Terminal", 1]], ["serveStart", ["Start Live Server", 1]],
   ["cut", ["Cut", 2]], ["copy", ["Copy", 2]], ["paste", ["Paste", 2]], ["duplicate", ["Duplicate", 2]],
   ["copyPath", ["Copy Path", 3]], ["copyRelPath", ["Copy Relative Path", 3]],
   ["rename", ["Rename", 4]], ["delete", ["Delete", 4]],
-  ["collapse", ["Collapse Folders in Explorer", 5]], ["allowEdits", ["Allow edits…", 5]],
-  ["makeFileReadOnly", ["Make file read-only", 5]], ["makeReadOnly", ["Make read-only", 5]],
+  ["collapse", ["Collapse Folders in Explorer", 5]], ["hideDotFiles", ["Hide Dot Files", 5]], ["showDotFiles", ["Show Dot Files", 5]],
+  ["allowEdits", ["Allow edits…", 5]], ["makeFileReadOnly", ["Make file read-only", 5]], ["makeReadOnly", ["Make read-only", 5]],
 ]);
 
 /** Why the held items wait: the frame's HELD strings, named by key on the wire. */
@@ -89,6 +90,8 @@ export function createMenuPopup({ Menu, window, platform = process.platform, clo
     };
     const menu = Menu.buildFromTemplate(template(fields, platform, settle));
     open = { settle, close: () => { menu.closePopup(win); settle(null); } };
+    // asap #241: a right press that closes this menu opens the next one where it landed.
+    menuReplay.replayClosingRightPress(menu, () => menuReplay.windowContents(win));
     // Caveat: on some platforms the close callback runs before the chosen item's click; the null waits
     // closeDelayMs for a click. A click later than that (a stalled main) is lost and reads as Escape.
     menu.popup({ window: win, callback: () => setTimeout(() => settle(null), closeDelayMs) });

@@ -43,7 +43,7 @@ function fakeMenu() {
   const popped = [];
   const Menu = {
     buildFromTemplate(template) {
-      const menu = { template, closed: 0, popup(options) { popped.push({ menu, options }); }, closePopup() { menu.closed += 1; } };
+      const menu = { template, closed: 0, armed: [], once(event) { menu.armed.push(event); }, popup(options) { popped.push({ menu, armed: [...menu.armed], options }); }, closePopup() { menu.closed += 1; } };
       return menu;
     },
   };
@@ -71,6 +71,14 @@ test("a popup answers the clicked id once, null on a close, and a second one clo
   assert.equal(popped[2].menu.closed, 1);
   popped[3].menu.template[0].click();
   assert.deepEqual(await second, { ok: true, chosen: "copy" });
+});
+
+test("the row menu arms the closing-press replay before it pops (asap #241)", async () => {
+  const { createMenuPopup } = await load();
+  const { Menu, popped } = fakeMenu();
+  const pop = createMenuPopup({ Menu, window: () => ({ isFocused: () => true, isDestroyed: () => false }), platform: "linux", closeDelayMs: 0 });
+  void pop({ items: [item("open")], held: null });
+  assert.deepEqual(popped[0].armed, ["menu-will-show", "menu-will-close"]);
 });
 
 test("a disabled item never answers, and nothing pops over an unfocused or missing window", async () => {

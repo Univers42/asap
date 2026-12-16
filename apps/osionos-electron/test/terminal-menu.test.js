@@ -36,11 +36,12 @@ test("the template shows main's labels, groups and keys, New Terminal on Ctrl+Sh
 test("createTerminalMenu answers Invalid for a bad wire and pops a valid one over the window", async () => {
   const { createTerminalMenu } = await load();
   const popped = [];
-  const Menu = { buildFromTemplate: (template) => ({ template, popup(options) { popped.push({ template, options }); }, closePopup() {} }) };
+  const Menu = { buildFromTemplate: (template) => { const armed = []; return { template, once: (event) => armed.push(event), popup(options) { popped.push({ template, armed: [...armed], options }); }, closePopup() {} }; } };
   const pop = createTerminalMenu({ Menu, window: () => ({ isFocused: () => true, isDestroyed: () => false }), platform: "linux", closeDelayMs: 0 });
   assert.deepEqual(await pop({ items: [{ id: "x", disabled: false }], held: null }), { error: "Invalid" });
   assert.equal(popped.length, 0);
   const answer = pop({ items: [item("selectAll")], held: null });
+  assert.deepEqual(popped[0].armed, ["menu-will-show", "menu-will-close"], "the closing-press replay is armed (asap #241)");
   popped[0].template[0].click();
   assert.deepEqual(await answer, { ok: true, chosen: T + "selectAll" });
 });
