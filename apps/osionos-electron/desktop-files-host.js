@@ -230,6 +230,7 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
     load, userDataDir, registry, systems, safeStorage, rootIds: () => roots.ids(),
     confirms: {
       confirmPrivate: (box) => askOver(dialog, live(), machinePrivateBox(box)),
+      confirmWritable: (file) => askOver(dialog, live(), writableBox(file)),
       tellCannotRepair: (box) => askOver(dialog, live(), machineCannotRepairBox(box)),
       confirmShow: (box) => askOver(dialog, live(), showBox(box)),
       confirmEdits: (box) => askOver(dialog, live(), machineEditsBox(box)),

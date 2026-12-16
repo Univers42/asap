@@ -10,7 +10,9 @@ the folder was made read-only. When the launcher closes, a menu row runs, Escape
 or a dialog closes, typing goes back into the file or the Explorer you were in, with the caret
 where it was. A tab follows its file after Cut and Paste. A link that points outside the folder
 says so in the Explorer and opens no tab. On a Mac, the first start makes its workspace in
-`~/ASAP`, so the system asks nothing about Documents until you open a folder there.
+`~/ASAP`, so the system asks nothing about Documents until you open a folder there. Make
+writable… also unlocks a file locked in Finder, and works on a read-only file of yours on a
+machine; Make private… narrows a setgid or sticky team folder on a machine and keeps those bits.
 
 These builds are **not code-signed** by Apple or Microsoft, so your system warns before the
 first launch. **Verify the file first, and bypass the warning only after the check passes:**

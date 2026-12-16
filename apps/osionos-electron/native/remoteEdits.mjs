@@ -8,6 +8,7 @@ import { GateRefusal } from "./hostFsLimits.mjs";
 import { createKeyedQueue, saveMode, sensitivePattern } from "./hostFsWrites.mjs";
 import { createDeleteEdits } from "./remoteDeleteEdits.mjs";
 import { createEntryEdits } from "./remoteEntryEdits.mjs";
+import { createWritableEdits } from "./remoteMakeWritable.mjs";
 import { cannotRepair, finishPrivate, preparePrivate, privateBox } from "./remotePrivate.mjs";
 import { makeFolder, saveFile } from "./remoteSave.mjs";
 import { chainRefusal, learnUid, readPrivateGroup, trustedClient, refused, renameRefusesTaken } from "./remoteTrust.mjs";
@@ -261,8 +262,9 @@ export function createMachineEdits(deps) {
 
   const entries = createEntryEdits({ granted, committed, sensitiveRefusal });
   const deletes = createDeleteEdits({ granted, committed, machineOf, inOneBox, confirmDelete: deps.confirmDelete });
+  const writables = createWritableEdits({ granted, commit, inTurn, inOneBox, machineOf, confirmWritable: deps.confirmWritable ?? (async () => false) });
   return {
-    allowEdits, makePrivate, makeReadOnly, grantRefusal, write, mkdir, ...entries, ...deletes, forget: trust.forget,
+    allowEdits, makePrivate, makeReadOnly, grantRefusal, write, mkdir, ...entries, ...deletes, ...writables, forget: trust.forget,
     linked, probed, reading, granted, machineOf, sensitiveRefusal,
   };
 }

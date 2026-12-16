@@ -254,7 +254,7 @@ export function createFsSessions({
   async function call(id, frameKey, request) {
     const session = sessionOf(id, frameKey);
     if (typeof request.root === "string" && !inScope(session, request.root)) return { error: "NotFound" };
-    if (Object.hasOwn(modes, request.op)) return modes[request.op](session, request);
+    if (Object.hasOwn(modes, request.op) && !remote?.ownsModeOp?.(request)) return modes[request.op](session, request);
     const routed = remote ? await remote.route(session, request) : null;
     if (routed) return routed;
     if (request.op === "chooseRoot") return choose();

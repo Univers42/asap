@@ -46,7 +46,7 @@ function fakeRegistry(links) {
 // `remove` answer the machine's Allow edits, sensitive-file and delete boxes (`remove` may be a
 // function of the box, for a test that changes the tree while the box is open); each box asked lands in `boxes`.
 // `host` is the host actions' deps (ADR 0109); `chooseSave` is Download a copy's save dialog (BF45).
-async function setup(t, { confirm = true, limits, link: given, clock = createFakeClock(), edits = true, sensitive = true, remove = true, host = null, chooseSave = null } = {}) {
+async function setup(t, { confirm = true, limits, link: given, clock = createFakeClock(), edits = true, sensitive = true, remove = true, writable = true, host = null, chooseSave = null } = {}) {
   const { createFsApi } = await import(pathToFileURL(path.join(native, "hostFsApi.mjs")).href);
   const { createFsSessions } = await import(pathToFileURL(path.join(native, "hostFsSessions.mjs")).href);
   const { createMachineFs } = await import(pathToFileURL(path.join(native, "hostFsMachines.mjs")).href);
@@ -78,6 +78,7 @@ async function setup(t, { confirm = true, limits, link: given, clock = createFak
     confirmEdits: async (box) => { boxes.push({ kind: "edits", ...box }); return edits; },
     confirmSensitive: async (box) => { boxes.push({ kind: "sensitive", ...box }); return sensitive; },
     confirmDelete: async (box) => { boxes.push({ kind: "delete", ...box }); return typeof remove === "function" ? remove(box) : remove; },
+    confirmWritable: async (box) => { boxes.push({ kind: "writable", ...box }); return typeof writable === "function" ? writable(box) : writable; },
   });
   const sessions = createFsSessions({ roots, chooseFolder: async () => null, isFocused: () => true, isLive: () => true, machines, host, chooseSave });
   const api = createFsApi({ sessions, frameOf: () => FRAME, log: () => {} });
