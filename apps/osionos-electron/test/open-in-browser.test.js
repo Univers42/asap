@@ -130,6 +130,8 @@ describe("Open in Browser's box and main's dep", () => {
     const calls = [];
     const shell = { openExternal: async (url) => { calls.push(url); } };
     await hostActionsFor({ clipboard: {}, shell }).openInBrowser("/tmp/a b/#x.html");
-    assert.deepEqual(calls, ["file:///tmp/a%20b/%23x.html"]);
+    // Windows resolves a rootless-drive path against the current drive: file:///D:/tmp/...
+    assert.equal(calls.length, 1);
+    assert.match(calls[0], /^file:\/\/\/(?:[A-Za-z]:\/)?tmp\/a%20b\/%23x\.html$/u);
   });
 });

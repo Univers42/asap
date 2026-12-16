@@ -342,9 +342,11 @@ INSERT INTO osionos_account_data_map_seed VALUES
 ('osionos_member_attributes', 'set_by', 'author', 'anonymise', NULL, NULL, NULL, NULL, NULL),
 -- an app shared into a workspace is the sharer's own private app, so the request goes with the
 -- person (and with it the workspace's approval of it); the admin who decided is tombstoned and
--- the decision stands for as long as the app does (asap#281).
+-- the decision stands for as long as the app does (asap#281). scope_id is the person when the
+-- row is about their own space: those rows go with them.
 ('osionos_app_approvals', 'requested_by', 'member', 'delete', '{scope_kind,scope_id,app_id,state,created_at}', NULL, NULL, NULL, NULL),
 ('osionos_app_approvals', 'decided_by', 'author', 'anonymise', NULL, NULL, NULL, NULL, NULL),
+('osionos_app_approvals', 'scope_id', 'owner', 'delete', NULL, NULL, NULL, NULL, NULL),
 ('osionos_pages', 'owner_id', 'owner', 'transfer', '{id,workspace_id,title,visibility,content,properties,created_at,updated_at}', NULL, NULL, 'workspace_id', NULL),
 ('osionos_pages', 'collaborators', 'peer', 'scrub_jsonb', NULL, NULL, NULL, 'workspace_id', NULL),
 ('osionos_page_comments', 'author_id', 'author', 'anonymise', '{id,page_id,content,created_at}', NULL, NULL, NULL, NULL),

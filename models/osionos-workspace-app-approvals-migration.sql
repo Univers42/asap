@@ -28,9 +28,10 @@
 --   service_role  everything (the bridge)
 --   anyone else   nothing; osionos-service-role-only-migration.sql repeats the revoke last
 --
--- Caveat: scope_id is a workspace id or a user id depending on scope_kind, so it has no
--- foreign key. A deleted workspace leaves its rows behind; nobody can reach them (every route
--- checks membership first) but they are not removed until the app itself is.
+-- scope_id is a workspace id or a user id depending on scope_kind, so it has no foreign key
+-- of its own; workspace_id is generated from it and carries the key for workspace rows. A
+-- user's own rows (none are written today: adding an app to your own space needs no row) go
+-- with the account, through the erasure registry.
 --
 -- One transaction: this database's default privileges give anon/authenticated
 -- SELECT/INSERT/UPDATE/DELETE on every new public table, so a half-applied file would leave
@@ -50,6 +51,11 @@ CREATE TABLE IF NOT EXISTS public.osionos_app_approvals (
   approved_address_digest TEXT        CHECK (approved_address_digest ~ '^[0-9a-f]{64}$'),
   created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
   decided_at              TIMESTAMPTZ,
+  -- scope_id names a workspace or a user, so it cannot carry a foreign key itself. This column
+  -- is the workspace when there is one: a deleted workspace takes its decisions with it, and a
+  -- row for a workspace that does not exist is refused (23503).
+  workspace_id            UUID        GENERATED ALWAYS AS (CASE WHEN scope_kind = 'workspace' THEN scope_id END) STORED
+                                      REFERENCES public.osionos_workspaces(id) ON DELETE CASCADE,
   PRIMARY KEY (scope_kind, scope_id, app_id),
   CONSTRAINT osionos_app_approvals_decided
     CHECK ((state = 'pending') = (decided_by IS NULL) AND (state = 'pending') = (decided_at IS NULL)),

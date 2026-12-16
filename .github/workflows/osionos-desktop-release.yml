@@ -63,6 +63,12 @@ jobs:
         run: |
           git config --global --add url."https://github.com/".insteadOf "git@github.com:"
           git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/"
+          # A depth-1 fetch right after `submodule update` races the repack that update's own fetch
+          # leaves running in the background: the repack rewrites the shallow file and the fetch dies
+          # with "shallow file has changed since we read it" (7 of 8 replays on a runner, 0 of 8 with
+          # these two, run 49866787723). A runner's clone is thrown away, so nothing needs repacking.
+          git config --global maintenance.auto false
+          git config --global gc.auto 0
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -158,6 +164,12 @@ jobs:
           set -euo pipefail
           # .gitmodules names grobase over ssh, which this runner has no key for; the repo is public.
           git config --global url."https://github.com/".insteadOf "git@github.com:"
+          # A depth-1 fetch right after `submodule update` races the repack that update's own fetch
+          # leaves running in the background: the repack rewrites the shallow file and the fetch dies
+          # with "shallow file has changed since we read it" (7 of 8 replays on a runner, 0 of 8 with
+          # these two, run 49866787723). A runner's clone is thrown away, so nothing needs repacking.
+          git config --global maintenance.auto false
+          git config --global gc.auto 0
           git submodule update --init --depth 1 apps/grobase
           git -C apps/grobase fetch --depth 1 origin "$GROBASE_REF"
           git -C apps/grobase checkout -q --detach FETCH_HEAD
