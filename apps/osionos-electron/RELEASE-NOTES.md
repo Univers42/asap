@@ -28,7 +28,9 @@ The Second Brain (the graph of your pages and the links between them) and the wh
 drawn by the app itself: nothing else has to run, and neither loads until you open it. A board is
 a file in the workspace folder, under `.whiteboards`, and both views wear the app's theme and
 palette. A shape keeps the colour it was drawn with, so one drawn on the light paper stays dark
-on the dark one. Closing a board gives its page memory back. About 4 event listeners and a few
+on the dark one. An open Second Brain follows your pages: about 2.5 s after you stop editing, or
+after another program writes a page into the folder, it reads the pages and links again, and it
+redraws only when a page or a link was added, removed or renamed. Closing a board gives its page memory back. About 4 event listeners and a few
 KiB per open remain (Univers42/hydrawn#36). After its first use a closed Second Brain keeps about
 50 MiB and a closed whiteboard about 35 MiB (Univers42/asap#290). With 20 000 pages the app uses
 about 740 MiB before any board opens; the first large board you open adds about 60 MiB, and later
