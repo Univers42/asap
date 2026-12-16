@@ -44,13 +44,16 @@ async function parkOnce(ctx, frame, other) {
   const before = await dockState(ctx);
   await show(ctx, other);
   await sleep(PARK_AFTER_MS + 1000);
-  const alive = await until(async () => tsAlive(frame), (n) => n === 0, 5000);
-  say("wb47-hidden-31-s-parks", alive === 0, `${alive} TS workers alive in ${BROKEN_TS}'s frame after 31 s hidden`);
-  say("wb46-parked-frame-has-no-ts-worker", alive === 0, `CDP: ${tsAlive(frame)} ts.worker targets alive of ${tsStarts(frame)} started`);
-  const at = await dockState(ctx);
+  // WB74 stops the TS worker 2 s after its check, so a stopped worker no longer says the frame
+  // parked: the park's own mark is the kept problem turning stale, waited on as long as the
+  // worker's stop was before WB74.
+  const at = await until(() => dockState(ctx), (s) => s?.stale, 5000);
+  const alive = tsAlive(frame);
+  say("wb47-hidden-31-s-parks", Boolean(at?.stale) && alive === 0, `${BROKEN_TS}'s problem ${at?.stale ? "marked" : "not marked"} not re-checked, ${alive} TS workers alive in its frame after 31 s hidden`);
+  say("wb46-parked-frame-has-no-ts-worker", alive === 0, `CDP: ${alive} ts.worker targets alive of ${tsStarts(frame)} started`);
   await sleep(3000);
   const later = await dockState(ctx);
-  say("wb48-parked-problem-kept-and-stale", before.one && !before.stale && at.one && at.stale && later.one && later.stale, `before ${JSON.stringify(before)}, at park ${JSON.stringify(at)}, 3 s later ${JSON.stringify(later)}`);
+  say("wb48-parked-problem-kept-and-stale", before?.one && !before.stale && at?.one && at.stale && later?.one && later.stale, `before ${JSON.stringify(before)}, at park ${JSON.stringify(at)}, 3 s later ${JSON.stringify(later)}`);
   await show(ctx, BROKEN_TS);
   const fresh = await until(() => dockState(ctx), (s) => s?.one && !s.stale, 15_000);
   say("wb48-shown-again-is-checked-fresh", Boolean(fresh?.one && !fresh.stale), `${JSON.stringify(fresh)}, TS workers alive ${tsAlive(frame)}`);
