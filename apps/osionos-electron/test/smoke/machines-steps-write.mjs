@@ -32,7 +32,8 @@ async function menuOnRow(ctx) {
   const menu = opened?.menu;
   say("row-menu-opens-at-the-pointer", Boolean(opened?.atPointer && opened.inside), opened ? `menu at ${Math.round(menu.left)},${Math.round(menu.top)} ${Math.round(menu.width)}x${Math.round(menu.height)} in ${menu.w}x${menu.h}, at pointer ${opened.atPointer}, inside ${opened.inside}` : "no menu after a right-click");
   const open = ["Rename", "Delete"].every((label) => itemOf(menu, label) && !itemOf(menu, label).disabled);
-  say("row-menu-offers-writes-on-arrival", open && !menu?.reason && Boolean(itemOf(menu, "Make read-only")) && !itemOf(menu, "Allow edits…"), `items ${menuText(menu)}, reason ${JSON.stringify(menu?.reason)}`);
+  // Asap #238: the folder's Make read-only is on its header and area only, never on a row.
+  say("row-menu-offers-writes-on-arrival", open && !menu?.reason && !itemOf(menu, "Make read-only") && !itemOf(menu, "Allow edits…"), `items ${menuText(menu)}, reason ${JSON.stringify(menu?.reason)}`);
   await p.shot("menu-on-machine-row");
   await closeMenu(ctx, tree);
   return Boolean(menu);

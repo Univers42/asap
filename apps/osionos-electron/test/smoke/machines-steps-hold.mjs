@@ -1,5 +1,6 @@
-// Edits switch steps of the machines smoke (MW38–MW40, MW37), and holdAndLift for the files smoke. On R's folder: Make read-only holds
-// every write with no box and the menu then says why and offers Allow edits…, which lifts the hold
+// Edits switch steps of the machines smoke (MW38–MW40, MW37), and holdAndLift for the files smoke. On R's folder: Make read-only,
+// from the folder's header (a row never offers the whole folder's switch, asap #238), holds every write with no box and a
+// row's menu then says why and offers Allow edits…, which lifts the hold
 // through main's box. On V, whose key is browse-only (internal-sftp -R): its folder is shown
 // read-only with the server's why on the roots wire and the same held menu.
 // Caveat: the roots wire is read by replaying the frame's own last "roots" request (its session
@@ -15,7 +16,9 @@ import { chooseItem, closeMenu, itemOf, openMenu } from "./machines-tree.mjs";
 
 const HELD = "This folder is read-only. Choose Allow edits… to turn edits back on.";
 const isHeld = (menu) => Boolean(menu && ["Rename", "Delete"].every((label) => itemOf(menu, label)?.disabled) && menu.reason === HELD && itemOf(menu, "Allow edits…") && !itemOf(menu, "Make read-only"));
-const isOpen = (menu) => Boolean(menu && ["Rename", "Delete"].every((label) => itemOf(menu, label) && !itemOf(menu, label).disabled) && !menu.reason && itemOf(menu, "Make read-only"));
+const isOpen = (menu) => Boolean(menu && ["Rename", "Delete"].every((label) => itemOf(menu, label) && !itemOf(menu, label).disabled) && !menu.reason && !itemOf(menu, "Allow edits…"));
+// The folder's header in its frame: its menu is the folder's own, as the empty area's is.
+const HEADER = `document.querySelector("button[aria-controls][aria-expanded]")`;
 
 // The row's menu, reopened until `wanted` holds of it; closed again before it answers.
 async function menuUntil(ctx, frame, iframe, name, wanted) {
@@ -29,11 +32,11 @@ async function menuUntil(ctx, frame, iframe, name, wanted) {
   return menu;
 }
 
-// MW38: no box, and the menu holds every write with the read-only reason. `at` names the tree
-// ({ frame, iframe }), the row whose menu is used, and the prefix of the checks' names.
+// MW38: no box, and a row's menu holds every write with the read-only reason. `at` names the tree
+// ({ frame, iframe }), the row whose menu is read, and the prefix of the checks' names.
 async function makeReadOnly(ctx, at) {
   const { p, box, say } = ctx;
-  await openMenu(ctx, at.frame, at.iframe, rowOf(at.row));
+  await openMenu(ctx, at.frame, at.iframe, HEADER);
   box.settle();
   const chosen = await chooseItem(ctx, at.frame, at.iframe, "Make read-only");
   const menu = await menuUntil(ctx, at.frame, at.iframe, at.row, isHeld);

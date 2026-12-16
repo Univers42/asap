@@ -55,14 +55,14 @@ async function treeOfThisComputer(ctx) {
   return tree;
 }
 
-// MW35: the granted folder offers every write on arrival, and the switch reads Make read-only.
+// MW35: the granted folder offers every write on arrival; a row has no folder switch (asap #238).
 async function editsOnArrival(ctx) {
   const { say, tree } = ctx;
   const opened = await openMenu(ctx, tree, IFRAME, rowOf(DISK.renameMenu));
   const menu = opened?.menu;
   say("this-computer-menu-at-the-pointer", Boolean(opened?.atPointer && opened.inside), opened ? `menu at ${Math.round(menu.left)},${Math.round(menu.top)} ${Math.round(menu.width)}x${Math.round(menu.height)} in ${menu.w}x${menu.h} for a press at ${opened.press.x},${opened.press.y}, at pointer ${opened.atPointer}, inside ${opened.inside}` : "no menu after a right-click");
   const open = ["Rename", "Delete"].every((label) => itemOf(menu, label) && !itemOf(menu, label).disabled);
-  say("this-computer-menu-offers-writes-on-arrival", open && !menu?.reason && Boolean(itemOf(menu, "Make read-only")) && !itemOf(menu, "Allow edits…"), `items ${menuText(menu)}, reason ${JSON.stringify(menu?.reason)}`);
+  say("this-computer-menu-offers-writes-on-arrival", open && !menu?.reason && !itemOf(menu, "Make read-only") && !itemOf(menu, "Allow edits…"), `items ${menuText(menu)}, reason ${JSON.stringify(menu?.reason)}`);
   if (opened) await closeMenu(ctx, tree);
   return Boolean(opened);
 }
