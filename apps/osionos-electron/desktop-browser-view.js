@@ -6,6 +6,7 @@
 const { isBrowsableUrl } = require("./desktop-browser-url");
 const { sameToken } = require("./desktop-browser-preview");
 const { historyUrl } = require("./desktop-browsing-history");
+const { isRetryable } = require("./desktop-browser-retry");
 
 // about:srcdoc and data: frames have no origin of their own to reach the owner's network with,
 // and BM1 still filters each request such a frame makes.
@@ -156,7 +157,8 @@ function trackState(wc, { report, onCrash, history = null }) {
   wc.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
     if (!isMainFrame || code === ABORTED || code === BLOCKED_BY_CLIENT) return;
     // The page the tab showed before is gone, so its title must not label the failure.
-    report({ title: "", problem: { kind: isCertificateError(code) ? "certificate" : "failed", detail: String(description) } });
+    const detail = String(description);
+    report({ title: "", problem: isCertificateError(code) ? { kind: "certificate", detail } : { kind: "failed", detail, code, retryable: isRetryable(wc, code) } });
   });
   wc.on("render-process-gone", (_event, details) => {
     report({ problem: { kind: "crashed", detail: String(details && details.reason) } });

@@ -6,6 +6,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { openPartition, PARTITION } = require("../desktop-browser-partition");
 const { createOwnNetwork } = require("../desktop-browser-network");
+const { isRetryable } = require("../desktop-browser-retry");
 const { fakeSession } = require("./support/fake-browser");
 
 // This machine sits on 203.0.113.0/24, a range no private-address rule knows.
@@ -131,6 +132,18 @@ describe("the main-frame refusal (BM1)", () => {
     if (host === "broken.example") throw new Error("ENOTFOUND");
     return { endpoints: (dns[host] || []).map((address) => ({ address })) };
   };
+
+  it("WR-10: the filter remembers each top-frame request's method for the retry judge", async () => {
+    const { ses } = await open({ resolveHost });
+    const webContents = { id: 9 };
+    await decide(ses, { url: "https://example.com/pay", resourceType: "mainFrame", method: "POST", webContents });
+    assert.equal(isRetryable(webContents, -101), false);
+    await decide(ses, { url: "https://example.com/", resourceType: "mainFrame", method: "GET", webContents });
+    assert.equal(isRetryable(webContents, -101), true);
+    await decide(ses, { url: "https://example.com/api", resourceType: "xhr", method: "POST", webContents, frame: frame("https://example.com/") });
+    assert.equal(isRetryable(webContents, -101), true, "a subresource does not change the page's method");
+    assert.equal(isRetryable({ id: 10 }, -101), false, "a view no request was seen for is never asked again");
+  });
 
   it("reports a cancelled main frame as a blocked private address", async () => {
     const problems = [];

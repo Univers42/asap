@@ -8,7 +8,7 @@ const os = require("node:os");
 const { openPartition, PARTITION } = require("./desktop-browser-partition");
 const { createOwnNetwork } = require("./desktop-browser-network");
 const { guardView } = require("./desktop-browser-view");
-const { isTabId, liveContents, newTab, stateOf } = require("./desktop-browser-tab-state");
+const { isTabId, liveContents, newTab, noteRetired, stateOf } = require("./desktop-browser-tab-state");
 const { viewBounds } = require("./desktop-view-bounds");
 const { createPreviewRegistry } = require("./desktop-browser-preview");
 const { previewServers } = require("./desktop-browser-preview-serve");
@@ -20,8 +20,10 @@ const { createPreviewMenu } = require("./desktop-preview-menu");
 // loses its scroll and anything typed (the app shows its "Load <host>" placeholder, BD14).
 const MAX_LIVE = 3;
 // Caveat (WM3): a view hidden this long is closed with the same loss; a page the owner left
-// playing audio in the background stops too.
+// playing audio in the background stops too. An app's view keeps 5 minutes (ADR 0119 AO27); a web
+// tab's is kept 30 (WR-6): at 5 an article's place or a half-filled form was gone after ordinary work.
 const IDLE_MS = 5 * 60 * 1000;
+const WEB_IDLE_MS = 30 * 60 * 1000;
 // Caveat: below this a page is unreadable, so a panel squeezed smaller hides the view instead.
 const MIN_SIZE = { width: 200, height: 120 };
 const OFF = { ok: false, reason: "off" };
@@ -111,20 +113,15 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     return partition;
   };
 
-  const stopIdle = (tab) => {
-    if (tab.idle) timers.clearTimeout(tab.idle);
-    tab.idle = null;
-  };
-  const startIdle = (tab) => {
-    stopIdle(tab);
-    tab.idle = timers.setTimeout(() => retire(tab), IDLE_MS);
-  };
+  const stopIdle = (tab) => { if (tab.idle) timers.clearTimeout(tab.idle); tab.idle = null; };
+  const startIdle = (tab) => { stopIdle(tab); tab.idle = timers.setTimeout(() => retire(tab, { why: "idle" }), tab.lane === webLane ? WEB_IDLE_MS : IDLE_MS); };
 
   // The view goes; the tab stays, so the app can show its placeholder and open it again.
-  function retire(tab, { quiet = false } = {}) {
+  function retire(tab, { quiet = false, why = null } = {}) {
     stopIdle(tab);
     const view = tab.view;
     if (!view) return;
+    noteRetired(tab, why);
     tab.view = null;
     tab.shown = tab.paused = false;
     const w = win();
@@ -149,7 +146,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     const live = [...tabs.values()].filter((tab) => tab !== except && tab.view);
     if (live.length < MAX_LIVE) return;
     live.sort((a, b) => a.lastShown - b.lastShown);
-    retire(live[0]);
+    retire(live[0], { why: "room" });
   }
 
   function build(tab, w, ses) {
@@ -297,4 +294,4 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   return { open, search, openPreview, refreshPreview, mintPreview: previews.mint, reservePreview: previews.reserve, mintPreviewSource: previews.mintSource, machineSaved: live.saved, place, act, close, ownsContents, lanes };
 }
 
-module.exports = { createBrowserTabs, OFF, MAX_LIVE, IDLE_MS };
+module.exports = { createBrowserTabs, OFF, MAX_LIVE, IDLE_MS, WEB_IDLE_MS };

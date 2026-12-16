@@ -4,6 +4,7 @@
 
 const { applyProxyBypass } = require("./desktop-proxy");
 const { PREVIEW_SCHEME, FONT_SCHEME, sameToken, fontUrlOf, previewUrlOf } = require("./desktop-browser-preview");
+const { noteMainFrameRequest } = require("./desktop-browser-retry");
 
 const PARTITION = "persist:osionos-browser";
 const NETWORK_SCHEMES = new Set(["http:", "https:", "ws:", "wss:"]);
@@ -124,6 +125,7 @@ async function openPartition({ session, network, onReport, preview = null, name 
   const cancels = filters ? filters.cancels : privateRequestFilter(network, onReport);
   // An unexpected throw cancels: both filters fail closed.
   ses.webRequest.onBeforeRequest((details, callback) => {
+    noteMainFrameRequest(details);
     const url = String(details.url);
     if (url.startsWith(`${PREVIEW_SCHEME}:`) || url.startsWith(`${FONT_SCHEME}:`)) {
       let decision = { cancel: true };
