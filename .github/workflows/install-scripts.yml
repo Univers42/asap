@@ -77,7 +77,15 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: |
+          $marker = '%USERPROFILE%\asap-ci-marker'
+          Set-ItemProperty 'HKCU:\Environment' -Name Path -Value $marker -Type ExpandString
           Get-Content -Raw install.ps1 | Invoke-Expression
-          $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -like 'osionos*' }
-          $entry | Format-List DisplayName, DisplayVersion, InstallLocation
-          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\osionos\osionos.exe")) { throw 'osionos.exe is not in the per-user Programs folder' }
+          # A second run is an update over an existing install: the PATH entry must not double.
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          $dir = "$env:LOCALAPPDATA\Programs\osionos"
+          $found = (Get-Command osionos).Source
+          if ($found -ne "$dir\osionos.exe") { throw "osionos resolves to '$found', not $dir" }
+          $userPath = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          "user PATH: $userPath ($((Get-Item 'HKCU:\Environment').GetValueKind('Path')))"
+          if ($userPath -ne "$marker;$dir") { throw 'the user PATH is not the entry that was there plus the app folder, once' }
+          if ((Get-Item 'HKCU:\Environment').GetValueKind('Path') -ne 'ExpandString') { throw 'the user PATH no longer expands %NAMES%' }

@@ -14,6 +14,9 @@
 # Caveat: "newest" comes from the repository's release feed, which holds its 10 latest
 # releases. If 10 releases of other products follow the last asap-local one, no version is
 # found: set $env:ASAP_VERSION.
+# It also adds the app's folder to your user PATH, so `osionos` starts it from a terminal.
+# Uninstalling the app leaves that PATH entry behind.
+#
 # Caveat: a file PowerShell downloads carries no "from the internet" mark, so SmartScreen does
 # not ask before the unsigned installer runs. The SHA-256 check is the only gate here.
 
@@ -71,5 +74,25 @@
     if (-not $installed) {
         throw "The installer finished, but Windows does not list osionos $version as installed."
     }
-    Write-Host "ASAP Local $version is installed. Start it from the Start menu: osionos"
+
+    # The setup puts nothing on the PATH, so a terminal would not find the osionos command.
+    $dir = Split-Path (@($installed)[0].UninstallString -replace '^"([^"]+)".*$', '$1')
+    if (-not (Test-Path (Join-Path $dir 'osionos.exe'))) {
+        Write-Host "ASAP Local $version is installed. Start it from the Start menu: osionos"
+        return
+    }
+    # WHY the raw registry value: [Environment]::GetEnvironmentVariable expands the %NAMES% in
+    # the user PATH, and writing that back would freeze them (a %NVM_HOME% entry stops following
+    # its variable).
+    $userPath = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+    if (($userPath -split ';') -notcontains $dir) {
+        $newPath = (@($userPath.TrimEnd(';'), $dir) | Where-Object { $_ }) -join ';'
+        Set-ItemProperty 'HKCU:\Environment' -Name Path -Value $newPath -Type ExpandString
+        # WHY: clearing a variable that does not exist changes nothing, but it makes .NET
+        # broadcast "the environment changed"; without that, terminals opened from the Start
+        # menu keep the old PATH until the next sign-in.
+        [Environment]::SetEnvironmentVariable('ASAP_INSTALL_PATH_REFRESH', $null, 'User')
+    }
+    if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$($env:Path.TrimEnd(';'));$dir" }
+    Write-Host "ASAP Local $version is installed. Start it from the Start menu, or type: osionos"
 }
