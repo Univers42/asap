@@ -46,7 +46,8 @@ network, a port on this computer) or drop a link on it, and its tile says whethe
 answers from here. An app opens in a tab of its own with its own logins, and one opened in the
 background keeps running until you show it. An app can also give a widget, a small page of its
 own shown as a tile; only a public https page is shown that way, and anything else is a card
-with **Open as app**. A widget, and a page embedded in one of your pages, is someone else's
+with **Open as app**. Type `/app widget` on a page to show the widget of one of your own apps
+there; the page keeps a reference to the app, never its address. A widget, and a page embedded in one of your pages, is someone else's
 page: it cannot reach this computer or your network, open a window on them, or ask anything of
 the app itself. An embed that points at an address on your own network is shown as a card with
 its link instead of inside the page.

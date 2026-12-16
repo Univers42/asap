@@ -181,3 +181,31 @@ Not here:
 
 - A picture, a video or a sound that the page itself loads from a private address outside an embed or a link card: an image block, a cover, a file cell's thumbnail, the kit's media block. The request is a plain GET from the top frame and no frame filter sees it. Filed as asap#295; it needs its own ruling.
 - `nas.lan`, `router.home`, `x.corp` and a public name that resolves private read as public where the page decides; for a named frame the guard still judges the resolved address of every request.
+
+## As built: S5d, a page shows the widget of one of your own apps (2026-12-16)
+
+Why: the plan gave widgets two homes, a tile on the Apps desktop and a block in a page. A page is not the desktop: anyone who can edit it writes its blocks, it can be shared or published, and it is read by people who never approved the app. The first plan (draw the widget for any app in the reader's catalogue) was blocked for that reason: being listed is not being approved, and a "live" page includes a shared one. Ruling AO97 to AO108.
+
+What changed:
+
+- `/app widget` makes an embed block whose content is a reference, `osionos-app:<id>` (a canonical lowercase UUID) or the bare scheme while nothing is picked. No address is stored in the page (AO98). The block writes no preview snapshot, and a client that predates it shows the reference as text (AO104).
+- A frame is drawn only when both hold on the reader's side: the app is the reader's own (`isOwnApp`: a published row or one that names another owner never is, whatever it says about itself; the same rule now feeds the Apps desktop's widgets) and the page is the reader's own and private (`isOwnPrivatePage`: a page that does not say is not) (AO97, AO99). Everything else is a card that reads "Not approved here" and asks for nothing.
+- The picker lists the reader's own widgets only (AO107). The card has no link, no button and no health check: a block someone else placed starts nothing (AO101).
+- A page's widgets wait in a line of their own, two at a time, apart from the desktop's (AO100). Every block shares one reading of the app list (AO102).
+- The code that draws a widget is a lazy chunk handed in by the signed-in shell through a context. The published-page view never provides it, so that page loads neither the chunk nor the app list (AO103).
+- Readers of the block's content keep the reference or refuse it with no request: turn-into offers nothing, a pasted reference is plain text, the app's one preview resolver refuses a non-http(s) address before any request, a page file keeps the block exactly, and so does the bridge's markdown engine (AO105, AO106). The bridge already strips `custom: true` from a row that is not custom (`tests/bridge/bridge-custom-app.test.mjs`, "never turns a plain app custom", AO108).
+
+Measured (app at osionos `fecd514d4`, Chromium, the functional and bridge-stub projects):
+
+- Own app on the reader's own private page: exactly 1 frame, named `osio-widget`, with the widget tile's sandbox and referrer policy and no `allow`; 1 request to the widget's host; 0 links or buttons in the card.
+- A published app, an unknown id, a custom row naming another owner and a custom row marked public: 4 cards, 0 requests to any widget host.
+- A shared page and a page with no visibility: 0 requests to a widget host and 0 reads of the app list.
+- 20 blocks on one page: 1 read of the app list, 2 frames loading at once.
+- A published page with three such blocks, one carrying a forged preview: 3 cards, 0 frames, 0 requests to `/api/marketplace/`, 0 requests for the widget code or the forged host.
+- Text on the card, the picker and both tile states is at least 4.5:1 after a live switch to every shipped theme (at least 9 texts measured per theme). Caveat: the ground is the stack of background colours under the text; a background picture or a backdrop blur is not in the number.
+
+Gives up:
+
+- A widget in a shared or published page, and a widget of an installed public app or a workspace-approved one. Each needs an approval record the reader's side can check (S4, S6) and its own ruling; until then such a block is a card for everyone but its author, and for its author too once the page is shared.
+- Markdown export of the block is words, with no link and no address. The `.omd` page file is the lossless form.
+- The app list is read when a block mounts: a widget switched on afterwards shows once the page is opened again. Blocks that mount later (another page) re-read the list once in the background, one request for all of them.
