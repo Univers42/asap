@@ -21,6 +21,7 @@ await build({
       'export { splitFrontMatter, joinFrontMatter } from "@/features/page-file/model/frontMatter";',
       'export { sanitizeLinkBlockFields } from "@/entities/block/model/linkBlocks";',
       'export { rendersTheSame } from "@/features/page-file/model/bodyFidelity";',
+      'export { normalizeAppAddress, customAppWrite, appAddressChanged } from "../scripts/bridge-custom-app-rules.mjs";',
     ].join("\n"),
     resolveDir: appSrc, loader: "ts",
   },

@@ -127,7 +127,13 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
   const integrations = piecesHost && createIntegrations({ file: path.join(userDataDir, "files-edition", "integrations.json"), files: sealedFiles(safeStorage), host: piecesHost, confirm: confirmConnect });
   const composioApi = composio && (await load("composio.mjs")).createComposio({ file: path.join(userDataDir, "files-edition", "composio.json"), files: sealedFiles(safeStorage), ...composio });
   return {
-    localApi: createLocalApi({ session, registry, databases, serve, ai: { provider, guessCounter: createDayCounter({ file: path.join(userDataDir, "files-edition", "ai-guess-day.json") }) }, integrations, composio: composioApi, systems, machines, platform, viewsFile: path.join(userDataDir, "files-edition", "live-views.json"), whenReady: () => ready }),
+    localApi: createLocalApi({ session, registry, databases, serve, ai: { provider, guessCounter: createDayCounter({ file: path.join(userDataDir, "files-edition", "ai-guess-day.json") }) }, integrations, composio: composioApi, systems, machines, platform,
+      appsFiles: {
+        file: path.join(userDataDir, "files-edition", "apps.json"),
+        installedFile: path.join(userDataDir, "files-edition", "installed-apps.json"),
+      },
+      rules: codec,
+      viewsFile: path.join(userDataDir, "files-edition", "live-views.json"), whenReady: () => ready }),
     databases,
     machines,
     systems,
