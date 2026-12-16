@@ -5,8 +5,8 @@
 // elsewhere. The header menu and Monaco's Paste are the page's and the editor's own menus.
 // Caveat: a native menu is "a new visible X window at least 60 px tall" (machines-boxes.mjs), so a
 // box opened at the same moment would be taken for the menu; its items are not read, only its place.
-// The second right-click's outcome is recorded as INFO: GTK closes its menu on that press and does
-// not hand it to the page (measured 2026-12-15), which is the platform's rule, not ours.
+// A second right-click while a menu is up must open exactly one menu there: GTK only closes the first
+// and hands the page a lone release (measured 2026-12-16), which main replays as a press (asap #241).
 import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cdp, pageTarget, sleep } from "./smoke-cdp.mjs";
@@ -93,7 +93,7 @@ async function secondRightClick(ctx) {
   const fresh = [...visibleWindows()].filter((w) => !known.has(w) && tall(w)).map(geometryOf);
   const firstUp = visibleWindows().has(first.id);
   info("row-menu-second-right-click", `first menu ${firstUp ? "still up" : "closed"}, new menus ${JSON.stringify(fresh)} for the press at ${JSON.stringify(at)}`);
-  say("row-menu-second-right-click-leaves-one", !firstUp && fresh.length <= 1, `first ${firstUp ? "up" : "closed"}, ${fresh.length} new`);
+  say("row-menu-second-right-click-opens-one-there", !firstUp && fresh.length === 1 && byPointer(fresh[0], at), `first ${firstUp ? "up" : "closed"}, ${fresh.length} new`);
   for (const id of visibleWindows()) if (!known.has(id) && tall(id)) xdotool("key", "Escape");
 }
 
