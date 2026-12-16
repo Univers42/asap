@@ -122,6 +122,37 @@ export async function countAndReveal(ctx) {
   say("wb-problems-fix-clears-the-count", cleared === true, `after the fixed text on disk: ${await p.evaluate(`[...document.querySelectorAll('button[aria-label$=" problems"]')].map((b) => b.getAttribute("aria-label"))`)}`);
 }
 
+async function parkedPanes({ p, info }, panes) {
+  const selector = 'iframe[title^="File on "]';
+  const elements = await p.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((el) => {
+    const { width, height } = el.getBoundingClientRect();
+    const visible = el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    return { src: el.src, visible, width, height };
+  })`);
+  const shared = new Set(elements.map((el) => el.src)).size < elements.length;
+  if (shared) {
+    // Local tabs share a src and DevTools target order need not match DOM order.
+    const { root } = (await p.send("DOM.getDocument")).result;
+    const { nodeIds } = (await p.send("DOM.querySelectorAll", { nodeId: root.nodeId, selector })).result;
+    await Promise.all(elements.map(async (el, i) => {
+      const { node } = (await p.send("DOM.describeNode", { nodeId: nodeIds[i] })).result;
+      el.frameId = node.frameId;
+    }));
+  }
+  const shown = [];
+  const parked = [];
+  for (const frame of panes) {
+    const el = elements.find((item) => item.src === frame.url && (!shared || item.frameId === frame.id));
+    if (!el) continue;
+    // WB74 can dispose the shown TS worker while Monaco still needs its editor worker.
+    if (el.visible && el.width > 0 && el.height > 0) shown.push(frame);
+    else if (startedIn(frame, TS_WORKER) > 0 && aliveIn(frame, TS_WORKER) === 0) parked.push(frame);
+  }
+  const counts = shown.map((frame) => `${aliveIn(frame, TS_WORKER)} TS and ${aliveIn(frame, EDITOR_WORKER)} editor workers alive`);
+  info("wb63-shown-frame", (counts.join(", ") || "no shown pane") + (shared ? "; multiple iframes share one src" : ""));
+  return parked;
+}
+
 // WB62 and WB63: ten TS tabs open (TS_FILES[0] already is), PSS 30 s after the last switch, when
 // every hidden TS frame the pane keeps has parked its worker. A parked frame is a hidden pane that started a
 // TS worker that has since detached; X spreads B10 − B1 over them. Fewer than MIN_PARKED is a
@@ -138,12 +169,7 @@ export async function tenTabs(ctx) {
   const tabs = await p.evaluate(`[...document.querySelectorAll("[data-tab-id]")].map((t) => t.getAttribute("title")).filter((t) => t?.endsWith(".ts"))`);
   await sleep(Math.max(0, PARK_AFTER_MS + 1000 - (Date.now() - last)));
   const panes = await paneFrames(ctx);
-  // WB74 also disposes the shown pane’s TS worker while Monaco still needs its editor worker.
-  // Caveat: a collapsed viewport can report zero width even for the selected pane.
-  const widths = await Promise.all(panes.map((frame) => ctx.fr.evaluate(frame, "window.innerWidth").catch(() => -1)));
-  const shown = panes.find((frame, i) => widths[i] > 0);
-  info("wb63-shown-frame", shown ? `${aliveIn(shown, TS_WORKER)} TS and ${aliveIn(shown, EDITOR_WORKER)} editor workers alive` : "no shown pane");
-  const parkedFrames = panes.filter((frame, i) => widths[i] === 0 && startedIn(frame, TS_WORKER) > 0 && aliveIn(frame, TS_WORKER) === 0);
+  const parkedFrames = await parkedPanes(ctx, panes);
   const parked = parkedFrames.length;
   const parkedEditorWorkers = parkedFrames.reduce((sum, frame) => sum + aliveIn(frame, EDITOR_WORKER), 0);
   const alive = await aliveInPanes(ctx, TS_WORKER);
