@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pageFileOf } = require("./desktop-browser-preview-serve");
 const { typeOf } = require("./desktop-browser-types");
+const { replayClosingRightPress, windowContents } = require("./desktop-menu-replay");
 
 const IMAGE_KINDS = new Set(["image", "svg"]);
 
@@ -52,7 +53,10 @@ function createPreviewMenu({ previews, ui, toPage, reload, win, fsp = fs.promise
   function attach(tab, wc) {
     wc.on("context-menu", (_event, params) => {
       open(tab, wc, params).then((template) => {
-        if (template) ui.Menu.buildFromTemplate(template).popup({ window: win() });
+        if (!template) return;
+        const menu = ui.Menu.buildFromTemplate(template);
+        replayClosingRightPress(menu, () => windowContents(win()));
+        menu.popup({ window: win() });
       }, () => {});
     });
   }
