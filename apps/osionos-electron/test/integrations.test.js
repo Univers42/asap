@@ -203,10 +203,15 @@ describe("the host's environment (ruling p1-pieces C5)", () => {
   });
 });
 
+// asap #252: a checkout without the pinned bundles skips the three suites that read or run them and
+// says why, instead of failing on a missing folder. CI installs them, so there a missing bundle fails.
+const BUNDLES = path.join(__dirname, "..", "node_modules", "@activepieces");
+const withoutPieces = !process.env.CI && !fs.existsSync(BUNDLES) && "the pinned @activepieces bundles are not installed: run npm ci in apps/osionos-electron";
+
 // Ruling p1-pieces C6, C8: osv cannot see inside the bundles (they declare no dependencies), so the
 // pinned bundles are searched here on every run, and a version bump that brings one back fails.
-describe("the pinned piece bundles", () => {
-  const dir = path.join(__dirname, "..", "node_modules", "@activepieces");
+describe("the pinned piece bundles", { skip: withoutPieces }, () => {
+  const dir = BUNDLES;
   const bundles = fs.readdirSync(dir).map((p) => [p, fs.readFileSync(path.join(dir, p, "src", "index.js"), "utf8")]);
   it("carry no expr-eval and never turn off certificate checks by agent option", () => {
     assert.equal(bundles.length, 7);
@@ -215,20 +220,20 @@ describe("the pinned piece bundles", () => {
   });
 });
 
-describe("pieces-host.js keeps TLS checks on (review finding 9)", () => {
+describe("pieces-host.js keeps TLS checks on (review finding 9)", { skip: withoutPieces }, () => {
   it("pins NODE_TLS_REJECT_UNAUTHORIZED to 1, so a piece's write of 0 does nothing", () => {
     require("../pieces-host.js");
     process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
     assert.equal(process.env.NODE_TLS_REJECT_UNAUTHORIZED, "1");
   });
   it("is needed: the pinned bundles do write 0", () => {
-    const dir = path.join(__dirname, "..", "node_modules", "@activepieces");
+    const dir = BUNDLES;
     const writers = fs.readdirSync(dir).filter((p) => fs.readFileSync(path.join(dir, p, "src", "index.js"), "utf8").includes('NODE_TLS_REJECT_UNAUTHORIZED="0"'));
     assert.ok(writers.length > 0, "no bundle writes it any more: the pin can go");
   });
 });
 
-describe("pieces-host.js, forked for real", () => {
+describe("pieces-host.js, forked for real", { skip: withoutPieces }, () => {
   let child, server, base;
   const seen = [];
   const pending = new Map();

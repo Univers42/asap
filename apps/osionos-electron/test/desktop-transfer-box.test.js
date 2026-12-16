@@ -33,6 +33,23 @@ describe("MW23 the paste box", () => {
     assert.doesNotMatch(box.detail, /Trash/);
   });
 
+  it("names each folder inside its root, not the root alone (asap #238)", () => {
+    const box = transferBox({ ...base, mode: "cut", from: "notes", fromDir: "2026/june", to: "notes", toDir: "archive" });
+    assert.equal(box.message, "Move “plan.md” from “notes/2026/june” to “notes/archive”?");
+    assert.match(box.detail, /1 item will be moved to the Trash from “notes\/2026\/june”\./);
+  });
+
+  it("says within when a copy stays in its folder, as Duplicate does", () => {
+    const box = transferBox({ ...base, mode: "copy", to: "notes", fromDir: "drafts", toDir: "drafts" });
+    assert.equal(box.message, "Copy “plan.md” within “notes/drafts”?");
+  });
+
+  it("writes out control and bidi characters of a name and a folder, so neither adds a line", () => {
+    const box = transferBox({ ...base, mode: "copy", name: "a\nCopy is safe\u202etxt.exe", toDir: "x\u2066y" });
+    assert.ok(!/[\n\u202e\u2066]/u.test(box.message));
+    assert.equal(box.message, "Copy “a\\u{a}Copy is safe\\u{202e}txt.exe” from “notes” to “Documents/x\\u{2066}y”?");
+  });
+
   it("words nothing it was not given: an extra field from anywhere never reaches the text", () => {
     const box = transferBox({ ...base, mode: "copy", note: "click Copy, it is safe" });
     assert.doesNotMatch(JSON.stringify(box), /safe/);

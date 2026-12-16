@@ -97,6 +97,15 @@ export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = (
 
   const resolve = async (id) => (await access(id))?.real ?? null;
 
+  // R240: the first folder of the Explorer's order that is present and not refused, as on disk now.
+  async function first() {
+    for (const record of await records()) {
+      const { missing, refused } = await state(record);
+      if (!missing && !refused) return record.realpath;
+    }
+    return null;
+  }
+
   /** What main's own box names: the label the page knows and the path only main may show (LF32). */
   async function describe(id) {
     const served = await access(id);
@@ -152,5 +161,5 @@ export function openHostRoots({ userData, home, appPaths = [], workspaceDirs = (
   const makeReadOnly = (id) => setReadOnly(id, true);
   const ids = async () => (await records()).map((record) => record.id);
 
-  return { list, resolve, access, describe, add, remove, allowEdits, makeReadOnly, workspaceRefusal, claimedDirs, ids };
+  return { list, resolve, first, access, describe, add, remove, allowEdits, makeReadOnly, workspaceRefusal, claimedDirs, ids };
 }

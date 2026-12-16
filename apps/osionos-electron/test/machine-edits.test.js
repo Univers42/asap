@@ -9,6 +9,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { sftpServerSkipReason, reply } = require("./support/fake-sftp-server.js");
 const { CREATE, world, assertNoLeak, asPosixRename } = require("./support/machine-edits-world.js");
+const { MACHINE } = require("./support/machine-fs-world.js");
 
 const load = (name) => import(pathToFileURL(path.join(__dirname, "..", "native", name)).href);
 const skip = sftpServerSkipReason() ?? false;
@@ -78,9 +79,9 @@ test("MW5: a server that refuses our temp leaves the folder read-only with a fix
   assert.deepEqual(at.boxes, []);
 });
 
-test("MW6: a group-writable shown folder is refused at Allow edits and on a kept grant's write", { skip }, async (t) => {
+test("MW6: a world-writable shown folder is refused at Allow edits and on a kept grant's write", { skip }, async (t) => {
   const at = await world(t);
-  fs.chmodSync(at.notes, 0o775);
+  fs.chmodSync(at.notes, 0o777);
   assert.deepEqual(await at.ask({ op: "allowEdits" }), { error: "PermissionDenied", why: "shared-path" });
   assert.deepEqual(at.boxes, []);
   await at.store.setAllowEdits(at.root, true);
@@ -136,11 +137,20 @@ test("MS23: every write answer and every why names no remote path, user or host,
   assert.deepEqual(await at.ask({ op: "mkdir", rel: "x" }), { ok: true });
   assert.deepEqual(await at.save(".git/config", "x"), { error: "PermissionDenied", why: "git" });
   assert.deepEqual(await at.save("a\ud800.md", "x"), { error: "Unsupported", why: "name" });
-  fs.chmodSync(at.notes, 0o775);
+  fs.chmodSync(at.notes, 0o777);
   assert.deepEqual(await at.save("b.md", "x"), { error: "PermissionDenied", why: "shared-path" });
   fs.chmodSync(at.notes, 0o755);
   const whys = at.seen.flat().map((answer) => answer?.body?.why ?? answer?.why).filter(Boolean);
   assert.deepEqual(whys, ["git", "name", "shared-path"]);
   for (const why of whys) assert.ok(Object.hasOwn(MACHINE_WHY, why));
   assertNoLeak(at);
+});
+
+test("#242: a landed save tells the live previews its machine and path; a refused one tells nothing", { skip }, async (t) => {
+  const told = [];
+  const at = await world(t, { host: { previewSaved: (saved) => told.push(saved) } });
+  await at.ask({ op: "allowEdits" });
+  assert.deepEqual(await at.save("a.md", "hi"), { ok: true, saved: 2 });
+  assert.deepEqual(await at.save("a.md", "again"), { error: "AlreadyExists" });
+  assert.deepEqual(told, [{ machine: MACHINE, path: path.posix.join(at.notes, "a.md") }]);
 });

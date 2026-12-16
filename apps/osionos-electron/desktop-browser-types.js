@@ -60,4 +60,34 @@ function sniffConfirms(name, bytes) {
   return Boolean(signature && signature(head));
 }
 
-module.exports = { TYPES, OTHER, REFUSAL, BROWSER_KINDS, SNIFF_BYTES, typeOf, browserTypeOf, sniffConfirms };
+const isFontName = (name) => typeOf(name).contentType.startsWith("font/");
+const SFNT_VERSIONS = new Set([0x00010000, 0x4f54544f, 0x74727565]); // 1.0, "OTTO", "true"
+const MAX_TABLES = 1024;
+const isPrintableTag = (bytes, at) => bytes.subarray(at, at + 4).every((byte) => byte >= 0x20 && byte <= 0x7e);
+
+function isSfnt(bytes) {
+  if (bytes.length < 12 || !SFNT_VERSIONS.has(bytes.readUInt32BE(0))) return false;
+  const tables = bytes.readUInt16BE(4);
+  const directoryEnd = 12 + 16 * tables;
+  if (tables < 1 || tables > MAX_TABLES || directoryEnd > bytes.length) return false;
+  for (let at = 12; at < directoryEnd; at += 16) {
+    if (!isPrintableTag(bytes, at) || bytes.readUInt32BE(at + 8) + bytes.readUInt32BE(at + 12) > bytes.length) return false;
+  }
+  return true;
+}
+
+// asap #245 FR8: asap-font serves a file only when its name has a font row and its bytes are a font's
+// own header, so a request gate that failed open still hands out fonts, never notes or keys.
+// Caveat: this proves the header and the sfnt table directory only. A font with a sound directory and a
+// broken table passes here and is refused by Chromium's font sanitizer instead. A font whose header
+// disagrees with its size (a truncated download) is refused and the text falls back. searchRange is not
+// checked, because the sanitizer accepts a wrong one.
+function isFontFile(name, bytes) {
+  if (!isFontName(name)) return false;
+  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const signature = data.subarray(0, 4).toString("latin1");
+  if (signature === "wOFF" || signature === "wOF2") return data.length >= 12 && data.readUInt32BE(8) === data.length;
+  return isSfnt(data);
+}
+
+module.exports = { TYPES, OTHER, REFUSAL, BROWSER_KINDS, SNIFF_BYTES, typeOf, browserTypeOf, sniffConfirms, isFontName, isFontFile };

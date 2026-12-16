@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { documentsOverride } = require("../desktop-documents-dir");
+const { documentsOverride, firstWorkspaceDir } = require("../desktop-documents-dir");
 
 describe("documentsOverride", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-documents-"));
@@ -28,4 +28,20 @@ describe("documentsOverride", () => {
       assert.deepEqual(warnings, reason ? [`ASAP_DOCUMENTS_DIR ${reason}`] : []);
     });
   }
+});
+
+describe("firstWorkspaceDir (asap #254)", () => {
+  it("on macOS is ASAP beside Documents, so a first start never touches Documents", () => {
+    assert.equal(firstWorkspaceDir("darwin", "/Users/o/Documents", null), path.join("/Users/o", "ASAP"));
+  });
+
+  it("follows a test copy's fixed home, and leaves an ASAP_DOCUMENTS_DIR override alone", () => {
+    assert.equal(firstWorkspaceDir("darwin", "/scratch/home/Documents", null), path.join("/scratch/home", "ASAP"));
+    assert.equal(firstWorkspaceDir("darwin", "/scratch/docs", "/scratch/docs"), null);
+  });
+
+  it("is null elsewhere: Linux and Windows keep Documents/ASAP", () => {
+    assert.equal(firstWorkspaceDir("linux", "/home/o/Documents", null), null);
+    assert.equal(firstWorkspaceDir("win32", "C:\\Users\\o\\Documents", null), null);
+  });
 });

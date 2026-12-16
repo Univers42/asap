@@ -3,7 +3,7 @@
 // cannot leave the folder (F5), durable atomic writes (F1) that refuse to overwrite an outside
 // edit (F2), and a scan that keeps every file sharing a page id (F3).
 import { createHash } from "node:crypto";
-import { lstatSync, statSync, openSync, fsyncSync, closeSync, writeFileSync, renameSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { accessSync, constants, lstatSync, statSync, openSync, fchmodSync, fsyncSync, closeSync, writeFileSync, renameSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve, sep, isAbsolute } from "node:path";
 
 const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
@@ -92,19 +92,33 @@ function fsyncPath(abs, flags) {
 // Durable atomic write (F1): temp file in the same folder, flushed, renamed over the target,
 // then the folder flushed so the rename survives a power cut (POSIX; Windows cannot open a
 // directory). expectHash (F2): the hash the caller read; null means "must not exist yet".
+// mode: the file's mode whatever it was before (ASAP's own lists, asap #265); else an existing file keeps its own.
 // Caveat: the check and the rename are two steps, so an outside write landing in between
 // (microseconds) is overwritten; the watcher's next reconcile still sees the final content.
-export function writePage(abs, text, { expectHash } = {}) {
+export function writePage(abs, text, { expectHash, mode: forced } = {}) {
   const clean = String(text).replace(/\r\n?/g, "\n");
   if (expectHash !== undefined) {
     let current = null;
     try { current = readPage(abs).hash; } catch (e) { if (e.code !== "ENOENT") throw e; }
     if (current !== expectHash) throw new ConflictError(abs);
   }
-  const tmp = join(dirname(abs), `.${process.pid}.${Date.now()}.asap-tmp`);
+  // Temp-then-rename only needs folder write permission, so enforce the target file's own write permission first.
+  // Caveat: chmod between access and rename is missed. Root passes W_OK except on
+  // read-only filesystems or immutable files.
+  let mode;
   try {
-    writeFileSync(tmp, clean, { encoding: "utf8", flag: "wx" });
-    fsyncPath(tmp, "r+");
+    accessSync(abs, constants.W_OK);
+    mode = statSync(abs).mode & 0o7777;
+  } catch (e) { if (e.code !== "ENOENT") throw e; }
+  if (forced !== undefined) mode = forced;
+  const tmp = join(dirname(abs), `.${process.pid}.${Date.now()}.asap-tmp`);
+  const fd = openSync(tmp, "wx", mode);
+  try {
+    try {
+      writeFileSync(fd, clean);
+      if (mode !== undefined) fchmodSync(fd, mode);
+      fsyncSync(fd);
+    } finally { closeSync(fd); }
     renameWithRetry(tmp, abs);
   } catch (e) {
     rmSync(tmp, { force: true });
@@ -185,7 +199,7 @@ export function scanWorkspace(root, { reuse = () => null, derive = () => ({}), c
       return null;
     }
     return { key: st.mtimeNs > passStart - RACY_NS ? null : key, hash: page.hash, id: pageIdOf(page.text),
-      mtime: new Date(Number(st.mtimeMs)).toISOString(), ...derive(page.text) };
+      mtime: new Date(Number(st.mtimeMs)).toISOString(), ...derive(page.text, abs) };
   };
   const walk = (dir, depth = 0) => {
     if (depth > MAX_DEPTH) return;

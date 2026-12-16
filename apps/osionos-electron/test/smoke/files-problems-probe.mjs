@@ -6,7 +6,7 @@
 // frame reports it detached, so a closed frame's workers stay "alive" (count live frames only).
 import { report } from "./smoke-cdp.mjs";
 import { FILES_PAGE, treeRow } from "./machines-frames.mjs";
-import { until } from "./machines-page.mjs";
+import { drawRow } from "./machines-tree.mjs";
 
 const IFRAME = `document.querySelector('section[aria-label="This computer"] iframe')`;
 const rowOf = (name) => `${treeRow(name)}?.querySelector("div")`;
@@ -68,24 +68,12 @@ export function aliveIn(frame, kind) {
 export const paneFrames = async (ctx) => (await ctx.fr.live()).filter((frame) => frame.id !== ctx.tree.id);
 export const aliveInPanes = async (ctx, kind) => (await paneFrames(ctx)).reduce((sum, frame) => sum + aliveIn(frame, kind), 0);
 
-// The tree mounts only the rows in view (ExplorerVirtualList), so a row below the fold of the
-// section is not in the frame's DOM and no scrollIntoView can reach it: this pages the tree's
-// scroller half a view per poll, wrapping to the top once, until the row mounts.
-const revealRow = (fr, tree, name) => until(() => fr.evaluate(tree, `(() => {
-  if (${treeRow(name)}) return true;
-  let box = document.querySelector("[role=tree]");
-  while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
-  const view = box || document.scrollingElement;
-  view.scrollTop = view.scrollTop + view.clientHeight >= view.scrollHeight - 1 ? 0 : view.scrollTop + view.clientHeight / 2;
-  return false;
-})()`), Boolean, 8_000);
-
 // A press on the tree row, then the pane frame drawing `name`; ms from the press, or null.
 export async function openFile(ctx, name) {
   const { fr, tree } = ctx;
-  await revealRow(fr, tree, name);
+  const drawn = await drawRow(fr, tree, rowOf(name));
   const started = Date.now();
-  const pressed = await fr.press(tree, IFRAME, rowOf(name));
+  const pressed = drawn && await fr.press(tree, IFRAME, rowOf(name));
   const pane = pressed && await fr.find((u, f) => u.startsWith(FILES_PAGE) && f.id !== tree.id, showsFile(name), 20_000);
   if (pane) await watchWorkers(await fr.live());
   return { pane, ms: pane ? Date.now() - started : null, started };

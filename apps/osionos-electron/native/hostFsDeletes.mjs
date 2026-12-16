@@ -32,16 +32,26 @@ export function trashRefusal(info, platform) {
 
 const kindOf = (info) => (info.isDirectory() ? "folder" : info.isFile() ? "file" : "other");
 
+/**
+ * LF59's identity of an entry across one open box, from a bigint lstat: (dev, ino, kind) plus the change
+ * time, since a file removed and written again while the box is open gets its inode number back on ext4
+ * (the LF59 and SR3 tests). An edit during the box changes it too, so the owner's yes covers what they
+ * saw. A clip outlives edits, so transfers use birth time instead (transferLocalEnd identify).
+ * Caveat: on a disk with coarse ctime and no stable inodes (FAT, exFAT), a swap within one tick still
+ * reads as the same entry.
+ */
+export const heldIdentity = (info) => `${info.dev}:${info.ino}:${kindOf(info)}:${info.ctimeNs}`;
+
 // The entry a delete names, read fresh, and what it is: never the root by any spelling (LF49), never
-// a `.git` (LF51), never what the MW3 seam refuses. `identity` is LF59's (dev, ino, kind).
+// a `.git` (LF51), never what the MW3 seam refuses.
 async function identified(real, rel, platform) {
   if (rel === "" || !isFsRel(rel)) throw fsFail("PermissionDenied");
   if (touchesGit(rel)) throw refusedFor("git");
   const entry = await entryOf(real, rel);
-  const info = await lstat(entry).catch((error) => { throw fsFail(error); });
+  const info = await lstat(entry, { bigint: true }).catch((error) => { throw fsFail(error); });
   const why = trashRefusal(info, platform);
   if (why) throw refusedFor(why);
-  return { entry, folder: info.isDirectory(), identity: `${info.dev}:${info.ino}:${kindOf(info)}` };
+  return { entry, folder: info.isDirectory(), identity: heldIdentity(info) };
 }
 
 // What may go: a folder only when asked recursively, never another root or workspace folder (LF51,

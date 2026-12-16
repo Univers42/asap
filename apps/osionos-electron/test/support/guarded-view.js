@@ -6,7 +6,7 @@ const { guardView } = require("../../desktop-browser-view");
 const { isOwnNetworkHost } = require("../../desktop-browser-url");
 const { fakeContents } = require("./fake-browser");
 
-function guarded({ from = "https://example.com/", shown = false, platform = "linux", isOwnNetwork = isOwnNetworkHost, history = null } = {}) {
+function guarded({ from = "https://example.com/", shown = false, platform = "linux", isOwnNetwork = isOwnNetworkHost, history = null, hooks = {} } = {}) {
   const wc = fakeContents();
   const main = fakeContents();
   const seen = { loads: [], patches: [], chords: [], crashes: 0, chain: [] };
@@ -22,6 +22,7 @@ function guarded({ from = "https://example.com/", shown = false, platform = "lin
     onCrash: () => { seen.crashes += 1; },
     platform,
     history,
+    ...hooks,
   });
   return { wc, main, seen };
 }

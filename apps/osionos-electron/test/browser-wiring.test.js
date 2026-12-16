@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { appSchemePrivileges } = require("../desktop-guards");
 
 const root = path.join(__dirname, "..");
 const source = (file) => fs.readFileSync(path.join(root, file), "utf8");
@@ -34,11 +35,35 @@ describe("web tab wiring", () => {
     assert.equal((main.match(/createBrowserTabs|registerBrowserIpc|webTabFor/g) || []).length, 0);
   });
 
-  it("LP6/LP8: main registers asap-preview standard and secure only, and hands the files ops the web tab's mint and reserve", () => {
+  it("LP6/LP8: main registers asap-preview standard and secure only, and hands the files ops the web tab's mint, reserve and machine-save hook (#242)", () => {
     const main = source("main.js");
     assert.match(main, /\{ scheme: "asap-preview", privileges: \{ standard: true, secure: true \} \}/);
     assert.equal((main.match(/asap-preview/g) || []).length, 1);
-    assert.match(main, /hostActionsFor\(\{[^\n]*, preview: webTab && webTab\.mintPreview, previewBuffer: webTab && webTab\.reservePreview, previewSource: webTab && webTab\.mintPreviewSource \}\)/);
+    assert.match(main, /hostActionsFor\(\{[^\n]*, preview: webTab && webTab\.mintPreview, previewBuffer: webTab && webTab\.reservePreview, previewSource: webTab && webTab\.mintPreviewSource, previewSaved: webTab && webTab\.machineSaved \}\)/);
+  });
+
+  // HL1: a regex over the line passes `corsEnabled: false` and misses a key added on another line;
+  // evaluating the registered array pins the privileges object itself.
+  it("HL1: asap-preview's privileges are exactly { standard, secure }, so the page reads no CORS-mode load", () => {
+    const list = source("main.js").match(/registerSchemesAsPrivileged\((\[[\s\S]*?\])\);/);
+    assert.ok(list, "main.js registers its schemes in one call");
+    // The app scheme's privileges come from the guards, by edition; the array is evaluated with them.
+    const schemes = vm.runInNewContext(`(${list[1]})`, { appSchemePrivileges, EDITION: "files" });
+    const preview = schemes.filter((entry) => entry.scheme === "asap-preview");
+    assert.equal(preview.length, 1);
+    assert.deepEqual({ ...preview[0].privileges }, { standard: true, secure: true });
+  });
+
+  it("FR2 (asap #245): asap-font is exactly { standard, secure, corsEnabled }, the preview's only CORS scheme", () => {
+    const list = source("main.js").match(/registerSchemesAsPrivileged\((\[[\s\S]*?\])\);/);
+    const schemesOf = (EDITION) => vm.runInNewContext(`(${list[1]})`, { appSchemePrivileges, EDITION });
+    const fonts = schemesOf("files").filter((entry) => entry.scheme === "asap-font");
+    assert.equal(fonts.length, 1);
+    assert.deepEqual({ ...fonts[0].privileges }, { standard: true, secure: true, corsEnabled: true });
+    const corsOf = (edition) => [...schemesOf(edition).filter((entry) => entry.privileges.corsEnabled).map((entry) => entry.scheme)];
+    // The files edition's app scheme claims no CORS, so the font scheme is the only one there.
+    assert.deepEqual(corsOf("files"), ["asap-font"]);
+    assert.deepEqual(corsOf("full"), ["app", "asap-font"]);
   });
 
   it("C12: main answers the browser channels only behind the app's top frame check", () => {
@@ -77,33 +102,43 @@ describe("web tab wiring", () => {
 
   it("contract: open, search and openPreview invoke, place/act/close send, on the browser channels", async () => {
     const { api, calls } = runPreload({ argv: ["--osionos-web-tab"], origin: "app://osionos" });
-    assert.deepEqual(Object.keys(api.browser).sort(), ["act", "close", "onChord", "onState", "open", "openPreview", "place", "search"]);
+    assert.deepEqual(Object.keys(api.browser).sort(), ["act", "close", "onChord", "onPreviewFile", "onState", "open", "openPreview", "place", "refreshPreview", "search"]);
     await api.browser.open("t1", "example.com");
     await api.browser.search("t1", "https://s.example/?q={query}", "x");
     await api.browser.openPreview("t1", "asap-preview://pabc/x.html");
+    await api.browser.openPreview("t1", "asap-preview://pabc/x.html", { live: true });
+    await api.browser.refreshPreview("t1");
     api.browser.place("t1", { x: 1, y: 2, width: 300, height: 200 });
     api.browser.act("t1", "back");
     api.browser.close("t1");
     assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
       ["invoke", "browser:open", "t1", "example.com"],
       ["invoke", "browser:search", "t1", "https://s.example/?q={query}", "x"],
-      ["invoke", "browser:preview", "t1", "asap-preview://pabc/x.html"],
+      ["invoke", "browser:preview", "t1", "asap-preview://pabc/x.html", { live: false }],
+      ["invoke", "browser:preview", "t1", "asap-preview://pabc/x.html", { live: true }],
+      ["invoke", "browser:preview-refresh", "t1"],
       ["send", "browser:place", "t1", { x: 1, y: 2, width: 300, height: 200 }],
       ["send", "browser:act", "t1", "back"],
       ["send", "browser:close", "t1"],
     ]);
   });
 
-  it("contract: onState and onChord relay main's messages and return the unsubscribe", () => {
+  it("contract: onState, onChord and onPreviewFile relay main's messages and return the unsubscribe", () => {
     const { api, emit, listeners } = runPreload({ argv: ["--osionos-web-tab"], origin: "app://osionos" });
     const states = [];
     const chords = [];
     const stopState = api.browser.onState((s) => states.push(s));
     const stopChord = api.browser.onChord((c) => chords.push(c));
+    const files = [];
+    const stopFile = api.browser.onPreviewFile((f) => files.push(f));
     emit("browser:state", { tabId: "t1", live: true });
     emit("browser:chord", { tabId: "t1", chord: "address" });
+    emit("browser:preview-file", { tabId: "t1", rel: "a.html", action: "source" });
     stopState();
     stopChord();
+    stopFile();
+    emit("browser:preview-file", { tabId: "t1", rel: "b.html", action: "reveal" });
+    assert.deepEqual(files, [{ tabId: "t1", rel: "a.html", action: "source" }]);
     emit("browser:state", { tabId: "t1", live: false });
     assert.deepEqual(states, [{ tabId: "t1", live: true }]);
     assert.deepEqual(chords, [{ tabId: "t1", chord: "address" }]);

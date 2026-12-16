@@ -22,7 +22,7 @@ const asPosixRename = (req) => {
 
 // A ready link over a real sftp-server rooted at a fresh temp folder; `notes` is the shown folder,
 // stored read-only unless `readOnly` is false, so a test starts from the Allow edits box (MW39).
-async function world(t, { onRequest, serverReadOnly = false, readOnly = true, edits = true, sensitive = true, remove = true } = {}) {
+async function world(t, { onRequest, serverReadOnly = false, readOnly = true, edits = true, sensitive = true, remove = true, writable = true, host = null } = {}) {
   const { createSftpClient } = await load("sftpClient.mjs");
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "asap-machine-edits-")));
   const served = startProxied(createSftpClient, { cwd: base, onRequest, readOnly: serverReadOnly });
@@ -35,7 +35,7 @@ async function world(t, { onRequest, serverReadOnly = false, readOnly = true, ed
   const link = { runs: 0, status: "ready", before: null };
   link.state = () => ({ state: link.status, route: null });
   link.run = async (task) => { link.runs += 1; await link.before?.(); return task(client); };
-  const at = await setup(t, { link, edits, sensitive, remove });
+  const at = await setup(t, { link, edits, sensitive, remove, writable, host });
   const { id: root } = await at.store.add({ machine: MACHINE, path: notes, label: "~/notes", readOnly });
   const session = await at.hello(MACHINE);
   const ask = async (body) => (await at.answer({ session, root, ...body })).body;

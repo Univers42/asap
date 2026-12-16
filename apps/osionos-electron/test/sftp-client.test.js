@@ -7,19 +7,15 @@ const { spawn } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 const { startFake, reply, packet, u32, str } = require("./support/fake-sftp-server.js");
 const { startSshd, sshdSkipReason } = require("./support/sshd-fixture.js");
-
 const load = (name) => import(pathToFileURL(path.join(__dirname, "..", "native", name)).href);
 const wire = (error) => error?.wireCode;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
-
 async function fake(options) {
   const { createSftpClient } = await load("sftpClient.mjs");
   return startFake(createSftpClient, options);
 }
-
 const WRITE_OPS = ["write", "fstat", "fsetstat", "remove", "mkdir", "rmdir", "rename", "posix-rename", "fsync", "hardlink", "statvfs"];
 const READ_OPS = ["close", "lstat", "open", "opendir", "read", "readdir", "realpath", "stat"];
-
 test("MS2/MW31: the encoder emits the read ops, the W2 write ops and four extensions, and no setstat, symlink or copy-data", async () => {
   const { ENCODABLE, encodeRequest, encodeInit, REQUEST } = await load("sftpWire.mjs");
   assert.deepEqual([...ENCODABLE].sort(), [...READ_OPS, ...WRITE_OPS].sort());
@@ -33,7 +29,6 @@ test("MS2/MW31: the encoder emits the read ops, the W2 write ops and four extens
   const source = fs.readFileSync(path.join(__dirname, "..", "native", "sftpWire.mjs"), "utf8");
   assert.doesNotMatch(source, /copy-data/);
 });
-
 test("MW8: OPEN is READ or WRITE|CREAT|EXCL with mode 0600, nothing else, whatever the caller passes", async () => {
   const { encodeRequest } = await load("sftpWire.mjs");
   const pathEnd = 9 + 4 + 2;
@@ -49,7 +44,6 @@ test("MW8: OPEN is READ or WRITE|CREAT|EXCL with mode 0600, nothing else, whatev
     assert.throws(() => encodeRequest("open", 1, { path: "/x", mode }), TypeError, String(mode));
   }
 });
-
 test("MW9: a permission above 0o777, negative or fractional is refused by the encoder, so no request carries a setuid bit", async () => {
   const { encodeRequest } = await load("sftpWire.mjs");
   const handle = Buffer.from("h");
@@ -61,8 +55,12 @@ test("MW9: a permission above 0o777, negative or fractional is refused by the en
   assert.deepEqual([set.readUInt32BE(9 + 5), set.readUInt32BE(9 + 9), set.length], [0x4, 0o755, 9 + 5 + 8]);
   const mkdir = encodeRequest("mkdir", 1, { path: "/d", permissions: 0o755 });
   assert.deepEqual([mkdir[4], mkdir.readUInt32BE(9 + 6), mkdir.readUInt32BE(9 + 10)], [14, 0x4, 0o755]);
+  // R262: only Make private… keeps setgid and sticky, never past 0o7777, and never on a mkdir.
+  const kept = encodeRequest("fsetstat", 1, { handle, permissions: 0o2755, keepSpecial: true });
+  assert.equal(kept.readUInt32BE(9 + 9), 0o2755);
+  for (const permissions of [0o10000, -1, 1.5]) assert.throws(() => encodeRequest("fsetstat", 1, { handle, permissions, keepSpecial: true }), TypeError);
+  assert.throws(() => encodeRequest("mkdir", 1, { path: "/d", permissions: 0o2755, keepSpecial: true }), TypeError);
 });
-
 test("the write ops and the four extensions lay out the bodies OpenSSH reads", async () => {
   const { encodeRequest, Reader } = await load("sftpWire.mjs");
   const body = (name, args) => {
@@ -105,7 +103,7 @@ test("a good session lists, stats, reads and realpaths through the fake server",
   const listing = await client.list("/r");
   assert.deepEqual(listing.entries.map((e) => [e.name, e.kind]), [["a.txt", "file"], ["sub", "dir"]]);
   assert.deepEqual([listing.skipped, listing.truncated], [0, false]);
-  assert.deepEqual(await client.stat("/r/a.txt"), { kind: "file", size: 15, mtimeMs: 1_700_000_000_000 });
+  assert.deepEqual(await client.stat("/r/a.txt"), { kind: "file", size: 15, mtimeMs: 1_700_000_000_000, uid: null, mode: 0o644 });
   assert.equal((await client.read("/r/a.txt", 6, 4)).toString(), "over");
   assert.equal((await client.read("/r/a.txt", 0, 1000)).toString(), "hello over sftp");
   assert.deepEqual(fatals, []);

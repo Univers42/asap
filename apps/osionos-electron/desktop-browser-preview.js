@@ -25,10 +25,19 @@ const tokenOf = (url) => {
   const match = typeof url === "string" ? PREVIEW_URL.exec(url) : null;
   return match ? match[1] : null;
 };
+// asap #245 FR15: a load the page makes may carry a query or a fragment (a cache-busting
+// `font.woff2?v=3`, which the handler already ignores), so two URLs are compared without them. The
+// token still comes from the authority alone. tokenOf stays strict for what main is asked to open (LP13).
+const withoutSuffix = (url) => (typeof url === "string" ? url.replace(/[?#][\s\S]*$/u, "") : url);
 const sameToken = (a, b) => {
-  const token = tokenOf(a);
-  return token !== null && token === tokenOf(b);
+  const token = tokenOf(withoutSuffix(a));
+  return token !== null && token === tokenOf(withoutSuffix(b));
 };
+// asap #245 FR2: the one CORS-enabled scheme of a preview, the same token and path as its page's
+// asap-preview URL; main.js registers it { standard, secure, corsEnabled } and nothing more.
+const FONT_SCHEME = "asap-font";
+const fontUrlOf = (previewUrl) => String(previewUrl).replace(/^asap-preview:/u, `${FONT_SCHEME}:`);
+const previewUrlOf = (fontUrl) => String(fontUrl).replace(/^asap-font:/u, `${PREVIEW_SCHEME}:`);
 
 function base32(bytes) {
   let bits = 0;
@@ -44,6 +53,9 @@ function base32(bytes) {
   }
   return bits > 0 ? out + BASE32[(value << (5 - bits)) & 31] : out;
 }
+
+/** A fresh token: a letter, then 128 random bits in base32 (LP8); the live server's path token too (HL23). */
+const newToken = (randomBytes = crypto.randomBytes) => `p${base32(randomBytes(16))}`;
 
 /** clearOrigin(origin) is the partition's clearStorageData, called once per dead token. */
 function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = globalThis, clearOrigin = () => {} } = {}) {
@@ -62,6 +74,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
       for (const item of entry.cache.values()) idle.delete(item);
       entry.cache.clear();
       entry.holds.clear();
+      entry.draining.clear();
     }
     clearOrigin(`${PREVIEW_SCHEME}://${token}`);
   }
@@ -86,7 +99,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
   /** single: the token serves `name` only, never its folder (BF24). */
   function mint(folder, name, { single = false } = {}) {
     makeRoom();
-    const token = `p${base32(randomBytes(16))}`;
+    const token = newToken(randomBytes);
     tokens.set(token, { folder, only: single ? name : null, buffer: null, bytes: 0, tabId: null, timer: startUnbound(token) });
     return urlOf(token, name);
   }
@@ -99,6 +112,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
       if (!entry.cache) continue;
       for (const hold of entry.holds) sum += hold.bytes;
       for (const item of entry.cache.values()) if (item.pins > 0) sum += item.bytes;
+      for (const item of entry.draining) sum += item.bytes;
     }
     return sum;
   }
@@ -121,7 +135,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
   function reserve(bytes) {
     if (!roomFor(bytes)) return null;
     makeRoom();
-    const token = `p${base32(randomBytes(16))}`;
+    const token = newToken(randomBytes);
     const entry = { folder: null, only: null, buffer: null, bytes, pending: true, tabId: null, timer: null };
     tokens.set(token, entry);
     return {
@@ -148,6 +162,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
       unpin(item) {
         if (item.pins === 0) return;
         item.pins -= 1;
+        if (item.pins === 0) entry.draining.delete(item);
         if (item.pins === 0 && live() && entry.cache.get(item.key) === item) idle.set(item, entry);
       },
       reserve(bytes) {
@@ -175,8 +190,8 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
   /** A machine page (BF31): `name` is the page under the token's folder, served through `source`. */
   function mintSource(source, name) {
     makeRoom();
-    const token = `p${base32(randomBytes(16))}`;
-    const entry = { folder: null, only: null, buffer: null, bytes: 0, tabId: null, timer: startUnbound(token), source, reads: 0, cache: new Map(), holds: new Set() };
+    const token = newToken(randomBytes);
+    const entry = { folder: null, only: null, buffer: null, bytes: 0, tabId: null, timer: startUnbound(token), source, reads: 0, cache: new Map(), holds: new Set(), draining: new Set() };
     entry.machine = machineOf(token, entry);
     tokens.set(token, entry);
     return urlOf(token, name);
@@ -195,6 +210,23 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
     return true;
   }
 
+  // HL4/HL7: only the owning tab drops a machine page's cache and read count; a file token reads
+  // the disk on every ask, so it has nothing to drop. An item still streaming moves to `draining`,
+  // counted against the budget until its answer ends. An unbound token keeps its 60 s timer.
+  function refresh(token, byTab) {
+    const entry = tokens.get(token);
+    if (!entry) return "gone";
+    if (entry.tabId === null || entry.tabId !== byTab) return "not-owner";
+    if (!entry.cache) return "ok";
+    for (const item of entry.cache.values()) {
+      idle.delete(item);
+      if (item.pins > 0) entry.draining.add(item);
+    }
+    entry.cache.clear();
+    entry.reads = 0;
+    return "ok";
+  }
+
   /** null when tabId may open url, else the openPreview reason (LP13). */
   function refusalFor(url, tabId) {
     if (tokenOf(url) === null) return "refused-scheme";
@@ -204,7 +236,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
   }
 
   return {
-    mint, claim, isBoundTo, refusalFor,
+    mint, claim, isBoundTo, refusalFor, refresh,
     folderOf: (token) => (tokens.get(token) || { folder: null }).folder,
     entryOf: (token) => tokens.get(token) || null,
     reserve,
@@ -216,4 +248,4 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
   };
 }
 
-module.exports = { createPreviewRegistry, tokenOf, sameToken, PREVIEW_SCHEME, BUFFER_BUDGET };
+module.exports = { createPreviewRegistry, newToken, tokenOf, sameToken, PREVIEW_SCHEME, FONT_SCHEME, fontUrlOf, previewUrlOf, BUFFER_BUDGET };

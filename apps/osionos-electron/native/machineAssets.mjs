@@ -66,6 +66,7 @@ export function createMachineAssets({ run, target, isLaneFull }) {
       }
     }
 
-    return { fetch };
+    // asap #242: which saves reload a live preview of this page (desktop-preview-live.js saved).
+    return { fetch, scope: { machine: record.machine, folder: tokenRoot } };
   };
 }

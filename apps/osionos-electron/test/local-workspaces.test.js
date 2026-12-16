@@ -209,3 +209,23 @@ describe("a folder workspace whose folder moved (ADR 0100 LF46, LF18)", () => {
     assert.equal(reopened.pageIdOf(w.id, "secret.omd"), null);
   });
 });
+
+describe("the first start's workspace (asap #254)", () => {
+  it("goes to firstBase and writes nothing under base; a workspace the owner creates goes to base", () => {
+    const r = rig();
+    const base = path.join(r.home, "Documents", "ASAP");
+    const firstBase = path.join(r.home, "ASAP");
+    const registry = openRegistry({ configPath: r.configPath, base, firstBase, ownerId: "u1", codec, trash: async () => {} });
+    const [first] = registry.list();
+    assert.equal(first.settings.localFolder, path.join(firstBase, "My workspace"));
+    assert.equal(fs.existsSync(path.join(r.home, "Documents")), false);
+    const made = registry.create({ name: "Notes" });
+    assert.equal(made.settings.localFolder, path.join(base, "Notes"));
+  });
+
+  it("with no firstBase the first workspace still goes to base, as before", () => {
+    const r = rig();
+    const [first] = r.open().list();
+    assert.equal(first.settings.localFolder, path.join(r.home, "Documents", "ASAP", "My workspace"));
+  });
+});

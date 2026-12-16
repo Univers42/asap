@@ -18,19 +18,23 @@ import { createPreviewLanes } from "./previewLane.mjs";
 import { chunksOf } from "./hostFsDownload.mjs";
 import { touchesPrivate } from "./hostFsOpen.mjs";
 import { GIT_OPS } from "./hostFsGit.mjs";
+import { TASK_OPS } from "./hostFsTasks.mjs";
+import { SERVE_OPS } from "./hostFsServe.mjs";
 import { posix } from "node:path";
 
 const SERVED = new Set(["list", "stat", "read", "watch"]);
 // Copy, cut and paste reach a machine root through the window's transfers (MW21-MW32), not here.
 const TRANSFERS = new Set(["clip", "paste", "duplicate"]);
-const EDITS = new Set(["allowEdits", "makeReadOnly", "write", "mkdir", "rename", "move", "delete"]);
+const EDITS = new Set(["allowEdits", "makePrivate", "makeReadOnly", "unlockable", "makeFileWritable", "write", "mkdir", "rename", "move", "delete"]);
+// The mode ops a machine root answers itself (rulings R261, R265); the rest stay with this computer's own (P4, FC17).
+const MACHINE_MODE_OPS = new Set(["unlockable", "makeFileWritable", "makePrivate"]);
 // "connecting" goes on to run(), whose client() waits up to 5 s for the sweep; any other state is
 // refused here, so a key-changed, offline or forgotten machine is never dialled by a file op.
 const USABLE = new Set(["ready", "connecting"]);
 // A machine op runs inside its link's own limiter, never main's local one (MS9).
 const direct = (work) => Promise.resolve().then(work);
 
-export function createMachineFs({ registry, systems, store, ops = remoteFsOps, hub = createPollHub(), confirmShow, confirmEdits, confirmSensitive, confirmDelete }) {
+export function createMachineFs({ registry, systems, store, ops = remoteFsOps, hub = createPollHub(), confirmShow, confirmEdits, confirmPrivate, tellCannotRepair, confirmSensitive, confirmDelete, confirmWritable }) {
   // Caveat: a root's MS21 check is cached per link client, so a root replaced by a link while the
   // same connection stays up is still served until the next reconnect or hello; target() refuses
   // anything that resolves outside the stored path on every op, so only a swap to inside is missed.
@@ -105,12 +109,12 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
     return { name: posix.basename(rel), chunks };
   }
 
-  return function machinesFor({ inOneBox, broadcast, enqueue, copyText = null, previewBuffer = null, previewSource = null, download = null }) {
+  return function machinesFor({ inOneBox, broadcast, enqueue, copyText = null, previewBuffer = null, previewSource = null, previewSaved = null, download = null }) {
     // A dropped machine root's id answers NotFound and never falls through to this computer's
     // folders (F12). Caveat: kept in memory for this run only, so after a relaunch the id is just
     // unknown again; a local root later drawn with the same id (chance 2^-64) would answer NotFound.
     const goneRoots = new Set();
-    const edits = createMachineEdits({ store, systems, gate, direct, inOneBox, confirmEdits, confirmSensitive, confirmDelete, broadcast, enqueue });
+    const edits = createMachineEdits({ store, systems, gate, direct, inOneBox, confirmEdits, confirmPrivate, tellCannotRepair, confirmSensitive, confirmDelete, confirmWritable, broadcast, enqueue, onSaved: previewSaved });
 
     registry.onForget(async (machine) => {
       for (const record of store.removeAllOf(machine)) goneRoots.add(record.id);
@@ -176,8 +180,25 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
       }, record);
     }
 
+    async function stat(record, request) {
+      if (edits.granted(record)) {
+        let prepared = false;
+        try {
+          return await edits.probed(record, (client, uid) => {
+            prepared = true;
+            return ops.stat(client, record.path, request, uid);
+          });
+        } catch (error) {
+          if (prepared) throw error;
+        }
+      }
+      // A failed trust probe must leave the file readable without granting edits.
+      return edits.reading(record, (client) => ops.stat(client, record.path, request, null));
+    }
+
     function served(session, record, request) {
       const { op, rel } = request;
+      if (op === "stat") return enqueue(session, () => stat(record, request), direct);
       if (op === "watch") return enqueue(session, () => watch(session, record, rel), direct);
       return enqueue(session, () => gate(record.machine, (client) => ops[op](client, record.path, request), record), direct);
     }
@@ -205,7 +226,7 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
         return sourceOf(record, request.rel).then((source) => download(session, source), refusalOf);
       }
       if (request.op === "preview") return refusalOf(refusedFor("machine-root"));
-      if (ACTION_OPS.has(request.op) || GIT_OPS.has(request.op)) return refusalOf(refusedFor("machine"));
+      if (ACTION_OPS.has(request.op) || GIT_OPS.has(request.op) || TASK_OPS.has(request.op) || SERVE_OPS.has(request.op)) return refusalOf(refusedFor("machine"));
       return { error: "ReadOnly" };
     }
 
@@ -226,6 +247,8 @@ export function createMachineFs({ registry, systems, store, ops = remoteFsOps, h
     }
 
     return {
+      /** Whether a mode op names a machine root, which answers it here instead of this computer's mode ops. */
+      ownsModeOp: (request) => MACHINE_MODE_OPS.has(request.op) && typeof request.root === "string" && Boolean(store.find(request.root)),
       /** Whether `machine` is a stored ssh system; a hello re-checks its roots on the next op. */
       scope(machine) {
         checks.delete(machine);

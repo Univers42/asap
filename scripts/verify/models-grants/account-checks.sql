@@ -2120,6 +2120,11 @@ BEGIN
       WHEN 'osionos_page_comments.status' THEN CASE WHEN p_col = 'decided_by' THEN '''accepted''' ELSE '''open''' END
       WHEN 'osionos_page_comments.decided_at' THEN CASE WHEN p_col = 'decided_by' THEN 'now()' ELSE 'NULL' END
       WHEN 'osionos_page_comments.decided_by' THEN CASE WHEN p_col = 'decided_by' THEN NULL ELSE 'NULL' END
+      -- app approvals (osionos_app_approvals_decided): pending = no decider and no time. A row
+      -- seeded for decided_by is a refusal (an approval would also owe an address digest).
+      WHEN 'osionos_app_approvals.state' THEN CASE WHEN p_col = 'decided_by' THEN '''refused''' ELSE '''pending''' END
+      WHEN 'osionos_app_approvals.decided_at' THEN CASE WHEN p_col = 'decided_by' THEN 'now()' ELSE 'NULL' END
+      WHEN 'osionos_app_approvals.decided_by' THEN CASE WHEN p_col = 'decided_by' THEN NULL ELSE 'NULL' END
       -- reactions: emoji CHECK is char_length 1..16; random text is longer
       WHEN 'osionos_page_comment_reactions.emoji' THEN '''ok'''
       ELSE NULL END;

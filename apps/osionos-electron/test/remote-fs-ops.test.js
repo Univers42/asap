@@ -105,3 +105,20 @@ test("MW20: a listing hides only our own temp grammar; a user's look-alike stays
   assert.deepEqual((await list(fakeClient(tree), ROOT, { rel: "" })).entries.map((shown) => shown.name),
     [".notes.osionos-x.tmp", `.osionos-${"A1".repeat(16)}.tmp`]);
 });
+
+test("stat requires a known owner and mode for files, and checks known folder modes", async () => {
+  const { stat } = await load();
+  const withMode = (mode) => {
+    const client = fakeClient(TREE);
+    const origStat = client.stat.bind(client);
+    client.stat = async (p) => ({ ...(await origStat(p)), uid: 42, ...(mode === undefined ? {} : { mode }) });
+    return client;
+  };
+  assert.equal((await stat(withMode(0o100444), ROOT, { rel: "a.md" }, 42)).readOnly, true);
+  assert.equal((await stat(withMode(0o100644), ROOT, { rel: "a.md" }, 42)).readOnly, false);
+  assert.equal((await stat(withMode(undefined), ROOT, { rel: "a.md" }, 42)).readOnly, true);
+  assert.equal((await stat(withMode(0o100644), ROOT, { rel: "a.md" })).readOnly, true);
+  assert.equal((await stat(withMode(0o100444), ROOT, { rel: "" })).readOnly, true);
+  assert.equal((await stat(withMode(0o100644), ROOT, { rel: "" })).readOnly, false);
+  assert.equal((await stat(withMode(undefined), ROOT, { rel: "" })).readOnly, false);
+});

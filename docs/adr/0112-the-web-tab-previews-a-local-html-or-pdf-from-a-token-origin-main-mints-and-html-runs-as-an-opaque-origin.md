@@ -1,6 +1,6 @@
 # 0112. The web tab previews a local .html or .pdf from a token origin that main mints, and an HTML preview runs as an opaque origin, the way Chromium runs file://
 
-- Status: accepted (2026-12-14). devil: PROCEED-WITH-CONDITIONS LP1–LP24 (2026-12-14). Amends ADR 0111 (BD2, BD3, BD4, BD14, BM1, WM1, the subframe rule).
+- Status: accepted (2026-12-14). devil: PROCEED-WITH-CONDITIONS LP1–LP24 (2026-12-14). Amends ADR 0111 (BD2, BD3, BD4, BD14, BM1, WM1, the subframe rule). Amended by ADR 0117 (a token gains refresh(token, byTab); HL4–HL9).
 - Date: 2026-12-14
 - Deciders: devil (ruling); the desktop builder (apps/osionos-electron) and the editor-client builder (osionos `src/editor-client/`) live with it.
 - Id note: ADR 0063 also uses LP1–LP24. Cite these as "ADR 0112 LPn".

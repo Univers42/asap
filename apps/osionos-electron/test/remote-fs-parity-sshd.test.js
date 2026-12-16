@@ -49,7 +49,8 @@ async function world(t) {
   const root = tree(t);
   const calls = (op, request) => [
     local[op](root, request.rel, request.offset, request.length),
-    link.run((client) => remote[op](client, root, request)),
+    // The sshd runs as this user, so the link's uid is ours: stat's readOnly then matches the local answer.
+    link.run((client) => remote[op](client, root, request, process.getuid())),
   ];
   return { both: (op, request) => Promise.all(calls(op, request)), calls };
 }

@@ -46,6 +46,15 @@ describe("tokenOf (LP8 grammar)", () => {
     assert.equal(sameToken(`https://${TOKEN}/a.html`, `https://${TOKEN}/a.html`), false);
     assert.equal(sameToken(null, null), false);
   });
+
+  it("sameToken compares a page's loads without their query or fragment, never their authority (FR15)", () => {
+    assert.equal(sameToken(`asap-preview://${TOKEN}/a.html#top`, `asap-preview://${TOKEN}/f.woff2?v=3`), true);
+    assert.equal(sameToken(`asap-preview://${TOKEN}?q`, `asap-preview://${TOKEN}/a.css?v=2#x`), true);
+    assert.equal(sameToken(`asap-preview://${TOKEN}/a.html`, `asap-preview://u@${TOKEN}/a.html?x`), false);
+    assert.equal(sameToken(`asap-preview://${TOKEN}/a.html`, `asap-preview://${TOKEN}:80/a.html?x`), false);
+    assert.equal(sameToken(`asap-preview://${TOKEN}/a.html`, `asap-preview://p${"b".repeat(26)}/a.html?${TOKEN}`), false);
+    assert.equal(tokenOf(`asap-preview://${TOKEN}/a.html?x=1`), null, "tokenOf stays strict (LP13)");
+  });
 });
 
 describe("createPreviewRegistry (LP8, LP9)", () => {

@@ -1,7 +1,7 @@
 // The gate in front of app://files/api/fs (ADR 0098 LF3): POST only, JSON only, from the files
 // origin and a files frame of the main window only, a body capped on the bytes that arrive, no CORS header
 // on any answer, and an events long-poll that ends by its deadline or its stream's cancel (U2).
-const { describe, it, beforeEach } = require("node:test");
+const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -57,7 +57,25 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
     api = open();
   });
 
+  afterEach(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
+
   const hello = async () => (await (await api.handle(post({ op: "hello" }))).json()).session;
+
+  it("accepts only a single literal file and no page approval for permission changes", async () => {
+    const session = await hello();
+    const ops = ["unlockable", "makeFileWritable", "makeFileReadOnly", "chainCheck", "dismissChain"];
+    for (const op of ops) {
+      const call = { session, op, root: ID_A, rel: "a.md" };
+      assert.equal((await api.handle(post(call))).status, 200);
+      for (const extra of [{ yes: true }, { recursive: true }, { mode: 420 }, { root: [] },
+        ...["", "../a", ["a"]].map((rel) => ({ rel }))]) {
+        assert.equal((await api.handle(post({ ...call, ...extra }))).status, 400);
+      }
+      // Main never expands a glob: `[`, `*` and `{` are part of a real file's name.
+      assert.equal((await api.handle(post({ ...call, rel: "notes [draft] *{1}.md" }))).status, 200);
+    }
+    assert.deepEqual(performed, ops.flatMap((op) => [op, op]));
+  });
 
   it("mints a session for the files frame and serves an op with it", async () => {
     const session = await hello();
@@ -160,6 +178,30 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
       { op: "duplicate", session, root: ID_A, rel: "a" },
     ];
     for (const body of good) assert.equal((await api.handle(post(body))).status, 200, JSON.stringify(body));
+  });
+
+  // The arm gate is retired (ruling 2026-12-15): windowFocus is refused like any unknown op.
+  it("refuses windowFocus with 400 shape, like any unknown op, running nothing", async () => {
+    const session = await hello();
+    const response = await api.handle(post({ op: "windowFocus", session }));
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: "shape" });
+    assert.deepEqual(performed, []);
+  });
+
+  it("takes a menu of known ids and a known reason only, and answers Unsupported with no popup wired", async () => {
+    const session = await hello();
+    const bad = [
+      { op: "menu", session, items: [{ id: "open", disabled: false }] },
+      { op: "menu", session, items: [{ id: "open", disabled: false, label: "x" }], held: null },
+      { op: "menu", session, items: [{ id: "rm -rf", disabled: false }], held: null },
+      { op: "menu", session, items: [{ id: "open", disabled: false }], held: "Say this" },
+    ];
+    for (const body of bad) assert.equal((await api.handle(post(body))).status, 400, JSON.stringify(body));
+    assert.deepEqual(performed, []);
+    const response = await api.handle(post({ op: "menu", session, items: [{ id: "open", disabled: false }], held: null }));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { error: "Unsupported" });
   });
 
   it("puts no Access-Control-Allow-* header on any answer (LF3)", async () => {

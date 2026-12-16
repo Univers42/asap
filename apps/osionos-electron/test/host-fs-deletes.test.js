@@ -197,6 +197,11 @@ describe("Delete to the Trash inside a This computer root (LF56-LF59, MW3)", { s
     assert.deepEqual(await remove("a/x"), { error: "Conflict" });
     answer = () => { fs.renameSync(at("a/x"), at("a/old2")); fs.mkdirSync(at("a/x")); return true; };
     assert.deepEqual(await remove("a/x"), { error: "Conflict" });
+    // Removed and written again: ext4 hands the new file the same inode number, so (dev, ino) alone matched.
+    fs.rmSync(at("a/x"), { recursive: true });
+    write("a/x", "first");
+    answer = () => { fs.rmSync(at("a/x")); write("a/x", "second"); return true; };
+    assert.deepEqual(await remove("a/x"), { error: "Conflict" });
     assert.deepEqual(trashed, []);
     assert.ok(has("a/x") && has("a/old") && has("a/old2"));
   });

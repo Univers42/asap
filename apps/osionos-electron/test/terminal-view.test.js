@@ -5,7 +5,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { toViewBounds, KEY_HOLD_MS } = require("../desktop-terminal-view");
+const { toViewBounds, KEY_HOLD_MS, FOCUS_BACK_MS } = require("../desktop-terminal-view");
 const { contents, event, key, CHORD, keyIsDropped, setup } = require("./support/terminal-view-fakes");
 const { OPAQUE_BACKGROUND } = require("../desktop-window-glass");
 
@@ -87,9 +87,9 @@ describe("the files edition's terminal view", () => {
     assert.equal(s.terminal.placeFromApp({ ...event(s.app), reply: () => assert.fail("no reply") }, RECT), undefined);
     assert.deepEqual(s.view().bounds, { x: 0, y: 500, width: 1280, height: 300 });
     const main = source("main.js");
-    assert.deepEqual(main.match(/ipcMain\.(?:on|handle)\("terminal[^"]*"/g), ['ipcMain.on("terminal:place"', 'ipcMain.on("terminal:show"', 'ipcMain.on("terminal:theme"', 'ipcMain.handle("terminal:clipboard-read"']);
+    assert.deepEqual(main.match(/ipcMain\.(?:on|handle)\("terminal[^"]*"/g), ['ipcMain.on("terminal:place"', 'ipcMain.on("terminal:show"', 'ipcMain.on("terminal:theme"', 'ipcMain.handle("terminal:clipboard-read"', 'ipcMain.handle("terminal:menu"']);
     assert.doesNotMatch(source("desktop-terminal-view.js"), /ipcMain/);
-    assert.doesNotMatch(source("terminal-preload.js"), /invoke\("(?!pty:create"|terminal:clipboard-read"\))/);
+    assert.doesNotMatch(source("terminal-preload.js"), /invoke\("(?!pty:create"|terminal:clipboard-read"\)|terminal:menu", fields\))/);
   });
 
   it("TP5: bounds become integer DIP inside the content area, or a hide", () => {
@@ -135,6 +135,25 @@ describe("the files edition's terminal view", () => {
     assert.equal(s.view().webContents.focusCalls, 0, "a sub-frame");
     s.terminal.showFromApp(event(s.app));
     assert.equal(s.view().webContents.focusCalls, 1);
+  });
+
+  it("#249: focusBack settles at once when focused, on the focus event, or after FOCUS_BACK_MS, and leaves no listener", async (t) => {
+    await setup().terminal.focusBack();
+    const late = setup({ focused: false });
+    let settled = false;
+    const waiting = late.terminal.focusBack().then(() => { settled = true; });
+    await Promise.resolve();
+    assert.equal(settled, false, "waits while the Run box still has focus");
+    late.win.focused = true;
+    late.win.emit("focus");
+    await waiting;
+    assert.equal(late.win.listens("focus"), false);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const never = setup({ focused: false });
+    const gaveUp = never.terminal.focusBack();
+    t.mock.timers.tick(FOCUS_BACK_MS);
+    await gaveUp;
+    assert.equal(never.win.listens("focus"), false);
   });
 
   it("TP6b: Ctrl+` in the main window focuses the shown view; in the view it hands focus back", () => {

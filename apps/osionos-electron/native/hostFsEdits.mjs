@@ -3,6 +3,7 @@
 // and a save lands past the rules in hostFsWrites. Split from hostFsSessions to keep each file to
 // one concern; the sessions own the queue, the box limiter and the broadcast these use.
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
+import { refusalOf } from "./hostFsWhy.mjs";
 import { GateRefusal } from "./hostFsLimits.mjs";
 import { createKeyedQueue, saveLanding, saveMode, sensitivePattern } from "./hostFsWrites.mjs";
 
@@ -86,7 +87,7 @@ export function createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, conf
     } catch (error) {
       session.saves.drop();
       if (error instanceof GateRefusal) throw error;
-      return { error: fsFail(error).wireCode };
+      return refusalOf(error);
     }
   }
 
