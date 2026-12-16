@@ -37,7 +37,7 @@ const MENU = `[...document.querySelectorAll("[data-menu-trigger]")].find((b) => 
 const NEW_TERMINAL = `document.querySelector('[data-menu-id="term.new"]')`;
 const SLOT = `document.querySelector('[data-testid="terminal-view-slot"]')`;
 
-async function openFromMenu(app) {
+export async function openFromMenu(app) {
   if (!(await clickAt(app, MENU))) return "no Terminal menu in the top bar";
   for (let i = 0; i < 10 && !(await evaluator(app)(`Boolean(${NEW_TERMINAL})`)); i++) await sleep(200);
   return (await clickAt(app, NEW_TERMINAL)) ? "" : "the Terminal menu has no New Terminal item";
