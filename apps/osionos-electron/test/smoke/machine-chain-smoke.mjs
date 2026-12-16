@@ -37,14 +37,18 @@ const say = (name, pass, detail) => verdicts.push(`${pass ? "PASS" : "FAIL"} ${n
 const info = (name, detail) => verdicts.push(`INFO ${name} — ${detail}`);
 const run = promisify(exec);
 // Main's boxes are answered by the caller's commands: the keys the machines steps ask for map to yes or no.
+// rested() waits out main's cap of 3 boxes per 10 s (native/hostFsLimits.mjs): the add's two boxes and the
+// show box used it up, so Make private… right after read "Another question is still open" (0.6.88, 2026-12-16).
+let lastBox = 0;
 const box = {
   settle() {},
   async pace() {},
+  async rested() { while (Date.now() - lastBox < 10_500) await new Promise((resolve) => setTimeout(resolve, 200)); },
   quiet: () => true,
   async answer(keys) {
     const command = keys === YES_SECOND ? yes : keys === CANCEL ? no : keys === "ok" ? ok : null;
     if (!command) return { answered: false };
-    try { await run(command, { timeout: 15_000 }); return { answered: true }; } catch { return { answered: false }; }
+    try { await run(command, { timeout: 15_000 }); return { answered: true }; } catch { return { answered: false }; } finally { lastBox = Date.now(); }
   },
 };
 
@@ -91,6 +95,7 @@ async function createIn(ctx, tree, iframe, sub, name) {
 async function makePrivateIn(ctx, tree, iframe, name, accept) {
   const { fr } = ctx;
   if (!(await until(() => fr.evaluate(tree, `Boolean(${button("Make private…")})`), Boolean, 5000))) return "no Make private… button";
+  await box.rested();
   await fr.press(tree, iframe, button("Make private…"));
   const asked = await box.answer(accept ? YES_SECOND : CANCEL);
   // A repair main cannot do opens its OK box instead of the question.
