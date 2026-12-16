@@ -1,0 +1,44 @@
+name: osionos desktop release retry
+
+# asap #255: GitHub cancels a macOS arm64 job it never found a runner for, and the release's publish
+# is skipped after it (0.6.71 took five attempts, 0.6.93 two). When a dispatched release ends and
+# every job that did not pass ended that way, scripts/release-retry.sh re-runs those jobs, waits for
+# the attempt, and checks again, up to the release's 5th attempt. Push builds are not re-run: they
+# publish nothing.
+# workflow_run fires only for the copy of this file on the default branch (main), with main's
+# checkout, so this file and the script live on main as well as develop.
+# Caveat: a release dispatched before a newer one was published can still pass on a later attempt;
+# its publish then refuses the older version (osionos-desktop-release.yml, "Newest version" step).
+
+on:
+  workflow_run:
+    workflows: ["osionos desktop release"]
+    types: [completed]
+
+concurrency:
+  group: osionos-desktop-release-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    # Each starved attempt waits about 17 minutes for a runner before GitHub cancels it.
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+          sparse-checkout: scripts/release-retry.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Re-run jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: bash scripts/release-retry.sh "$RUN_ID"
