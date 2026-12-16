@@ -4,18 +4,20 @@
 // whether the file landed or the shared-path sentence came back. The caller prepares the folders and
 // their modes on the machine and removes them after; this script only presses what a person presses.
 // usage: SMOKE_CDP_PORT=<port> node machine-chain-smoke.mjs <label> <user> <host> <ssh port> <home-relative
-//   folder> <row>=<sub|.|file>:<lands|refused|private-no|private-yes|writable>... --box-yes CMD --box-no CMD [--box-ok CMD]
+//   folder> <row>=<sub|.|file>:<lands|refused|private-no|private-yes|writable|reloads>... --box-yes CMD --box-no CMD [--box-ok CMD]
 // private-no / private-yes (ADR 0116 B, rows a7/a8/b3): the create is refused, then the notice's
 // "Make private…" is pressed and main's box answered Cancel or Make private; the caller reads the
 // folder's mode on the machine afterwards. --box-ok answers main's "Cannot make … private" box.
 // writable (ruling R261, asap #261): `file` is a read-only file of ours in the folder; its tab's Make
 // writable… is pressed, main's box answered yes, then "w" typed at the end and saved. The caller reads
 // the file's mode and bytes on the machine afterwards.
+// reloads (asap #242): `file` is an HTML page of the folder; Open Live Preview shows it in the web tab, then
+// its own tab saves "live242" at its end, and the web tab must reload by itself and show the word.
 // Caveat: "lands" is read from the tree listing the new file within 12 s and "refused" from the
 // explorer's notice sentence; a slow machine reads FAIL, never PASS. Rows run in the given order.
 import { exec } from "node:child_process";
 import { promisify } from "node:util";
-import { cdp, pageTarget } from "./smoke-cdp.mjs";
+import { CDP_HTTP, cdp, pageTarget } from "./smoke-cdp.mjs";
 import { page, until } from "./machines-page.mjs";
 import { FILES_PAGE, frames, machineIframe, option, button, paneIframe, treeRow } from "./machines-frames.mjs";
 import { CANCEL, YES_SECOND } from "./machines-boxes.mjs";
@@ -31,8 +33,8 @@ const ok = flag("--box-ok") ?? yes;
 const [label, user, host, sshPort, folder, ...specs] = argv;
 const SHARED = /can be changed by other accounts on that machine/;
 const rows = `[...document.querySelectorAll("[role=treeitem]")].map((n) => n.getAttribute("aria-label"))`;
-if (!yes || !no || !folder || !specs.length || specs.some((s) => !/^[\w-]+=[^:]+:(lands|refused|private-no|private-yes|writable)$/.test(s))) {
-  console.error("usage: node machine-chain-smoke.mjs <label> <user> <host> <port> <folder> <row>=<sub|.|file>:<lands|refused|private-no|private-yes|writable>... --box-yes CMD --box-no CMD [--box-ok CMD]");
+if (!yes || !no || !folder || !specs.length || specs.some((s) => !/^[\w-]+=[^:]+:(lands|refused|private-no|private-yes|writable|reloads)$/.test(s))) {
+  console.error("usage: node machine-chain-smoke.mjs <label> <user> <host> <port> <folder> <row>=<sub|.|file>:<lands|refused|private-no|private-yes|writable|reloads>... --box-yes CMD --box-no CMD [--box-ok CMD]");
   process.exit(2);
 }
 
@@ -134,6 +136,39 @@ async function makeWritableIn(ctx, tree, iframe, name) {
   return alert ? `alert ${JSON.stringify(alert.slice(0, 160))}` : "writable";
 }
 
+// asap #242: the web tab's mark is set once it loaded; a reload by itself clears it. Caveat: 15 s for
+// the save and the reload over the link; a slower machine reads FAIL, never a pass.
+async function livePreviewIn(ctx, tree, iframe, name) {
+  const { p, fr } = ctx;
+  const row = `${treeRow(name)}?.querySelector("div")`;
+  if (!(await openMenu(ctx, tree, iframe, row))) return "no menu";
+  await chooseItem(ctx, tree, iframe, "Open Live Preview");
+  const web = await until(async () => (await (await fetch(`${CDP_HTTP}/json`)).json()).find((t) => t.url.startsWith("asap-preview://") && t.url.endsWith(`/${name}`)), Boolean, 15_000);
+  if (!web) return "no live preview tab";
+  const view = cdp(web.webSocketDebuggerUrl);
+  await view.ready;
+  const inView = async (expression) => (await view.send("Runtime.evaluate", { expression, returnByValue: true })).result?.result?.value;
+  try {
+    if (!(await until(() => inView(`document.readyState === "complete" && (window.__mark242 = 1) === 1`), Boolean, 10_000))) return "the preview never loaded";
+    const before = new Set((await fr.live()).map((f) => f.id));
+    await fr.press(tree, iframe, row);
+    const pane = await fr.find((u, f) => u.startsWith(`${FILES_PAGE}?machine=`) && !before.has(f.id), `Boolean(document.querySelector(".monaco-editor .view-lines"))`, 20_000);
+    if (!pane) return "no tab for the page";
+    await typeAtEnd({ ...ctx, filePane: pane }, "live242");
+    const sent = Date.now();
+    await p.key("s", "KeyS", 2);
+    // HL9 asks for the new bytes within 1 s of the save; the poll is every 250 ms, so the ms is an upper bound.
+    if (await until(() => inView(`!window.__mark242 && document.body.innerText.includes("live242")`), Boolean, 15_000)) {
+      ctx.info(`${name} reload-ms`, String(Date.now() - sent));
+      return "reloads";
+    }
+    return `no reload: ${JSON.stringify(await inView("({ mark: window.__mark242 ?? null, text: document.body.innerText.slice(0, 80) })").catch(() => null))}`;
+  } finally {
+    view.close();
+  }
+}
+
+const ACTS = { writable: makeWritableIn, reloads: livePreviewIn };
 const c = cdp((await pageTarget()).webSocketDebuggerUrl);
 await c.ready;
 for (const domain of ["Runtime", "Log", "Network", "Page"]) await c.send(`${domain}.enable`);
@@ -151,7 +186,7 @@ try {
   for (const spec of tree ? specs : []) {
     const [, row, sub, want] = /^([\w-]+)=([^:]+):([\w-]+)$/.exec(spec);
     const name = `chain-${row}.txt`;
-    const created = want === "writable" ? await makeWritableIn(ctx, tree, machineIframe(added.id), sub) : await createIn(ctx, tree, machineIframe(added.id), sub, name);
+    const created = ACTS[want] ? await ACTS[want](ctx, tree, machineIframe(added.id), sub) : await createIn(ctx, tree, machineIframe(added.id), sub, name);
     const repairs = want.startsWith("private-");
     const got = repairs && created === "refused" ? await makePrivateIn(ctx, tree, machineIframe(added.id), name, want === "private-yes") : created;
     const expected = { "private-no": "kept", "private-yes": "private" }[want] ?? want;
