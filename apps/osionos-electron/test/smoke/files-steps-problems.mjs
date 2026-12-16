@@ -15,6 +15,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { until } from "./machines-page.mjs";
 import { FILES_PAGE, treeRow } from "./machines-frames.mjs";
+import { drawRow } from "./machines-tree.mjs";
 import { DISK_ROOT } from "./files-disk-fixture.mjs";
 import { BROKEN_JSON, BROKEN_LINE, BROKEN_TS, FIXED_TEXT, JSON_FILES, TS_FILES } from "./files-problems-fixture.mjs";
 import { activeTab, aliveIn, aliveInPanes, chip, collected, languageWorkers, openFile, paneFrames, problemRow, pss, settle, sleep, startedIn, watchWorkers, workers } from "./files-problems-probe.mjs";
@@ -63,7 +64,10 @@ export async function turnTsProblemsOn(ctx) {
     if (!section || !frame || frame.getBoundingClientRect().height > 0) return;
     [...section.querySelectorAll("button")].find((n) => n.textContent.trim() === "This computer")?.click();
   })()`);
-  ctx.tree = await fr.find((u) => u.startsWith(FILES_PAGE) && !u.includes("?machine="), `Boolean(${treeRow(TS_FILES[0])})`, 20_000);
+  // The reloaded list starts at its top and draws only the rows in view; the fixture's earlier
+  // steps add files and folders above the TS ones, so the frame is found by its tree, then scrolled.
+  const tree = await fr.find((u) => u.startsWith(FILES_PAGE) && !u.includes("?machine="), `Boolean(document.querySelector("[role=tree]"))`, 20_000);
+  ctx.tree = tree && (await drawRow(fr, tree, treeRow(TS_FILES[0]))) ? tree : null;
 }
 
 async function tsOffByDefault(ctx) {
@@ -141,8 +145,10 @@ async function parkedPanes({ p, info }, panes) {
   }
   const shown = [];
   const parked = [];
+  const seen = [];
   for (const frame of panes) {
     const el = elements.find((item) => item.src === frame.url && (!shared || item.frameId === frame.id));
+    seen.push(`${el ? `${el.visible ? "visible" : "hidden"} ${Math.round(el.width)}x${Math.round(el.height)}` : "no element"}: ts ${startedIn(frame, TS_WORKER)}/${aliveIn(frame, TS_WORKER)}, editor ${startedIn(frame, EDITOR_WORKER)}/${aliveIn(frame, EDITOR_WORKER)} started/alive`);
     if (!el) continue;
     // WB74 can dispose the shown TS worker while Monaco still needs its editor worker.
     if (el.visible && el.width > 0 && el.height > 0) shown.push(frame);
@@ -150,6 +156,7 @@ async function parkedPanes({ p, info }, panes) {
   }
   const counts = shown.map((frame) => `${aliveIn(frame, TS_WORKER)} TS and ${aliveIn(frame, EDITOR_WORKER)} editor workers alive`);
   info("wb63-shown-frame", (counts.join(", ") || "no shown pane") + (shared ? "; multiple iframes share one src" : ""));
+  info("wb63-pane-frames", `${elements.length} file iframes in the page; ${seen.join("; ")}`);
   return parked;
 }
 
