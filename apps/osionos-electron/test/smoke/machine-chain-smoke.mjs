@@ -4,20 +4,24 @@
 // whether the file landed or the shared-path sentence came back. The caller prepares the folders and
 // their modes on the machine and removes them after; this script only presses what a person presses.
 // usage: SMOKE_CDP_PORT=<port> node machine-chain-smoke.mjs <label> <user> <host> <ssh port> <home-relative
-//   folder> <row>=<sub|.>:<lands|refused|private-no|private-yes>... --box-yes CMD --box-no CMD [--box-ok CMD]
+//   folder> <row>=<sub|.|file>:<lands|refused|private-no|private-yes|writable>... --box-yes CMD --box-no CMD [--box-ok CMD]
 // private-no / private-yes (ADR 0116 B, rows a7/a8/b3): the create is refused, then the notice's
 // "Make private…" is pressed and main's box answered Cancel or Make private; the caller reads the
 // folder's mode on the machine afterwards. --box-ok answers main's "Cannot make … private" box.
+// writable (ruling R261, asap #261): `file` is a read-only file of ours in the folder; its tab's Make
+// writable… is pressed, main's box answered yes, then "w" typed at the end and saved. The caller reads
+// the file's mode and bytes on the machine afterwards.
 // Caveat: "lands" is read from the tree listing the new file within 12 s and "refused" from the
 // explorer's notice sentence; a slow machine reads FAIL, never PASS. Rows run in the given order.
 import { exec } from "node:child_process";
 import { promisify } from "node:util";
 import { cdp, pageTarget } from "./smoke-cdp.mjs";
 import { page, until } from "./machines-page.mjs";
-import { frames, machineIframe, option, button, treeRow } from "./machines-frames.mjs";
+import { FILES_PAGE, frames, machineIframe, option, button, paneIframe, treeRow } from "./machines-frames.mjs";
 import { CANCEL, YES_SECOND } from "./machines-boxes.mjs";
 import { addMachine } from "./machines-steps-add.mjs";
 import { areaPoint, chooseItem, nameInput, openMenu } from "./machines-tree.mjs";
+import { typeAtEnd } from "./machines-steps-write.mjs";
 
 const argv = process.argv.slice(2);
 const flag = (name) => { const at = argv.indexOf(name); return at < 0 ? null : argv.splice(at, 2)[1]; };
@@ -27,8 +31,8 @@ const ok = flag("--box-ok") ?? yes;
 const [label, user, host, sshPort, folder, ...specs] = argv;
 const SHARED = /can be changed by other accounts on that machine/;
 const rows = `[...document.querySelectorAll("[role=treeitem]")].map((n) => n.getAttribute("aria-label"))`;
-if (!yes || !no || !folder || !specs.length || specs.some((s) => !/^[\w-]+=[^:]+:(lands|refused|private-no|private-yes)$/.test(s))) {
-  console.error("usage: node machine-chain-smoke.mjs <label> <user> <host> <port> <folder> <row>=<sub|.>:<lands|refused|private-no|private-yes>... --box-yes CMD --box-no CMD [--box-ok CMD]");
+if (!yes || !no || !folder || !specs.length || specs.some((s) => !/^[\w-]+=[^:]+:(lands|refused|private-no|private-yes|writable)$/.test(s))) {
+  console.error("usage: node machine-chain-smoke.mjs <label> <user> <host> <port> <folder> <row>=<sub|.|file>:<lands|refused|private-no|private-yes|writable>... --box-yes CMD --box-no CMD [--box-ok CMD]");
   process.exit(2);
 }
 
@@ -110,6 +114,26 @@ async function makePrivateIn(ctx, tree, iframe, name, accept) {
   return `not landed: ${notice || "no notice"}`;
 }
 
+// R261: the file's tab offers Make writable…; once main's box is answered yes the offer goes and a typed
+// save is sent. "writable" means no alert in the tab within 3 s of the save, not that the bytes landed.
+async function makeWritableIn(ctx, tree, iframe, name) {
+  const { p, fr } = ctx;
+  const before = new Set((await fr.live()).map((f) => f.id));
+  await fr.press(tree, iframe, `${treeRow(name)}?.querySelector("div")`);
+  const offer = button("Make writable…");
+  const pane = await fr.find((u, f) => u.startsWith(`${FILES_PAGE}?machine=`) && !before.has(f.id), `Boolean(${offer})`, 15_000);
+  if (!pane) return "no Make writable… in the file's tab";
+  await box.rested();
+  await fr.press(pane, paneIframe, offer);
+  const asked = await box.answer(YES_SECOND);
+  const lifted = await until(() => fr.evaluate(pane, `!${offer}`), Boolean, 8000);
+  if (!asked.answered || !lifted) return `box ${asked.answered ? "answered" : "not answered"}, offer ${lifted ? "gone" : "still shown"}`;
+  await typeAtEnd({ ...ctx, filePane: pane }, "w");
+  await p.key("s", "KeyS", 2);
+  const alert = await until(() => fr.evaluate(pane, `document.querySelector("[role=alert]")?.innerText ?? ""`), Boolean, 3000);
+  return alert ? `alert ${JSON.stringify(alert.slice(0, 160))}` : "writable";
+}
+
 const c = cdp((await pageTarget()).webSocketDebuggerUrl);
 await c.ready;
 for (const domain of ["Runtime", "Log", "Network", "Page"]) await c.send(`${domain}.enable`);
@@ -127,14 +151,14 @@ try {
   for (const spec of tree ? specs : []) {
     const [, row, sub, want] = /^([\w-]+)=([^:]+):([\w-]+)$/.exec(spec);
     const name = `chain-${row}.txt`;
-    const created = await createIn(ctx, tree, machineIframe(added.id), sub, name);
+    const created = want === "writable" ? await makeWritableIn(ctx, tree, machineIframe(added.id), sub) : await createIn(ctx, tree, machineIframe(added.id), sub, name);
     const repairs = want.startsWith("private-");
     const got = repairs && created === "refused" ? await makePrivateIn(ctx, tree, machineIframe(added.id), name, want === "private-yes") : created;
     const expected = { "private-no": "kept", "private-yes": "private" }[want] ?? want;
     say(row, got === expected, `${sub === "." ? "the folder itself" : sub}: want ${expected}, got ${got}`);
     // A file that landed opens in a tab, and that tab takes focus from the next row's name input.
     // Caveat: a fixed 1.5 s; a tab slower to open than that still eats the next input (reads FAIL).
-    if (got === "lands" || got === "private") await new Promise((resolve) => setTimeout(resolve, 1500));
+    if (got === "lands" || got === "private" || got === "writable") await new Promise((resolve) => setTimeout(resolve, 1500));
     // A notice left by a refused or kept row stays over the tree and the next row's menu does not open.
     const dismiss = button("Dismiss message");
     if (await fr.evaluate(tree, `Boolean(${dismiss})`)) await fr.press(tree, machineIframe(added.id), dismiss);
