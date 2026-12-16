@@ -158,7 +158,9 @@ describe("the main-frame refusal (BM1)", () => {
     const { ses } = await open({ resolveHost, problems });
     const webContents = { id: 5 };
     assert.deepEqual(await decide(ses, { url: "http://broken.example/", resourceType: "mainFrame", webContents }), { cancel: true });
-    assert.deepEqual(problems, [{ contents: webContents, problem: { kind: "failed", detail: "ERR_NAME_NOT_RESOLVED" }, title: "" }]);
+    assert.deepEqual(problems, [{ contents: webContents, asked: "http://broken.example/", problem: { kind: "failed", detail: "ERR_NAME_NOT_RESOLVED", code: -105, retryable: false }, title: "" }]);
+    await decide(ses, { url: "http://broken.example/", resourceType: "mainFrame", method: "GET", webContents });
+    assert.equal(problems.at(-1).problem.retryable, true, "a GET whose name was lost may be asked again");
   });
 
   it("reports nothing when a subresource is cancelled", async () => {

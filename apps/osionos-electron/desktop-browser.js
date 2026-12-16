@@ -71,6 +71,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   };
   const report = (tab, patch) => {
     Object.assign(tab, patch);
+    if (patch.problem === null) tab.asked = null;
     if ("url" in patch) tab.chainUrl = patch.url;
     toPage("browser:state", stateOf(tab));
   };
@@ -78,7 +79,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   const onReport = (contents, patch) => { const tab = tabOf(contents); if (tab) report(tab, { ...patch, url: contents.getURL() }); };
   // ADR 0112 HL6-HL12: a preview's reload goes through the live pace; a web page's straight to its view.
   const live = createPreviewLive({ previews, contentsOf: liveContents, timers, now, watch });
-  const reloadTab = (tab) => { if (!live.reload(tab)) liveContents(tab)?.reload(); };
+  const reloadTab = (tab) => { if (live.reload(tab)) return; if (tab.asked && tab.problem?.retryable) load(tab, tab.asked); else liveContents(tab)?.reload(); };
   const electronUi = ui || { get Menu() { return require("electron").Menu; }, get clipboard() { return require("electron").clipboard; }, get dialog() { return require("electron").dialog; } };
   const menu = createPreviewMenu({ previews, ui: electronUi, toPage, reload: reloadTab, win });
 

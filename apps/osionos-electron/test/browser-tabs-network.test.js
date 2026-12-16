@@ -72,7 +72,18 @@ describe("the refusal the tab reports", () => {
     assert.deepEqual(await w.tabs.open("t1", "http://no-such-host-zz9.invalid/"), { ok: true, url: "http://no-such-host-zz9.invalid/" });
     assert.deepEqual(await decide(w.ses, { url: "http://no-such-host-zz9.invalid/", resourceType: "mainFrame", webContents: wc }), { cancel: true });
     const last = w.states().at(-1);
-    assert.deepEqual([last.problem, last.title], [{ kind: "failed", detail: "ERR_NAME_NOT_RESOLVED" }, ""]);
+    assert.deepEqual([last.problem, last.title], [{ kind: "failed", detail: "ERR_NAME_NOT_RESOLVED", code: -105, retryable: false }, ""]);
+    assert.equal("asked" in last, false, "the page is not told the address main keeps");
+    // No method was seen, so Reload stays the page before; a GET's lost name is asked again itself.
+    w.tabs.act("t1", "reload");
+    assert.deepEqual([wc.reloads, wc.loads.length], [1, 2]);
+    await decide(w.ses, { url: "http://no-such-host-zz9.invalid/", resourceType: "mainFrame", method: "GET", webContents: wc });
+    assert.equal(w.states().at(-1).problem.retryable, true);
+    w.tabs.act("t1", "reload");
+    assert.deepEqual([wc.reloads, wc.loads.at(-1)], [1, "http://no-such-host-zz9.invalid/"]);
+    wc.emit("did-start-loading");
+    w.tabs.act("t1", "reload");
+    assert.equal(wc.reloads, 2, "a new load forgets the address the filter kept");
   });
 
   it("drops the last page's title when it blocks a private address", async () => {

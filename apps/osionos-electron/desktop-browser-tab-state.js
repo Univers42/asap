@@ -6,8 +6,9 @@ const TAB_ID = /^[A-Za-z0-9_.:-]{1,128}$/u;
 
 const isTabId = (tabId) => typeof tabId === "string" && TAB_ID.test(tabId);
 const liveContents = (tab) => (tab && tab.view && !tab.view.webContents.isDestroyed() ? tab.view.webContents : null);
-// lane: who opened it (the web tab's own, or one app's); paused: its page is frozen while hidden.
-const newTab = (tabId) => ({ id: tabId, lane: null, view: null, url: "", chainUrl: "", title: "", loading: false, problem: null, shown: false, paused: false, lastShown: 0, idle: null, retired: null, retires: 0 });
+// lane: who opened it (the web tab's own, or one app's); paused: its page is frozen while hidden;
+// asked: the address of a load the filter cancelled for a lost name, kept for the reload.
+const newTab = (tabId) => ({ id: tabId, lane: null, view: null, url: "", chainUrl: "", title: "", loading: false, problem: null, shown: false, paused: false, lastShown: 0, idle: null, retired: null, retires: 0, asked: null });
 
 // WR-1 (ruling 2026-12-16): main says why it closed a view ("idle" or "room"), whether the view was
 // on screen then, and which close this is, so the page loads the address again only for a tab its
