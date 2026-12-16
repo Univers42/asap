@@ -9,8 +9,11 @@
 // Caveat: CDP input is dispatched, not a hardware event, and nothing here measures the screen: OS
 // input latency, the compositor and, for an app's tab, the native view's own show (measured in
 // main, ruling apps-os AO2) are not in these numbers. On Xvfb a frame is software-rendered.
-const [port, runsArg = "15"] = process.argv.slice(2);
+const [port, runsArg = "30"] = process.argv.slice(2);
 const RUNS = Number(runsArg);
+// Runs that are made and not counted (ruling apps-os AO40): the first pays for lazy chunks, the
+// next few for caches still filling.
+const WARMUP = 5;
 const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
 const page = targets.find((t) => t.type === "page" && t.url.includes("osionos/index"));
 const ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -60,16 +63,15 @@ const until = async (expression, ms = 4000) => { const end = Date.now() + ms; wh
 let worst = 0;
 for (const step of interactions) {
   const samples = [];
-  for (let run = 0; run <= RUNS; run += 1) {
+  for (let run = 0; run < WARMUP + RUNS; run += 1) {
     if (step.before) { await press(await centre(step.before)); await until(step.ready); await pause(250); }
     const at = await centre(step.at);
     if (!at) { console.log(`SKIP ${step.name} — its control is not on the page`); break; }
     await arm(step.done);
     await press(at);
     const sample = await value("globalThis.__timing");
-    // The first run pays for lazy chunks and is not counted.
-    if (run > 0 && sample) samples.push(sample);
-    if (run > 0 && !sample) samples.push({ dom: 3000, frame: 3000 });
+    // An interaction the page never answered counts as its 3 s wait, so it cannot hide.
+    if (run >= WARMUP) samples.push(sample ?? { dom: 3000, frame: 3000 });
     await pause(250);
     if (step.back) { await press(await centre(step.back)); await until(step.settled); await pause(250); }
   }
