@@ -12,7 +12,9 @@ where it was. A tab follows its file after Cut and Paste. A link that points out
 says so in the Explorer and opens no tab. On a Mac, the first start makes its workspace in
 `~/ASAP`, so the system asks nothing about Documents until you open a folder there. Make
 writable… also unlocks a file locked in Finder, and works on a read-only file of yours on a
-machine; Make private… narrows a setgid or sticky team folder on a machine and keeps those bits.
+machine; Make private… narrows a setgid or sticky team folder on a machine and keeps those bits. When
+another account on this computer can change a folder on the way to an open file, its tab says so
+in one quiet line, with Make private… when those folders are yours. Saves keep working either way.
 
 These builds are **not code-signed** by Apple or Microsoft, so your system warns before the
 first launch. **Verify the file first, and bypass the warning only after the check passes:**
