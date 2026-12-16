@@ -19,6 +19,7 @@ import { drawRow } from "./machines-tree.mjs";
 import { DISK_ROOT } from "./files-disk-fixture.mjs";
 import { BROKEN_JSON, BROKEN_LINE, BROKEN_TS, FIXED_TEXT, JSON_FILES, TS_FILES } from "./files-problems-fixture.mjs";
 import { activeTab, aliveIn, aliveInPanes, chip, collected, languageWorkers, openFile, paneFrames, problemRow, pss, settle, sleep, startedIn, watchWorkers, workers } from "./files-problems-probe.mjs";
+import { stepsLanguageMenu } from "./files-steps-language-menu.mjs";
 import { stepsPark } from "./files-steps-park.mjs";
 import { B10_HARD_STOP_MIB, MIN_PARKED, OVER_DEV_TREE_MIB, PER_PARKED_MIB, TEN_DELTA_MIB, TS1_DELTA_MIB } from "./memory-medians.mjs";
 
@@ -271,6 +272,7 @@ export async function stepsProblems(ctx) {
   await tenTabs(ctx);
   await stepsPark(ctx);
   wb22(ctx);
+  await stepsLanguageMenu(ctx);
   await closeTabs(ctx, [BROKEN_JSON, BROKEN_TS, ...TS_FILES]);
   await tenJsonTabs(ctx);
   const back = await closeTabs(ctx, JSON_FILES);
