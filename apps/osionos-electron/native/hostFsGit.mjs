@@ -9,7 +9,7 @@ import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { isFsRel } from "./.generated/hostfs/fs-wire.mjs";
-import { intoTrash, trashRefusal } from "./hostFsDeletes.mjs";
+import { heldIdentity, intoTrash, trashRefusal } from "./hostFsDeletes.mjs";
 import { entryOf } from "./hostFsEntryChecks.mjs";
 import { LOG_FORMAT, parseLog, parseStatus } from "./gitParse.mjs";
 import { touchesGit } from "./hostFsWrites.mjs";
@@ -104,17 +104,14 @@ export function createGitOps({ rootOf, editable, inOneBox, platform, runner, con
     return value !== undefined && value !== "unspecified" && value !== "unset";
   }
 
-  // SR3: the file that goes to the Trash and its identity; a link is refused by the delete's MW3 seam. A file
-  // removed and written again while the box is open gets its inode number back (measured: ext4, the swap
-  // test), so the change time and the size are part of it. Caveat: on a disk with coarse ctime and no
-  // stable inodes (FAT, exFAT), a swap within one tick to a file of the same size still reads as the same.
+  // SR3: the file that goes to the Trash and its LF59 identity; a link is refused by the delete's MW3 seam.
   async function onDisk(root, rel) {
     const entry = await entryOf(root, rel);
     const info = await lstat(entry, { bigint: true }).catch((error) => { throw fsFail(error); });
     const why = trashRefusal(info, platform);
     if (why) throw refusedFor(why);
     if (!info.isFile()) throw fsFail("Conflict");
-    return { entry, identity: `${info.dev}:${info.ino}:${info.ctimeNs}:${info.size}` };
+    return { entry, identity: heldIdentity(info) };
   }
 
   async function discard(root, { root: rootId, rel, kind }) {
