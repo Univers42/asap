@@ -143,11 +143,14 @@ export async function stepsSameFrame(ctx) {
   ctx.box.settle();
   info("same-frame-fold-local", String(await fr.evaluate(tree, fold("Local", false))));
   info("same-frame-fold-repo", String(await fr.evaluate(tree, fold("Repo", false))));
+  // The Run steps' Build root, when already added, takes the room the root-space drop needs too.
+  info("same-frame-fold-build", String(await fr.evaluate(tree, fold("Build", false))));
   await until(() => fr.evaluate(tree, `Boolean(${treeRow(OTHER.tray)}) && !${treeRow(DISK.save)}`), Boolean, 5000);
   await ontoRow(ctx);
   await ontoRoot(ctx);
   await ctx.p.shot("this-computer-after-same-frame-drags");
   info("same-frame-unfold-repo", String(await fr.evaluate(tree, fold("Repo", true))));
+  info("same-frame-unfold-build", String(await fr.evaluate(tree, fold("Build", true))));
   info("same-frame-unfold-local", String(await fr.evaluate(tree, fold("Local", true))));
   await until(() => fr.evaluate(tree, `Boolean(${treeRow(DISK.save)})`), Boolean, 5000);
   // Local comes back scrolled to its end; the later steps' rows scroll "nearest" from the top, and
