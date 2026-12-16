@@ -11,7 +11,7 @@ const { guardView } = require("./desktop-browser-view");
 const { isTabId, liveContents, newTab, stateOf } = require("./desktop-browser-tab-state");
 const { viewBounds } = require("./desktop-view-bounds");
 const { createPreviewRegistry } = require("./desktop-browser-preview");
-const { createPreviewHandler } = require("./desktop-browser-preview-serve");
+const { previewServers } = require("./desktop-browser-preview-serve");
 const { createPreviewLive } = require("./desktop-preview-live");
 const { createPreviewMenu } = require("./desktop-preview-menu");
 
@@ -104,7 +104,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
       network,
       onReport,
       preview: {
-        serve: createPreviewHandler({ entryOf: previews.entryOf }),
+        ...previewServers({ entryOf: previews.entryOf }),
         boundHere: (contents, url) => { const tab = tabOf(contents); return Boolean(tab) && previews.isBoundTo(url, tab.id); },
       },
     }).then((ses) => { browserSession = ses; adopt(ses); return ses; }, (error) => { partition = null; throw error; });

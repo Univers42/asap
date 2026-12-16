@@ -85,8 +85,8 @@ fingerprint in its own box before anything is saved, and uses the first route th
 
 An HTML file opens as a page in a web tab: choose **Open Preview to the Side** from its menu. The
 page runs as if opened from disk, with no access to your other files or to ASAP. Its own style
-sheets, classic scripts and images load. Web fonts it loads with `@font-face` do not load, and its
-text shows in the system font. Module scripts, workers and `fetch` of its local files do not load
-either.
+sheets, classic scripts, images and the fonts it names with `@font-face` load. A file named like a
+font that is not one does not load. Module scripts, workers and `fetch` of its local files do not
+load.
 
 Not in this release: Intel Macs, sharing, signing in to an online workspace, and AI.

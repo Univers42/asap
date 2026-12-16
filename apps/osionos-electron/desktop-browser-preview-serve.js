@@ -8,18 +8,24 @@
 // fetches local JSON or loads module scripts breaks; it can still reach the public internet as any
 // browser page can, and so tell its author it was opened.
 // Caveat (HL3): the scheme is registered without corsEnabled (HL1), so the page gets zero bytes from
-// every CORS-mode load (@font-face fonts, fetch, XHR, module scripts, CSS and JSON modules, workers),
-// even though such a request may still reach this handler. Text falls back to system fonts; a
-// return of fonts needs a new ruling.
+// every CORS-mode load (fetch, XHR, module scripts, CSS and JSON modules, workers), even though such a
+// request may still reach this handler. A font load is the one exception: the partition redirects it
+// to asap-font://, answered by createFontHandler below (asap #245).
 
 const fs = require("node:fs");
 const path = require("node:path");
 const { Readable } = require("node:stream");
-const { typeOf, REFUSAL } = require("./desktop-browser-types");
+const { typeOf, REFUSAL, isFontName, isFontFile } = require("./desktop-browser-types");
 
 const MAX_BYTES = 512 * 1024 * 1024;
 const SANDBOX = "sandbox allow-scripts allow-forms";
-const ASSET_URL = /^asap-preview:\/\/(p[a-z2-7]{26})(\/[^?#]*)?(?:[?#].*)?$/su;
+const urlOf = (scheme) => new RegExp(`^${scheme}:\\/\\/(p[a-z2-7]{26})(\\/[^?#]*)?(?:[?#].*)?$`, "su");
+const ASSET_URL = urlOf("asap-preview");
+const FONT_URL = urlOf("asap-font");
+// FR6: a font past this is refused (the biggest CJK web fonts are about 20 MiB).
+const FONT_MAX_BYTES = 32 * 1024 * 1024;
+// FR10: the page is an opaque origin (LP1), so its font loads carry Origin: null.
+const FONT_CORS = Object.freeze({ "access-control-allow-origin": "null" });
 const RAW_REFUSED = /%2f|%5c|\\/iu;
 const OPEN_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0);
 
@@ -73,8 +79,8 @@ async function openChecked(fsp, { real, found }) {
   }
 }
 
-const answer = (request, type, size, body) =>
-  new Response(request.method === "HEAD" ? null : body, { status: 200, headers: headersFor(type, size) });
+const answer = (request, type, size, body, extra = null) =>
+  new Response(request.method === "HEAD" ? null : body, { status: 200, headers: { ...headersFor(type, size), ...extra } });
 
 // Hands out 1 MiB copies, so the token's one Buffer is never transferred or detached by a consumer
 // and a second request (Chromium's PDF viewer re-asks) finds it whole.
@@ -95,11 +101,14 @@ function bodyOf(buffer, { done = () => {}, dead = () => false } = {}) {
 
 const once = (work) => { let ran = false; return () => { if (!ran) { ran = true; work(); } }; };
 
+const isHidden = (segment) => segment.startsWith(".");
+
 // BF32-BF36: a machine token reads each asset through its source once, then answers it from the
 // token's cache. The source owns every path and type check; any failure it reports is the same 404.
-async function serveMachine(request, entry, segments) {
+// A font (FR9) spends the same read budget and must also pass FR8.
+async function serveMachine(request, entry, segments, font = false) {
   const machine = entry.machine;
-  if (segments.length === 0 || segments.some((segment) => segment.startsWith("."))) return refuse(404);
+  if (segments.length === 0 || segments.some(isHidden)) return refuse(404);
   const key = segments.join("/");
   let item = machine.cached(key);
   if (!item) {
@@ -109,8 +118,9 @@ async function serveMachine(request, entry, segments) {
     if (!item) return refuse(got?.status === 503 ? 503 : 404);
   }
   const done = once(() => machine.unpin(item));
+  if (font && !isFontFile(key, item.buffer)) { done(); return refuse(404); }
   if (request.method === "HEAD") done();
-  return answer(request, item.type, item.buffer.length, bodyOf(item.buffer, { done, dead: machine.dead }));
+  return answer(request, item.type, item.buffer.length, bodyOf(item.buffer, { done, dead: machine.dead }), font ? FONT_CORS : null);
 }
 
 // BF24: a single-file token answers its one name and 404s every other path under it.
@@ -153,6 +163,56 @@ function createPreviewHandler({ folderOf, entryOf, fsp = fs.promises }) {
   };
 }
 
+// FR7: the LP4 resolve and the dev/inode-checked open, then the whole file, or null past the cap or
+// when the file shrank under the read.
+async function readFont(fsp, folder, segments) {
+  let opened;
+  try {
+    const file = await resolveFile(fsp, folder, segments);
+    if (!file) return null;
+    opened = await openChecked(fsp, file);
+  } catch {
+    return null;
+  }
+  try {
+    if (opened.size > BigInt(FONT_MAX_BYTES)) return null;
+    const buffer = Buffer.alloc(Number(opened.size));
+    for (let at = 0; at < buffer.length;) {
+      const { bytesRead } = await opened.handle.read(buffer, at, buffer.length - at, at);
+      if (bytesRead === 0) return null;
+      at += bytesRead;
+    }
+    return buffer;
+  } catch {
+    return null;
+  } finally {
+    await opened.handle.close().catch(() => {});
+  }
+}
+
+/** asap-font://<token>/<path> (asap #245 FR6): one font of a folder or machine token, for the font
+ *  loader alone (the partition cancels every other load of the scheme). Every refusal is the same 404;
+ *  a machine's 429 and 503 stay as BF35 has them. */
+function createFontHandler({ entryOf, fsp = fs.promises }) {
+  return async function serveFont(request) {
+    if (request.method !== "GET" && request.method !== "HEAD") return refuse(405);
+    const match = FONT_URL.exec(String(request.url));
+    const entry = match && entryOf(match[1]);
+    if (!entry || entry.pending || entry.buffer) return refuse(404);
+    const segments = segmentsOf(match[2] || "");
+    if (!segments || segments.length === 0 || segments.some(isHidden) || !allowed(entry, segments)) return refuse(404);
+    const name = segments[segments.length - 1];
+    if (!isFontName(name)) return refuse(404);
+    if (entry.source) return serveMachine(request, entry, segments, true);
+    const buffer = entry.folder ? await readFont(fsp, entry.folder, segments) : null;
+    if (!buffer || !isFontFile(name, buffer)) return refuse(404);
+    return answer(request, typeOf(name), buffer.length, bodyOf(buffer), FONT_CORS);
+  };
+}
+
+/** The two answers a web-tab partition gives (LP7): its pages and their fonts. */
+const previewServers = ({ entryOf }) => ({ serve: createPreviewHandler({ entryOf }), serveFont: createFontHandler({ entryOf }) });
+
 // HL11: the file a page's menu acts on, from the tab's own top URL through the same LP4 checks the
 // handler serves by; a machine or buffer token names it without a path (HL13 reads it the machine way).
 async function pageFileOf(url, entryOf, fsp = fs.promises) {
@@ -167,4 +227,4 @@ async function pageFileOf(url, entryOf, fsp = fs.promises) {
   return file ? { rel, real: file.real, buffer: null, machine: false } : null;
 }
 
-module.exports = { createPreviewHandler, resolveFile, openChecked, pageFileOf, MAX_BYTES };
+module.exports = { createPreviewHandler, createFontHandler, previewServers, resolveFile, openChecked, pageFileOf, MAX_BYTES, FONT_MAX_BYTES };

@@ -55,7 +55,7 @@ describe("createAppViews", () => {
     assert.deepEqual([...w.sessions.keys()].sort(), [nameOf(1), nameOf(2), PARTITION].sort());
     const ses = w.sessions.get(nameOf(1));
     assert.deepEqual(Object.keys(ses.schemes), []);
-    assert.equal(Object.keys(w.sessions.get(PARTITION).schemes).length, 1, "the web tab keeps its preview scheme");
+    assert.deepEqual(Object.keys(w.sessions.get(PARTITION).schemes).sort(), ["asap-font", "asap-preview"], "the web tab keeps its preview schemes");
     const answers = [];
     ses.handlers.request({}, "geolocation", (granted) => answers.push(granted));
     assert.deepEqual([answers, ses.handlers.check(), ses.handlers.device(), ses.spell], [[false], false, false, false]);

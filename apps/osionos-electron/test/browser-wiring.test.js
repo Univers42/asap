@@ -52,6 +52,16 @@ describe("web tab wiring", () => {
     assert.deepEqual({ ...preview[0].privileges }, { standard: true, secure: true });
   });
 
+  it("FR2 (asap #245): asap-font is exactly { standard, secure, corsEnabled }, the preview's only CORS scheme", () => {
+    const list = source("main.js").match(/registerSchemesAsPrivileged\((\[[\s\S]*?\])\);/);
+    const schemes = vm.runInNewContext(`(${list[1]})`);
+    const fonts = schemes.filter((entry) => entry.scheme === "asap-font");
+    assert.equal(fonts.length, 1);
+    assert.deepEqual({ ...fonts[0].privileges }, { standard: true, secure: true, corsEnabled: true });
+    const cors = [...schemes.filter((entry) => entry.privileges.corsEnabled).map((entry) => entry.scheme)];
+    assert.deepEqual(cors, ["app", "asap-font"]);
+  });
+
   it("C12: main answers the browser channels only behind the app's top frame check", () => {
     assert.match(source("main.js"), /startWebTab\(\{[^\n]*, ipcMain, allowed: appTopFrame, mainWindow: \(\) => mainWindow,/);
     assert.match(source("main.js"), /const appTopFrame = \(event\) => senderAllowed\(event, mainWindow && mainWindow\.webContents\);/);

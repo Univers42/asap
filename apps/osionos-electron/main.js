@@ -45,7 +45,7 @@ const BAAS_TARGET = baasTargetOf(process.env.OSIONOS_BAAS_URL, bakedBaasUrl());
 // standard + secure apply to every host, so app://terminal (ADR 0039) is its own secure origin.
 protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }, { scheme: "asap-preview", privileges: { standard: true, secure: true } },
-]);
+  { scheme: "asap-font", privileges: { standard: true, secure: true, corsEnabled: true } }]);
 
 // Chromium GPU: rasterize on the GPU even if the driver is on the blocklist
 // (helps AMD/Mesa on Linux). Safe no-ops elsewhere.
