@@ -152,6 +152,26 @@ function refuseForeignWrite(request) {
   return null;
 }
 
+// Who issued a request, as Chromium itself says it: request.initiatorOrigin. Measured in
+// Electron 44.8 (2026-12-16, test/smoke/widget-frames-smoke.cjs): "app://osionos" for the app's
+// own fetch; the framed page's own origin for a fetch, a form's POST, an image, a frame and a
+// worker of a page of someone else's; absent for the load the browser starts itself. The page
+// cannot set it, unlike the headers above, so the comment there holds for headers only. A page
+// that is not ours is answered nothing by this scheme, whatever the edition's CORS privilege,
+// and this is the only line that holds a framed page's workers: no request hook is offered what
+// they ask of this scheme (ruling apps-os AO73).
+// The app's own origins are the three hosts resolveAppRequest serves, and no other.
+// Caveat: any other value is refused, an origin-less frame's included (taken to arrive as null
+// or "null"; not measured). A page of the app's own that runs with no origin would be refused
+// its own files; none does today. This handler is the only one on the app's own session
+// (test/widget-frames.test.js pins it): a scheme served later where a framed page can reach it
+// has to carry the same rule, because nothing else stops that page's workers.
+const OWN_ORIGINS = new Set(["app://osionos", "app://files", "app://terminal"]);
+function isForeignInitiator(request) {
+  const origin = request.initiatorOrigin;
+  return origin !== undefined && !OWN_ORIGINS.has(origin);
+}
+
 function createAppHandler({ net, rendererDir, baasTarget, rendererPolicy, rendererCspHeader, localApi = null, filesApi = null, terminalTopLevel = false }) {
   const policies = {
     files: ["content-security-policy", filesCsp()],
@@ -159,6 +179,7 @@ function createAppHandler({ net, rendererDir, baasTarget, rendererPolicy, render
     terminal: ["content-security-policy", terminalCsp({ topLevel: terminalTopLevel })],
   };
   return async (request) => {
+    if (isForeignInitiator(request)) return new Response("Forbidden", { status: 403, headers: { "content-type": "text/plain" } });
     const url = new URL(request.url);
     const resolved = resolveAppRequest(request.url, { rendererDir, isFile: isRegularFile, hasLocalApi: Boolean(localApi), hasFilesHost: Boolean(filesApi) });
     if (resolved.filesApi) return filesApi(request);
@@ -176,4 +197,4 @@ function createAppHandler({ net, rendererDir, baasTarget, rendererPolicy, render
   };
 }
 
-module.exports = { resolveAppRequest, terminalCsp, filesCsp, createAppHandler, BOARD_PICTURE };
+module.exports = { resolveAppRequest, terminalCsp, filesCsp, createAppHandler, isForeignInitiator, BOARD_PICTURE };
