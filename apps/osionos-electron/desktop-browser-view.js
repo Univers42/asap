@@ -107,13 +107,20 @@ function guardNavigation(wc, { chainUrl, advanceChain, isOwnNetwork, load, repor
   });
 }
 
-function guardKeyboard(wc, { isShown, mainContents, onChord, platform }) {
+function guardKeyboard(wc, { isShown, mainContents, onChord, platform, later = setImmediate }) {
   const focusMain = () => {
     const main = mainContents();
     if (main && !main.isDestroyed()) main.focus();
   };
-  // WHY (spike U1c): a hidden view whose page calls focus() takes the keyboard anyway.
-  wc.on("focus", () => { if (!isShown()) focusMain(); });
+  // WHY (spike U1c): a hidden view whose page calls focus() takes the keyboard anyway. So does
+  // every load of an attached view, and there the keyboard given back inside the event returns to
+  // the view at once (Electron 44.8.0, test/smoke/app-quiet-smoke.cjs): it is given back again one
+  // turn later, unless the owner showed the view meanwhile.
+  wc.on("focus", () => {
+    if (isShown()) return;
+    focusMain();
+    later(() => { if (!isShown() && !wc.isDestroyed() && wc.isFocused()) focusMain(); });
+  });
   wc.on("before-input-event", (event, input) => {
     const chord = chordOf(input, platform);
     if (!chord) return;
@@ -167,6 +174,18 @@ function refusePrompts(wc) {
   wc.on("will-prevent-unload", (event) => event.preventDefault());
 }
 
+// AO12: a dialog asked by a view the owner is not looking at is answered "no" and never drawn; a
+// shown view's dialog stays Electron's own.
+// Caveat: Electron routes a page's dialog through its private "-run-dialog" event (44.8.0). Where a
+// later Electron has no such listener, or more than one, this guard does nothing and a hidden
+// page's dialog draws again: rerun test/smoke/app-quiet-smoke.cjs when Electron moves.
+function silenceHiddenDialogs(wc, isShown) {
+  const drawn = wc.listeners("-run-dialog");
+  if (drawn.length !== 1) return;
+  wc.removeAllListeners("-run-dialog");
+  wc.on("-run-dialog", (info, answer) => (isShown() ? drawn[0].call(wc, info, answer) : answer(false, "")));
+}
+
 /** Every guard on a fresh view's webContents; the hooks are the tab's, so this file holds no state. */
 function guardView(wc, hooks) {
   // BM8: a page learns no LAN address from a WebRTC candidate; only proxied UDP leaves.
@@ -175,6 +194,7 @@ function guardView(wc, hooks) {
   guardKeyboard(wc, hooks);
   trackState(wc, hooks);
   refusePrompts(wc);
+  if (hooks.silentWhenHidden) silenceHiddenDialogs(wc, hooks.isShown);
 }
 
 module.exports = { guardView, moveAllowed, chordOf };

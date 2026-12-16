@@ -122,7 +122,7 @@ function createAppViews({ tabs, session, apps, scope, pinsOf, userData, toPage, 
       resolve: async (host) => ((await resolveHost(host))?.endpoints ?? []).map((endpoint) => endpoint.address),
       base: createOwnNetwork({ resolveHost, networkInterfaces, now }),
     });
-    const lane = { key, appId, session: () => sessionOf(name, rules), admit: async (_url, tab) => onShow(tab), hooks: { isOwnNetwork: () => false, mayMove: rules.mayMove }, onHide, onShow };
+    const lane = { key, appId, session: () => sessionOf(name, rules), admit: async (_url, tab) => onShow(tab), hooks: { isOwnNetwork: () => false, mayMove: rules.mayMove, silentWhenHidden: true }, onHide, onShow };
     lanes.set(appId, lane);
     return lane;
   }
