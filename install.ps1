@@ -17,12 +17,23 @@
 # It also adds the app's folder to your user PATH, so `osionos` starts it from a terminal.
 # Uninstalling the app leaves that PATH entry behind.
 #
+# Caveat: whether Smart App Control is on is read from a registry value Microsoft does not
+# document (VerifiedAndReputablePolicyState, 1 = on). If that value moves, the script takes it
+# as off and Windows shows its own block instead of the explanation below.
 # Caveat: a file PowerShell downloads carries no "from the internet" mark, so SmartScreen does
 # not ask before the unsigned installer runs. The SHA-256 check is the only gate here.
 
 # WHY a script block and throw, never exit: under `irm | iex` an exit closes the user's window.
 & {
     $ErrorActionPreference = 'Stop'
+    $sacOn = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState -eq 1
+    $sacHelp = 'Windows Smart App Control is on. It only runs apps signed with a certificate Windows trusts, it has no "run anyway", and ASAP Local is not signed yet, so Windows blocks it. To install it, turn Smart App Control off (Windows Security > App & browser control > Smart App Control settings > Off) and run this command again. ASAP Local runs only while Smart App Control stays off.'
+    # WHY before anything else: under Smart App Control or a company policy PowerShell runs in a
+    # restricted language mode, where the lines below stop with an error that names neither.
+    if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
+        if ($sacOn) { throw $sacHelp }
+        throw "A policy on this computer restricts PowerShell ($($ExecutionContext.SessionState.LanguageMode) mode), so this installer cannot run here. Download the installer from https://github.com/Univers42/asap/releases instead."
+    }
     # WHY: Windows PowerShell 5.1 redraws its progress bar on every chunk, which slows a large
     # download.
     $ProgressPreference = 'SilentlyContinue'
@@ -61,6 +72,8 @@
         if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne ($line -split '\s+')[0]) {
             throw "$setupName does not match its SHA-256 in the release; nothing was installed."
         }
+        # A signed build passes this by itself: the check reads the file, not the version.
+        if ($sacOn -and (Get-AuthenticodeSignature $setup).Status -ne 'Valid') { throw $sacHelp }
         Write-Host "Installing ASAP Local $version..."
         $run = Start-Process $setup -ArgumentList '/S', '/currentuser' -Wait -PassThru
         if ($run.ExitCode -ne 0) { throw "The installer stopped with exit code $($run.ExitCode)." }
