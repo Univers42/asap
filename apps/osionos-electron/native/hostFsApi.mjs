@@ -2,8 +2,7 @@
 // (research/files-origin-spike main.js:69-75). Cross-origin requests carry no Origin header in
 // Electron 44, so the caller is told by `request.initiatorOrigin` and by the frame main stamped
 // on it (`frameOf`, LF4). Nothing here sets an Access-Control-* header: the page at app://osionos
-// is never meant to read an answer (LF1, LF3). `windowFocus` reports whether the app window
-// is focused and since when (FP19); `menu` asks main to draw a row menu from known ids (hostMenu).
+// is never meant to read an answer (LF1, LF3). `menu` asks main to draw a row menu from known ids (hostMenu).
 import { isFsRel, readFsRequest } from "./.generated/hostfs/fs-wire.mjs";
 import { GateRefusal } from "./hostFsSessions.mjs";
 import { GIT_OPS, isGitCall } from "./hostFsGit.mjs";
@@ -65,7 +64,7 @@ function readCall(message) {
   const { op, session, ...fields } = message;
   if (op === "hello") return readHello(message);
   if (typeof session !== "string" || !SESSION.test(session)) return null;
-  if (op === "chooseRoot" || op === "windowFocus") return keysAre(fields, []) ? { op, session, fields } : null;
+  if (op === "chooseRoot") return keysAre(fields, []) ? { op, session, fields } : null;
   if (op === "allowEdits" || op === "makeReadOnly" || op === "asWorkspace") return keysAre(fields, ["root"]) && isRoot(fields.root) ? { op, session, fields } : null;
   if (op === "makePrivate" || op === "unlockable" || op === "makeFileWritable" || op === "makeFileReadOnly") {
     // One literal file: main never expands a glob, so `[` in a name is just a name (FC15).

@@ -1,6 +1,7 @@
 # 0115. A file is editable unless the OS forbids it, and an editor arm can be suspended but never created without a press
 
 - Status: accepted
+- Superseded in part (the arm gate, LF31/LF60/LF64/FP19) by ADR 0118 (0118-the-files-frames-take-edits-without-an-arm-gate.md).
 - Date: 2026-12-15
 - Deciders: devil (ruling /mnt/storage/dlesieur/research/rulings/os-permissions.md). The desktop builder, the
   Connector builder and the osionos editor-client builder live with it.

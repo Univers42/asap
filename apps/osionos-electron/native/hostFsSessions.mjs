@@ -8,7 +8,6 @@
 // delete that only moves an entry to the system Trash after main's own box, into or from a folder
 // whose owner allowed edits in main's own box, past the rules in hostFsWrites (LF32-LF37),
 // hostFsFolders (LF49-LF52), hostFsMoves (LF53, LF65-LF67) and hostFsDeletes (LF56-LF59, MW3).
-// `windowFocus` answers whether main's window is focused and since when without queueing (FP19).
 import { randomBytes } from "node:crypto";
 import * as fsOps from "./.generated/hostfs/fs-ops.mjs";
 import { createStagedSaves, save as fsSave } from "./.generated/hostfs/fs-save.mjs";
@@ -61,8 +60,8 @@ export function createFsSessions({
   git = null,
   // Run panel (ADR 0109 U4): `({ rootOf, inOneBox }) => ops`; null: Unsupported.
   tasks = null,
-  // FP19: main's own focus state, fail-closed; main's row menu, `(fields) => answer` (hostMenu; null: Unsupported).
-  windowFocus = () => ({ focused: false, sinceFocusMs: null }), menu = null,
+  // main's row menu, `(fields) => answer` (hostMenu; null: Unsupported).
+  menu = null,
 }) {
   const sessions = new Map();
   const limiter = createLimiter(nodeWide);
@@ -256,7 +255,6 @@ export function createFsSessions({
   /** One op for a session; resolves to the wire answer, rejects with GateRefusal (403, 429). */
   async function call(id, frameKey, request) {
     const session = sessionOf(id, frameKey);
-    if (request.op === "windowFocus") return { ok: true, ...windowFocus() };
     if (request.op === "menu") return menu ? menu({ items: request.items, held: request.held }) : { error: "Unsupported" };
     if (typeof request.root === "string" && !inScope(session, request.root)) return { error: "NotFound" };
     if (Object.hasOwn(modes, request.op)) return modes[request.op](session, request);

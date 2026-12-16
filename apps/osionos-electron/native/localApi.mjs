@@ -9,6 +9,7 @@ import { aiRoutes } from "./localAi.mjs";
 import { integrationRoutes } from "./integrations.mjs";
 import { composioRoutes } from "./composio.mjs";
 import { readBounded } from "./boundedRead.mjs";
+import { localAppRoutes } from "./localApps.mjs";
 import { liveViewRoutes } from "./liveViews.mjs";
 import seal from "../desktop-seal.js";
 
@@ -63,6 +64,9 @@ function openTasks(stores, due, now = Date.now()) {
 // "GET /api/pages/:id" → a regex over "GET /api/pages/<one segment>", one capture per parameter.
 const patternOf = (route) => new RegExp(`^${route.replace(/:[^/]+/g, "([^/]+)")}$`);
 
+// appsFiles { file, installedFile } + rules (the codec's address rules): the owner's own apps
+// and installed map (localApps.mjs). Without both, /api/marketplace is not served. No hosted
+// catalogue, publishing or workspace marketplace exists here (ruling apps-os AO13, AO23).
 // databases + serve: the attached databases and the router facade (desktop-databases.js,
 // dataFacade.mjs); absent where no router ships, and then /api/databases is not served.
 // ai: { provider } from aiProvider.mjs (ADR 0094); absent, /api/ai/local/* is not served.
@@ -71,7 +75,7 @@ const patternOf = (route) => new RegExp(`^${route.replace(/:[^/]+/g, "([^/]+)")}
 // systems: the store desktop-systems.js makes (Systems & data P1); served only beside databases.
 // machines: the machine registry (machineRegistry.mjs); h6Machines needs it and stays off on Windows
 // until a Windows-runner test passes against a loopback sshd (ruling machines-ssh MS27).
-export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, integrations = null, composio = null, systems = null, machines = null, platform = process.platform, viewsFile = null, whenReady = async () => {} }) {
+export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, integrations = null, composio = null, systems = null, machines = null, platform = process.platform, viewsFile = null, appsFiles = null, rules = null, whenReady = async () => {} }) {
   const withSystems = Boolean(databases && systems);
   const withMachines = Boolean(withSystems && machines && platform !== "win32");
   function storeOf(workspaceId) {
@@ -139,6 +143,7 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
       throw new ApiError(404, { error: "not_found" });
     },
     ...sealed,
+    ...(appsFiles && rules ? localAppRoutes({ ...appsFiles, readBody: bodyOf, rules }) : {}),
     ...(viewsFile ? liveViewRoutes({ file: viewsFile, readBody: bodyOf }) : {}),
   };
   const patterned = Object.keys(signedIn).filter((r) => r.includes("/:")).map((r) => [r, patternOf(r)]);
