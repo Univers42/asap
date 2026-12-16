@@ -169,7 +169,7 @@ describe("the desktop tree opens no path (WB6)", () => {
   // which opens only https *.composio.dev links (isComposioLink). The fifth is Open in Browser (ADR 0117
   // HL14): the file URL of a realpath hostFsActions checked as an HTML page in a local root. The sixth is a
   // live server's own http://127.0.0.1 address (ADR 0122), refused unless it has that exact shape.
-  it("has no shell.openPath, and openExternal only at main.js's two link handlers, Composio's sign-in, the web tab's one and Open in Browser", () => {
+  it("has no shell.openPath, and openExternal only at the two link handlers every contents shares, Composio's sign-in, the web tab's one and Open in Browser", () => {
     const hits = [];
     for (const file of sources(root)) {
       fs.readFileSync(file, "utf8").split("\n").forEach((line, index) => {
@@ -178,7 +178,15 @@ describe("the desktop tree opens no path (WB6)", () => {
       });
     }
     const external = hits.filter((hit) => hit.startsWith("openExternal main.js:"));
-    assert.equal(external.length, 3, hits.join("\n"));
+    assert.equal(external.length, 1, hits.join("\n"));
+    // The two link handlers (a window-open request, a main frame leaving the app) moved out of
+    // main.js with their guards; each lets a URL out only through mayLeave (ruling apps-os AO72).
+    const links = hits.filter((hit) => hit.startsWith("openExternal desktop-navigation-guards.js:"));
+    const guardLines = fs.readFileSync(path.join(root, "desktop-navigation-guards.js"), "utf8").split("\n");
+    assert.deepEqual(links.map((hit) => guardLines[Number(hit.split(":").at(-1)) - 1].trim()), [
+      "if (throttle.allow()) shell.openExternal(url);",
+      "if (mayLeave(url, isOwnersWindow() && startedByOwnTop(event, contents))) shell.openExternal(url);",
+    ]);
     const mainLines = fs.readFileSync(path.join(root, "main.js"), "utf8").split("\n");
     assert.equal(external.filter((hit) => /composio: \{ confirm: confirmComposio, confirmRun: confirmComposioRun, openExternal: \(u\) => shell\.openExternal\(u\) \}/.test(mainLines[Number(hit.split(":").at(-1)) - 1])).length, 1, hits.join("\n"));
     const webTab = hits.filter((hit) => hit.startsWith("openExternal desktop-browser.js:"));
@@ -189,6 +197,6 @@ describe("the desktop tree opens no path (WB6)", () => {
       "openInBrowser: (real) => shell.openExternal(pathToFileURL(real).href),",
       "openServed: (url) => (SERVED_URL.test(url) ? shell.openExternal(url) : Promise.reject(new Error(\"not a live server address\"))),",
     ]);
-    assert.deepEqual(hits.filter((hit) => !external.includes(hit) && !webTab.includes(hit) && !page.includes(hit)), []);
+    assert.deepEqual(hits.filter((hit) => !external.includes(hit) && !links.includes(hit) && !webTab.includes(hit) && !page.includes(hit)), []);
   });
 });

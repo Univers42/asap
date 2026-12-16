@@ -10,7 +10,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, protocol, net, Me
 const path = require("node:path");
 const { existsSync, readFileSync } = require("node:fs");
 const crypto = require("node:crypto");
-const { createExternalOpenThrottle, isExternalHttpUrl, isAppPageUrl, isMachineWindowUrl, isAllowedSubframeUrl, senderAllowed, inlineScriptHashes, frameOriginsFrom, rendererCsp, editionOf, cspHeaderName, webSecurityFor, appSchemePrivileges, baasTargetOf, isLoopbackUrl } = require("./desktop-guards");
+const { senderAllowed, inlineScriptHashes, frameOriginsFrom, rendererCsp, editionOf, cspHeaderName, webSecurityFor, appSchemePrivileges, baasTargetOf, isLoopbackUrl } = require("./desktop-guards");
 const { applyTailnetBypass } = require("./desktop-proxy");
 const { bootSuite } = require("./desktop-backend");
 const { ptyEnabledFor, terminalViewFor, createPtyBroker } = require("./desktop-pty");
@@ -18,6 +18,9 @@ const { createTerminalView } = require("./desktop-terminal-view");
 const { createPtyTickets } = require("./desktop-pty-tickets");
 const { hostActionsFor } = require("./desktop-host-actions");
 const { startWebTab } = require("./desktop-browser-ipc");
+const { guardWindowWidgets } = require("./desktop-widget-frames");
+const { guardEveryContents } = require("./desktop-navigation-guards");
+const { createOwnNetwork } = require("./desktop-browser-network");
 const { createAppHandler } = require("./desktop-app-protocol");
 const { createAppShortcuts } = require("./desktop-app-shortcuts");
 const { wireWindowKeys } = require("./desktop-keys");
@@ -93,43 +96,13 @@ const openMounts = (fill) => (mountsWindow ??= createMountsWindow({
   databases: filesEdition.databases, whenReady: filesEdition.whenReady,
 })).open(fill);
 
-// Every WebContents gets the same guards (per-window wiring missed child windows). The main
-// frame never leaves app://osionos: the Mail/Calendar buttons set location.href to an external
-// URL, which would strand the user on a page with no titlebar, so it opens in the system browser.
-// A machine window (/machine, C23) is this machine's own IDE page, opened as a child window so the
-// app can hand it a session through window.opener; it is the only page allowed off app://osionos,
-// and only in a window the app opened. Its inherited preload is inert there: win:* is accepted from
-// the main window alone (C12).
-const MACHINE_WINDOW = { width: 1400, height: 900, frame: true, autoHideMenuBar: true, backgroundColor: "#ffffff" };
-app.on("web-contents-created", (_e, contents) => {
-  if (webTab && webTab.ownsContents(contents)) return;
-  const openThrottle = createExternalOpenThrottle();
-  const remote = isRemoteContents(contents);
-  const isMachinePage = (url) => !remote && contents.opener != null && isMachineWindowUrl(url);
-  const isOwnPage = (url) => (remote ? isSameOrigin(url, PROFILE.origin) : isAppPageUrl(url) || isMachinePage(url));
-  contents.setWindowOpenHandler(({ url }) => {
-    if (!remote && isMachineWindowUrl(url)) return { action: "allow", overrideBrowserWindowOptions: MACHINE_WINDOW };
-    if (isExternalHttpUrl(url)) {
-      if (openThrottle.allow()) shell.openExternal(url);
-      else console.warn("window.open throttled for host " + new URL(url).host);
-    }
-    return { action: "deny" };
-  });
-  contents.on("will-attach-webview", (e) => e.preventDefault());
-  contents.on("will-navigate", (e, url) => {
-    if (isOwnPage(url)) return;
-    e.preventDefault();
-    if (isExternalHttpUrl(url)) shell.openExternal(url);
-  });
-  contents.on("will-frame-navigate", (d) => {
-    const allowed = d.isMainFrame ? isOwnPage(d.url) : isAllowedSubframeUrl(d.url, { filesFrame: LOCAL_FOLDERS && !remote }) || (remote && isSameOrigin(d.url, PROFILE.origin));
-    if (!allowed) d.preventDefault();
-  });
-});
-
 // WHY: win:* registered once here so a second window cannot double-register; the C12 sender check stops framed pages driving the window.
 const workAreaOf = (w) => screen.getDisplayMatching(w.getBounds()).workArea;
 const appTopFrame = (event) => senderAllowed(event, mainWindow && mainWindow.webContents);
+// What any page may open and where it may go; the top frame names what it opens (desktop-navigation-guards.js).
+const ownNetwork = createOwnNetwork({ resolveHost: (host) => session.defaultSession.resolveHost(host) });
+guardEveryContents({ app, ipcMain, shell, allowed: appTopFrame, skip: (contents) => Boolean(webTab) && webTab.ownsContents(contents), remoteOriginOf: (contents) => (isRemoteContents(contents) ? PROFILE.origin : null),
+  mainContents: () => mainWindow && mainWindow.webContents, isSameOrigin, filesFrame: LOCAL_FOLDERS, isPrivateHost: ownNetwork.isOwnNetwork });
 const glass = require("./desktop-window-glass").createWindowGlass({ platform: process.platform, fs: require("node:fs"), userData: app.getPath("userData") });
 registerWindowIpc(ipcMain, { allowed: appTopFrame, current: () => mainWindow, workAreaOf, glass });
 // The local terminal (devil verdict 2026-10-31): FULL in the app's panel (C2); FILES in a view on
@@ -187,10 +160,11 @@ function createWindow() {
       // navigation/window-open guards (web-contents-created) keep foreign pages out
       // of this window, and authz stays in the auth-gateway + Postgres RLS.
       webSecurity: webSecurityFor(EDITION),
-      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(webTab ? ["--osionos-web-tab"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : []), ...(glass.supported ? ["--osionos-window-glass"] : [])],
+      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(webTab ? ["--osionos-web-tab"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : []), ...(glass.supported ? ["--osionos-window-glass"] : []), ...(webSecurityFor(EDITION) ? ["--osionos-widget-frames"] : [])],
     },
   });
   mainWindow = win;
+  guardWindowWidgets(win.webContents);
   // A reload, a renderer crash or a closed window ends the page that owned the shells (C6).
   const contentsId = win.webContents.id;
   const endShells = () => { if (ptyBroker) ptyBroker.killOwnedBy(contentsId); };

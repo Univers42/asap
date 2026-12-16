@@ -33,9 +33,10 @@ KiB per open remain (Univers42/hydrawn#36). After its first use a closed Second 
 50 MiB and a closed whiteboard about 35 MiB (Univers42/asap#290). With 20 000 pages the app uses
 about 740 MiB before any board opens; the first large board you open adds about 60 MiB, and later
 opens add about 20 MiB while the board is open. Memory a board's engine took is kept for the next
-board and returned when the app restarts. In a pane narrower than about 500 px, as beside a split
-editor, the board's style panel covers the left half of the canvas: close the panel or widen the
-pane (Univers42/hydrawn#37). The gallery lists the boards of the workspace you are in, and
+board and returned when the app restarts. In a pane narrower than 600 px, as beside a split
+editor, the board uses its phone layout: the tools sit in a dock at the bottom of the pane, with
+the style controls in a strip above them when a shape or a drawing tool is selected; a wider pane
+gets the top tool bar back. The gallery lists the boards of the workspace you are in, and
 re-reads its list when you come back to it.
 
 **Install with one command.** It finds the newest release, checks the download against
@@ -116,6 +117,11 @@ fingerprint in its own box before anything is saved, and uses the first route th
 - Folders you add, on this computer or on a machine, are editable from the start: a save, rename
   or move needs no Allow edits box. Folders added before this release become editable too.
   Choose **Make read-only** from a folder's menu to stop changes; **Allow edits…** turns them back on.
+- Drag a file's row from a folder tree, this computer's or a machine's, into a page and drop it
+  where the line shows. Text becomes a code block, a picture an image, a page of the open workspace
+  a link to it. One file at a time, never a folder; text up to 256 KiB and a picture up to 512 KiB,
+  larger ones are refused with a message. The page does not scroll while you hold the file: scroll
+  to the place first. Not on Windows.
 - The machine must accept your SSH key already (`~/.ssh/authorized_keys` on it). Password and
   passphrase prompts, jump hosts and editing a machine's routes after adding it are not supported.
 - Not on Windows yet.

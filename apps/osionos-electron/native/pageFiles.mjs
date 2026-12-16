@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { posix } from "node:path";
 import { ConflictError, TooLargeError, hashOf, portableName, readPage, resolveInside, scanWorkspace, sweepTemps, uniqueName, writePage } from "./workspaceFs.mjs";
-import { parsePage, summaryOf } from "./pageSummary.mjs";
+import { linkRows, parsePage, summaryOf, taskRows } from "./pageSummary.mjs";
 import { fileTextOf } from "./pageFileText.mjs";
 import { searchPages } from "./pageSearch.mjs";
 export class ApiError extends Error {
@@ -280,32 +280,9 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       return { ok: true, deletedIds };
     },
 
-    // The owner's to_do blocks as the bridge's osionos_tasks rows, from the summaries (RW11).
-    tasks() {
-      ensureFresh();
-      const rows = [];
-      for (const entry of entries.values()) {
-        const { todos } = files.get(entry.rel);
-        const updatedAt = todos.length ? pageOf(entry).updatedAt : null;
-        for (const t of todos) rows.push({ page_id: entry.id, block_id: t.block_id, workspace_id: workspaceId, content: t.content, checked: t.checked, due_at: t.due_at, updated_at: updatedAt });
-      }
-      return rows;
-    },
-
-    // The inline [[page:]] mentions as the bridge's osionos_page_links rows, from the summaries.
-    // A folder read by another deriver (a database's rows) keeps no mentions.
-    // The first `limit` of them: a caller that bounds its answer never builds the rest.
-    links(limit = Infinity) {
-      ensureFresh();
-      const rows = [];
-      for (const entry of entries.values()) {
-        for (const target of files.get(entry.rel).links ?? []) {
-          if (rows.length >= limit) return rows;
-          rows.push({ source: entry.id, target });
-        }
-      }
-      return rows;
-    },
+    // The bridge's osionos_tasks and osionos_page_links rows, from the summaries (pageSummary.mjs).
+    tasks() { ensureFresh(); return taskRows({ entries: entries.values(), files, pageOf, workspaceId }); },
+    links(limit = Infinity) { ensureFresh(); return linkRows(entries.values(), files, limit); },
 
     search(q, limit = 12) {
       if (String(q ?? "").trim()) ensureFresh();

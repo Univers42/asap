@@ -72,10 +72,9 @@ describe("web tab wiring", () => {
   });
 
   it("BD1/BD2: the app's own navigation guards leave the web tab's views to their own", () => {
-    const main = source("main.js");
-    const handler = main.slice(main.indexOf('app.on("web-contents-created"'));
-    const first = handler.split(/\r?\n/)[1].trim();
-    assert.equal(first, "if (webTab && webTab.ownsContents(contents)) return;");
+    assert.match(source("main.js"), /guardEveryContents\(\{[^}]*skip: \(contents\) => Boolean\(webTab\) && webTab\.ownsContents\(contents\),/);
+    const guards = source("desktop-navigation-guards.js");
+    assert.match(guards, /app\.on\("web-contents-created", \(_event, contents\) => \{\s+if \(!skip\(contents\)\) guardContents\(/);
   });
 
   it("BD13: the views follow the main window's reloads, crashes and close without main attaching them", () => {

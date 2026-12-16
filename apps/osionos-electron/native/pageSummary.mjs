@@ -2,6 +2,7 @@
 // asap-local-rows-ruling-2026-12-09, RW1): the front-matter keys the server owns, the codec's
 // page fields, the page's to_do blocks and the pages it mentions; never its content or body, so a workspace of
 // 100 000 rows stays small. get() and patch() read and parse their own file.
+// Also the task and link rows the store answers from those summaries alone.
 import { MAX_DEPTH, hashOf } from "./workspaceFs.mjs";
 
 // The exact block list a page was saved with, kept in its front matter: served only when it is a
@@ -60,4 +61,30 @@ export function linksOf(blocks, depth = 0, out = new Set()) {
 export function summaryOf({ meta, patch, content }) {
   const { sort_order, archived_at, updated_at, version } = meta;
   return { meta: { sort_order, archived_at, updated_at, version }, patch, todos: todosOf(content), links: [...linksOf(content)] };
+}
+
+// The owner's to_do blocks as the bridge's osionos_tasks rows, from the store's summaries (RW11):
+// `files` maps a page's path to its summary, `pageOf` gives the served page of an entry.
+export function taskRows({ entries, files, pageOf, workspaceId }) {
+  const rows = [];
+  for (const entry of entries) {
+    const { todos } = files.get(entry.rel);
+    const updatedAt = todos.length ? pageOf(entry).updatedAt : null;
+    for (const t of todos) rows.push({ page_id: entry.id, block_id: t.block_id, workspace_id: workspaceId, content: t.content, checked: t.checked, due_at: t.due_at, updated_at: updatedAt });
+  }
+  return rows;
+}
+
+// The inline [[page:]] mentions as the bridge's osionos_page_links rows, from the summaries.
+// A folder read by another deriver (a database's rows) keeps no mentions.
+// The first `limit` of them: a caller that bounds its answer never builds the rest.
+export function linkRows(entries, files, limit = Infinity) {
+  const rows = [];
+  for (const entry of entries) {
+    for (const target of files.get(entry.rel).links ?? []) {
+      if (rows.length >= limit) return rows;
+      rows.push({ source: entry.id, target });
+    }
+  }
+  return rows;
 }

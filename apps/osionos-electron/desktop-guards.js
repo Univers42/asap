@@ -243,7 +243,20 @@ function createExternalOpenThrottle(opts) {
   };
 }
 
+/** True when `contents` is a window that the top frame of `parent` opened, and no other frame.
+ *  A window-open request does not name the frame that asked, so this is the one place that says
+ *  whose window it is (ruling apps-os AO71). A frame that is gone throws on read: nobody's. */
+function openedByTopFrame(contents, parent) {
+  try {
+    const opener = contents.opener;
+    return opener != null && parent != null && opener.parent === null && opener.frameTreeNodeId === parent.mainFrame.frameTreeNodeId;
+  } catch {
+    return false;
+  }
+}
+
 module.exports = {
+  openedByTopFrame,
   isMachineWindowUrl,
   createExternalOpenThrottle,
   isExternalHttpUrl,

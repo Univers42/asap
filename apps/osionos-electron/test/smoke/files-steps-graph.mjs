@@ -20,7 +20,9 @@ const pickHome = (label) => `(async () => {
 
 const READ = `(() => {
   const element = document.querySelector("graph-studio");
-  const counts = element?.shadowRoot?.textContent.match(/(\\d+) n · (\\d+) e/);
+  // The status line's own element: the whole root's text runs the legend's count into it
+  // ("13" then "13 n" read as 1313 nodes).
+  const counts = [...(element?.shadowRoot?.querySelectorAll("*") ?? [])].filter((node) => node.childElementCount === 0).map((node) => node.textContent.match(/^\\s*(\\d+) n · (\\d+) e\\b/)).find(Boolean);
   const refusal = [...document.querySelectorAll("main *")].find((node) => node.childElementCount === 0 && /could not load|unavailable/i.test(node.textContent))?.textContent ?? null;
   return { mounted: Boolean(element), nodes: counts ? Number(counts[1]) : null, edges: counts ? Number(counts[2]) : null, refusal };
 })()`;

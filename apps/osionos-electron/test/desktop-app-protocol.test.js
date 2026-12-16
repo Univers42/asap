@@ -4,7 +4,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { resolveAppRequest, terminalCsp, createAppHandler } = require("../desktop-app-protocol");
+const { resolveAppRequest, terminalCsp, createAppHandler, isForeignInitiator } = require("../desktop-app-protocol");
 
 const rendererDir = "/opt/osionos/renderer";
 const files = new Set([
@@ -99,6 +99,21 @@ describe("createAppHandler — the Local edition's in-process /api (ADR 0092 F6)
   const handler = createAppHandler({ net: {}, rendererDir, baasTarget: "http://127.0.0.1:1", rendererPolicy: "", rendererCspHeader: "content-security-policy", localApi });
   const call = (url, init) => handler(new Request(url, init));
   const json = { "content-type": "application/json" };
+
+  it("answers nothing to a request that a page of someone else's issued, whatever it asks (AO73)", async () => {
+    const calls = [];
+    const net = { fetch: async (target) => { calls.push(target); return new Response("upstream"); } };
+    const guarded = createAppHandler({ net, rendererDir, baasTarget: "http://127.0.0.1:1", rendererPolicy: "", rendererCspHeader: "content-security-policy", localApi: async (request) => { calls.push(request.url); return new Response("{}"); }, filesApi: async (request) => { calls.push(request.url); return new Response("{}"); } });
+    const from = (initiatorOrigin, url, init) => guarded(Object.assign(new Request(url, init), { initiatorOrigin }));
+    const asks = [["app://osionos/index.html"], ["app://osionos/__baas/rest/v1/pages"], ["app://osionos/__baas/rest/v1/pages", { method: "POST", body: "x" }], ["app://osionos/api/pages"], ["app://terminal/index.html"], ["app://files/index.html"]];
+    for (const foreign of ["https://widget.example", "http://127.0.0.1:8080", "null", null, "", "app:", "app://evil", "app://osionos.evil.example", "APP://OSIONOS"]) {
+      for (const [url, init] of asks) assert.equal((await from(foreign, url, init)).status, 403, `${foreign} ${url}`);
+    }
+    assert.deepEqual(calls, [], "refused before the relay, the local API or a file is touched");
+    // The app's own pages, and the load the browser starts itself, are answered as before.
+    for (const own of ["app://osionos", "app://terminal", "app://files", undefined]) assert.notEqual((await from(own, "app://osionos/api/pages")).status, 403, String(own));
+    assert.equal(isForeignInitiator({}), false);
+  });
 
   it("is only routed when a local API is given", () => {
     assert.deepEqual(resolve("app://osionos/api/pages"), { status: 200, file: path.join(rendererDir, "index.html"), policy: "renderer" });
