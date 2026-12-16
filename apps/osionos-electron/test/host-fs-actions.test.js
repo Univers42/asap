@@ -150,7 +150,10 @@ describe("host actions with no host (a build without them)", () => {
 // WB6: the desktop opens nothing by path. Walks the shipped sources, not node_modules or the tests.
 describe("the desktop tree opens no path (WB6)", () => {
   const root = path.join(__dirname, "..");
-  const SKIP = new Set(["node_modules", "test", "dist", "out", ".generated"]);
+  // renderer/ is the web app's build copied in by build.sh (gitignored). A page has no `shell`
+  // (main.js gives it no Node), and its bundles carry both words for other things: the board
+  // palette's `openPath:` key and Monaco's own `openExternal` opener.
+  const SKIP = new Set(["node_modules", "test", "dist", "out", ".generated", "renderer"]);
   function sources(dir) {
     return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
       if (SKIP.has(entry.name) || entry.name.startsWith(".")) return [];
