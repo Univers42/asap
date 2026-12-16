@@ -11,7 +11,9 @@ the folder was made read-only. When the launcher closes, a menu row runs, Escape
 or a dialog closes, typing goes back into the file or the Explorer you were in, with the caret
 where it was. A tab follows its file after Cut and Paste. A link that points outside the folder
 says so in the Explorer and opens no tab. **Hide Dot Files** on a folder's menu hides `.env`, `.github`
-and every other dot name in both trees until **Show Dot Files**; nothing on disk changes. On a Mac, the first start makes its workspace in
+and every other dot name in both trees until **Show Dot Files**; nothing on disk changes. A right-click in
+the Explorer or the terminal opens the menu at the pointer, over the whole window, never cut at the
+panel's edge; on Linux and macOS a second right-click while a menu is open opens the next one where you clicked. On a Mac, the first start makes its workspace in
 `~/ASAP`, so the system asks nothing about Documents until you open a folder there. Make
 writable… also unlocks a file locked in Finder, and works on a read-only file of yours on a
 machine; Make private… narrows a setgid or sticky team folder on a machine and keeps those bits. When

@@ -8,6 +8,8 @@
 // arriving within REPLAY_MS after the close. A right button held outside the window and released
 // inside it in that window would also open a menu. If a platform sends the release before the close,
 // nothing is replayed and the old two-click behaviour stays. Windows is not measured (#250).
+// A press over a cross-site files frame never reaches input-event (measured 2026-12-16): that frame
+// gets the lone release and replays it itself (osionos nativeRowMenu.ts, replayLoneRightRelease).
 const REPLAY_MS = 500;
 
 /** The webContents a press on `win` can land in: its own and its child views'. */
