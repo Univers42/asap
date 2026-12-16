@@ -129,3 +129,30 @@ Not built in S1:
 - AO11: the Mac Local Network prompt is unmeasured. No LAN app has been checked from a packaged Mac build.
 
 Reverse it by removing the Apps host gate, which returns apps to plain web tabs on the shared partition. Removing each app clears its partition (AO39), and the approvals migration has its rollback (AO47).
+
+## As built: S5, widgets on the Apps desktop, and what a framed page may open (2026-12-16)
+
+What exists on develop (app: osionos fc2c8053e, 77a36e0f2, 1748a7d9d, 6dca86841; desktop: this commit and the two before it):
+
+- A custom app can carry one widget: a path on its own address and a size in tiles. The bridge and ASAP Local refuse a widget on the app's own site at save time (`scripts/bridge-app-widget-rules.mjs` in the app, AO58). The Apps desktop draws a Widgets shelf; a widget is framed only when its address is https, on another site and public, loads when it comes near the screen, four at a time (AO61), and is otherwise a card that offers "Open as app" (AO59, AO62).
+- A widget runs in the app's own session, so `desktop-widget-frames.js` filters what its frames ask (AO60): a frame born with the widget name under the top frame, every frame inside it, and the workers of every origin those frames went to. A private target is cancelled before the request; an answer that came from a private address is withheld. The server's window gets the same guard (AO77).
+- The page is told it may frame widgets (`--osionos-widget-frames`) only where web security is on (AO76). In the `local` edition a widget is a card.
+- What a framed page may open is `desktop-navigation-guards.js` (AO69 to AO72): a machine window, or a private address in the system browser, only for a URL the top frame named over IPC just before. A window not opened by the top frame is closed and treated as a widget's until it is gone (AO70).
+- The app's scheme answers 403 to any request not issued by `app://osionos`, `app://files` or `app://terminal` (`isForeignInitiator`, AO73 as amended).
+
+Measured, Electron 44.8.0, Linux under xvfb:
+
+- Before these commits, with the first guard on: a widget's `window.open` of `http://127.0.0.1:<port>/?node=x` and its `<form method=POST target=_blank>` both reached the private server, and its no-cors POST, image and nested frame reached the `app://` handler, with or without `corsEnabled`. With web security off it read the relay's answer. A link embed could do the first of these before widgets existed.
+- `request.initiatorOrigin` reaches `protocol.handle`: `app://osionos` for the app's own fetch, the framed page's origin for its fetch, POST, image, frame, worker, redirect target and history traversal, absent for the browser-started load.
+- A worker's request to a scheme served by `protocol.handle` is offered to no `webRequest` hook, whatever the URL filter. A hook on every URL also cost each of the app's own requests about 0.06 ms (0.08 to 0.14 ms each in a burst of 3 000, six alternating rounds). The hook therefore keeps the network's URLs, and the scheme's own rule is the line for `app://`.
+- `onHeadersReceived` carries `details.ip` for a renderer's request too: the answer filter withholds an answer from 127.0.0.2 reached under a name the judge called public. The request itself went out.
+- From an https widget, a name that the judge calls public and that resolves to 127.0.0.1 gets no request line: plain asks are refused as mixed content, https and wss die in the TLS handshake (9 connections, 0 requests; `test/smoke/widget-rebinding-smoke.cjs`, 3 of 3).
+- The guard's hooks outlive their window. Reading the closed window threw inside the hook and stopped the main process on its error box; a request is now judged with no top frame, and nothing in the hook may throw.
+- `test/smoke/widget-frames-smoke.cjs`: 24 of 24. One mutant per mechanism fails its own line: the top frame's word (the system-browser line), the word and the closing of stray windows (the window lines), those two and the opener rule (the private server is reached), the scheme's rule (three lines), the answer filter (one line). With the word alone removed, no widget-opened window reached the private server: closing it lands before its first request, with or without an opener.
+
+Not here:
+
+- The private-address exception after consent, the `/app widget` page block, and widgets of workspace and public apps (asap#282).
+- WebRTC and WebTransport from a widget: they pass no request hook.
+- A private server that speaks https with a certificate the system trusts for a rebound name.
+- asap#287: the scheme rule narrows what `corsEnabled` exposes to a framed page; the issue closes with its own FULL and LOCAL smoke.

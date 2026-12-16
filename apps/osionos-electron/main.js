@@ -18,6 +18,7 @@ const { createTerminalView } = require("./desktop-terminal-view");
 const { createPtyTickets } = require("./desktop-pty-tickets");
 const { hostActionsFor } = require("./desktop-host-actions");
 const { startWebTab } = require("./desktop-browser-ipc");
+const { guardWindowWidgets } = require("./desktop-widget-frames");
 const { guardEveryContents } = require("./desktop-navigation-guards");
 const { createOwnNetwork } = require("./desktop-browser-network");
 const { createAppHandler } = require("./desktop-app-protocol");
@@ -159,10 +160,11 @@ function createWindow() {
       // navigation/window-open guards (web-contents-created) keep foreign pages out
       // of this window, and authz stays in the auth-gateway + Postgres RLS.
       webSecurity: webSecurityFor(EDITION),
-      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(webTab ? ["--osionos-web-tab"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : []), ...(glass.supported ? ["--osionos-window-glass"] : [])],
+      additionalArguments: [...(PTY_ENABLED ? ["--osionos-pty"] : []), ...(IS_FILES ? ["--osionos-files"] : []), ...(LOCAL_FOLDERS ? ["--osionos-local-folders"] : []), ...(webTab ? ["--osionos-web-tab"] : []), ...(hasNativeButtons(process.platform) ? ["--osionos-native-buttons"] : []), ...(glass.supported ? ["--osionos-window-glass"] : []), ...(webSecurityFor(EDITION) ? ["--osionos-widget-frames"] : [])],
     },
   });
   mainWindow = win;
+  guardWindowWidgets(win.webContents);
   // A reload, a renderer crash or a closed window ends the page that owned the shells (C6).
   const contentsId = win.webContents.id;
   const endShells = () => { if (ptyBroker) ptyBroker.killOwnedBy(contentsId); };

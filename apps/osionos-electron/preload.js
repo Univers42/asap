@@ -153,5 +153,6 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   ...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show"), themeTerminal: (theme) => ipcRenderer.send("terminal:theme", theme) } : {}),
   ...(localFolders ? { localFolders: true } : {}),
   // Main filters what a widget's frame may reach (ruling apps-os AO60), so the page may frame them.
+  ...(process.argv.includes("--osionos-widget-frames") && location.origin === "app://osionos" ? { widgetFrames: true } : {}),
   ...(webTabAllowed ? { browser: browserApi(), browsingHistory: browsingHistoryApi(), webSuggest: webSuggestApi() } : {}),
 });

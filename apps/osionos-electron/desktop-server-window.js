@@ -6,6 +6,7 @@ const { app, BrowserWindow, ipcMain, session } = require("electron");
 const path = require("node:path");
 const { PRESETS, chooseProfile, partitionFor } = require("./desktop-profiles");
 const { applyTailnetBypass } = require("./desktop-proxy");
+const { guardWindowWidgets } = require("./desktop-widget-frames");
 
 function createRemoteWindow(origin) {
   const win = new BrowserWindow({
@@ -14,6 +15,9 @@ function createRemoteWindow(origin) {
     webPreferences: { partition: partitionFor(origin), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true, webSecurity: true },
   });
   const home = `${origin}/`;
+  // The server's page frames widgets as a browser would (it has no preload to say otherwise), so
+  // its window gets the same guard as the app's own, before its first page (ruling apps-os AO77).
+  guardWindowWidgets(win.webContents);
   win.once("ready-to-show", () => win.show());
   win.loadURL(home);
   win.webContents.on("render-process-gone", () => { try { win.loadURL(home); } catch { /* window gone */ } });
