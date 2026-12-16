@@ -117,6 +117,11 @@ fingerprint in its own box before anything is saved, and uses the first route th
 - Folders you add, on this computer or on a machine, are editable from the start: a save, rename
   or move needs no Allow edits box. Folders added before this release become editable too.
   Choose **Make read-only** from a folder's menu to stop changes; **Allow edits…** turns them back on.
+- Drag a file's row from a folder tree, this computer's or a machine's, into a page and drop it
+  where the line shows. Text becomes a code block, a picture an image, a page of the open workspace
+  a link to it. One file at a time, never a folder; text up to 256 KiB and a picture up to 512 KiB,
+  larger ones are refused with a message. The page does not scroll while you hold the file: scroll
+  to the place first. Not on Windows.
 - The machine must accept your SSH key already (`~/.ssh/authorized_keys` on it). Password and
   passphrase prompts, jump hosts and editing a machine's routes after adding it are not supported.
 - Not on Windows yet.
