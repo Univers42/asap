@@ -145,7 +145,7 @@ describe("createBrowserTabs", () => {
     assert.equal(w.made.length, 5);
   });
 
-  it("closes a web tab's view hidden for thirty minutes, never a shown one, and says it went idle (WM3, WR-1, WR-6)", async () => {
+  it("closes a web tab's view hidden for fifteen minutes, never a shown one, and says it went idle (WM3, WR-1, WR-6, WR-8)", async () => {
     const w = world();
     await w.tabs.open("t1", "example.com");
     w.tabs.place("t1", RECT);
@@ -157,7 +157,7 @@ describe("createBrowserTabs", () => {
     await w.clock.advance(1);
     assert.equal(w.made[0].webContents.closed, true);
     assert.deepEqual([w.states().at(-1).live, w.states().at(-1).retired], [false, { why: "idle", wasShown: false, n: 1 }]);
-    assert.deepEqual([WEB_IDLE_MS, IDLE_MS], [1800000, 300000]);
+    assert.deepEqual([WEB_IDLE_MS, IDLE_MS], [900000, 300000]);
     // Open again: the reason is gone while the view lives, and the next close counts on.
     await w.tabs.open("t1", "example.com");
     assert.equal("retired" in w.states().at(-1), false);
