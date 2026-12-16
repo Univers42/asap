@@ -58,13 +58,13 @@ describe("Drag and drop between frames (MW69-MW76)", { skip: process.platform ==
   it("MW70/MW76 a used, revoked, expired or replayed token is refused and nothing moves", async () => {
     const used = await begin("x.txt");
     await drop(used.token, "copy");
-    assert.deepEqual(await drop(used.token, "copy", ID_B, ""), { error: "NotFound" }, "MW76 replay");
+    assert.deepEqual(await drop(used.token, "copy", ID_B, ""), { error: "NotFound", why: "drag-ended" }, "MW76 replay");
     const revoked = await begin("x.txt");
     await source.call({ op: "dragRevoke", token: revoked.token });
-    assert.deepEqual(await drop(revoked.token), { error: "NotFound" }, "MW74 cancel then drop");
+    assert.deepEqual(await drop(revoked.token), { error: "NotFound", why: "drag-ended" }, "MW74 cancel then drop");
     const old = await begin("x.txt");
     rig.mono += 30_001;
-    assert.deepEqual(await drop(old.token), { error: "NotFound" });
+    assert.deepEqual(await drop(old.token), { error: "NotFound", why: "drag-ended" });
     assert.deepEqual(rig.names(ID_B), ["x.txt"]);
     assert.equal(rig.read(ID_A, "x.txt"), "hello");
   });
@@ -80,17 +80,17 @@ describe("Drag and drop between frames (MW69-MW76)", { skip: process.platform ==
     const first = await begin("x.txt");
     dead.add("1:1");
     source.sessions.sweep();
-    assert.deepEqual(await drop(first.token), { error: "NotFound" });
+    assert.deepEqual(await drop(first.token), { error: "NotFound", why: "drag-ended" });
     openWindow();
     const second = await begin("x.txt");
     assert.deepEqual(await source.call({ op: "removeRoot", root: ID_A }), { ok: true });
     rig.roots.map.set(ID_A, rig.a);
-    assert.deepEqual(await drop(second.token), { error: "NotFound" });
+    assert.deepEqual(await drop(second.token), { error: "NotFound", why: "drag-ended" });
     assert.equal(rig.read(ID_A, "x.txt"), "hello");
   });
 
   it("MW70 a drop that names no dragBegin is refused once the wait is over", async () => {
-    assert.deepEqual(await drop(nonce()), { error: "NotFound" });
+    assert.deepEqual(await drop(nonce()), { error: "NotFound", why: "drag-ended" });
   });
 
   it("MW70 a dragBegin that arrives after its drop is still the drag", async () => {
@@ -128,6 +128,20 @@ describe("Drag and drop between frames (MW69-MW76)", { skip: process.platform ==
     rig.write(ID_A, "x.txt", "other");
     assert.deepEqual(await drop(token, "copy"), { error: "Conflict" });
     assert.deepEqual(rig.names(ID_B), []);
+  });
+
+  it("#233 a drop names the end it lost: the entry dragged, or the folder it was going to", async () => {
+    const gone = await begin("x.txt");
+    fs.rmSync(rig.at(ID_A, "x.txt"));
+    assert.deepEqual(await drop(gone.token, "copy"), { error: "NotFound", why: "source-gone" });
+    const within = await begin("dir/sub/b.txt");
+    fs.rmSync(rig.at(ID_A, "dir/sub/b.txt"));
+    assert.deepEqual(await drop(within.token, "cut", ID_A, ""), { error: "NotFound", why: "source-gone" });
+    rig.write(ID_A, "y.txt", "why");
+    const nowhere = await begin("y.txt");
+    assert.deepEqual(await drop(nowhere.token, "copy", ID_B, "missing"), { error: "NotFound", why: "target-gone" });
+    assert.deepEqual(rig.names(ID_B), []);
+    assert.equal(rig.read(ID_A, "y.txt"), "why");
   });
 
   it("MW69 a bad nonce, a duplicate nonce and a bad mode are refused", async () => {

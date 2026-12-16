@@ -124,6 +124,18 @@ describe("paste across this computer and a machine", { skip: sftpServerSkipReaso
     assert.equal(at.rig.boxes.length, 0);
   });
 
+  it("#233 names the end a paste across lost: the machine entry, or the folder it was going to", async (t) => {
+    const at = await machinePasteWorld(t, made);
+    fs.writeFileSync(at.onMachine("gone.md"), "soon gone");
+    assert.deepEqual(await at.call({ op: "clip", root: at.machineRoot, rel: "gone.md", mode: "copy" }), { ok: true });
+    fs.rmSync(at.onMachine("gone.md"));
+    assert.deepEqual(await at.call({ op: "paste", root: ID_B, toDir: "" }), { error: "NotFound", why: "source-gone" });
+    at.rig.write(ID_A, "x.md", "here");
+    assert.deepEqual(await at.call({ op: "clip", root: ID_A, rel: "x.md", mode: "copy" }), { ok: true });
+    assert.deepEqual(await at.call({ op: "paste", root: at.machineRoot, toDir: "missing" }), { error: "NotFound", why: "target-gone" });
+    assert.deepEqual(at.rig.boxes, []);
+  });
+
   it("duplicates a machine file beside itself", async (t) => {
     const at = await machinePasteWorld(t, made);
     fs.writeFileSync(at.onMachine("twin.md"), "twin");

@@ -100,7 +100,7 @@ describe("Copy and paste across This computer roots (MW21-MW28)", { skip: proces
     rig.write(ID_A, "x.txt", "other");
     assert.deepEqual(await paste(), { error: "Conflict" });
     fs.rmSync(rig.at(ID_A, "x.txt"));
-    assert.deepEqual(await paste(), { error: "NotFound" });
+    assert.deepEqual(await paste(), { error: "NotFound", why: "source-gone" });
     assert.deepEqual(rig.names(ID_B), []);
   });
 
@@ -121,7 +121,7 @@ describe("Copy and paste across This computer roots (MW21-MW28)", { skip: proces
     assert.deepEqual(await paste("dir/sub", ID_A), { error: "Unsupported" });
     rig.write(ID_B, "file");
     assert.deepEqual(await paste("file"), { error: "NotADirectory" });
-    assert.deepEqual(await paste("none"), { error: "NotFound" });
+    assert.deepEqual(await paste("none"), { error: "NotFound", why: "target-gone" });
     assert.deepEqual(await paste(".git"), { error: "PermissionDenied" });
   });
 

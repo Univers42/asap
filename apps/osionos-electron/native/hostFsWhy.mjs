@@ -51,6 +51,11 @@ const LOCAL_WHY = Object.freeze({
   // Live server (ADR 0122, HL28 HL30): a folder too broad to serve, a fifth server while four run.
   broad: "PermissionDenied",
   limit: "NoSpace",
+  // #233: which end a refused drop or paste lost. The drag's token (ended, past 30 s, revoked or
+  // already used), the entry that was dragged or copied, or the folder it was going to.
+  "drag-ended": "NotFound",
+  "source-gone": "NotFound",
+  "target-gone": "NotFound",
 });
 
 /** The refusal for `why`, with the code the contract pairs it with; an unknown why is a bug here. */
@@ -60,6 +65,11 @@ export function refusedFor(why) {
   error.why = why;
   return error;
 }
+
+/** A rejection handler that names a NotFound with `why` and passes every other refusal through. */
+export const notFoundAs = (why) => (cause) => {
+  throw fsFail(cause).wireCode === "NotFound" ? refusedFor(why) : cause;
+};
 
 /** The wire answer for any thrown refusal: `{error}`, plus `why` when one was named. */
 export function refusalOf(cause) {

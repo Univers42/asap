@@ -5,7 +5,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
-import { refusedFor } from "./hostFsWhy.mjs";
+import { notFoundAs, refusedFor } from "./hostFsWhy.mjs";
 
 const HEADROOM = 1.01;
 
@@ -19,8 +19,8 @@ export function createAcross({ machines, local, journal, push, isWorkspaceRoot }
       throw fsFail("ReadOnly");
     }
     const name = posix.basename(from.rel);
-    const dest = await endOf(to.root).dest(to.root, to.toDir);
-    const source = await endOf(from.root).source(from.root, from.rel, { cut, platform: dest.platform, baseBytes: dest.pathBytes(name) });
+    const dest = await endOf(to.root).dest(to.root, to.toDir).catch(notFoundAs("target-gone"));
+    const source = await endOf(from.root).source(from.root, from.rel, { cut, platform: dest.platform, baseBytes: dest.pathBytes(name) }).catch(notFoundAs("source-gone"));
     if (from.identity && from.identity !== source.identity) throw fsFail("Conflict");
     // Caveat: nesting is checked within one root only. Two machine roots on the same machine whose
     // folders overlap are not compared, so a folder pasted into its own subtree that way is copied

@@ -8,7 +8,7 @@ import { isInside } from "./.generated/hostfs/fs-confine.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { GateRefusal } from "./hostFsLimits.mjs";
 import { createKeyedQueue } from "./hostFsWrites.mjs";
-import { refusalOf, refusedFor } from "./hostFsWhy.mjs";
+import { notFoundAs, refusalOf, refusedFor } from "./hostFsWhy.mjs";
 import { relOf } from "./hostFsEntryChecks.mjs";
 import { intoFolder } from "./hostFsMoves.mjs";
 import { createAcross } from "./transferAcross.mjs";
@@ -49,9 +49,9 @@ export function createTransfers(deps) {
   async function checked({ from, to, cut }) {
     const destReal = await editable(to.root);
     const real = await sourceReal(from.root, cut);
-    const { entry, identity } = await identify(real, from.rel);
+    const { entry, identity } = await identify(real, from.rel).catch(notFoundAs("source-gone"));
     if (from.identity && from.identity !== identity) throw fsFail("Conflict");
-    const destDir = await intoFolder(destReal, to.toDir);
+    const destDir = await intoFolder(destReal, to.toDir).catch(notFoundAs("target-gone"));
     if (isInside(entry, destDir)) throw fsFail("Unsupported");
     const name = path.basename(entry);
     const walk = await walkTransfer(entry, { platform: deps.platform, baseBytes: Buffer.byteLength(path.join(destDir, name)) });
@@ -194,11 +194,14 @@ export function createTransfers(deps) {
   async function dropTransfer(session, { token, root, toDir, mode }) {
     if (mode !== "copy" && mode !== "cut") return { error: "Unsupported" };
     const held = await drags.redeem(token);
-    const identity = await held?.identity;
-    if (!identity) return { error: "NotFound" };
+    if (!held) return refusalOf(refusedFor("drag-ended"));
+    const identity = await held.identity;
+    // A dragBegin that found no entry revokes its token; a redeem already waiting on it lands here.
+    if (!identity) return refusalOf(refusedFor("source-gone"));
     const from = { root: held.root, rel: held.rel, identity };
     if (mode === "cut" && held.root === root) {
-      const now = await identityOf(held.root, held.rel).catch(() => null);
+      const now = await identityOf(held.root, held.rel).catch(notFoundAs("source-gone")).catch(refusalOf);
+      if (typeof now !== "string") return now;
       return now === identity ? moveWithin(session, from, toDir) : { error: "Conflict" };
     }
     return transfer(session, { from, to: { root, toDir }, mode });
