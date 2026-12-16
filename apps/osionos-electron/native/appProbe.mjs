@@ -26,7 +26,7 @@ function failureOf(error, signal) {
 
 // The classes a name resolved to, as one comparable word: "lan", or "lan+public" for a name
 // with an address in each. null when any address is one no app may be reached at.
-function resolvedClass(addresses, classOf) {
+export function resolvedClass(addresses, classOf) {
   const classes = new Set();
   for (const address of addresses) {
     const one = classOf(address);

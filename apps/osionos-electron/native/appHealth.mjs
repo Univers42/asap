@@ -112,6 +112,12 @@ export function createAppHealth({ scope, rows, endpointsOf, targetOf, probe, cre
       sync();
     },
     list: () => [...states.values()],
+    // The class a NAMED address of this app first resolved to, for the app's views (AO33): the
+    // same pin the checks compare with, so a view and a check cannot disagree on an address.
+    pinsOf: (appId) => ({
+      get: (endpoint) => pins.get(keyOf(scope, appId, endpoint.id)),
+      set: (endpoint, word) => pins.set(keyOf(scope, appId, endpoint.id), word),
+    }),
     pause: () => scheduler.pause(),
     resume: () => scheduler.resume(),
     size: () => targets.size,

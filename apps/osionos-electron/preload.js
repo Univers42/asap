@@ -86,6 +86,9 @@ const browserApi = () => ({
   search: (tabId, template, query) => ipcRenderer.invoke("browser:search", tabId, template, query),
   openPreview: (tabId, url, options) => ipcRenderer.invoke("browser:preview", tabId, url, { live: options?.live === true }),
   refreshPreview: (tabId) => ipcRenderer.invoke("browser:preview-refresh", tabId),
+  // An app of the owner's, by its id: main reads the address from the app's record (ruling apps-os
+  // AO35). Only the files edition keeps apps, so only it answers the channel.
+  ...(filesEdition ? { openApp: (tabId, appId) => ipcRenderer.invoke("apps:open", tabId, appId), onSnapshot: relayTo("browser:snapshot") } : {}),
   place: (tabId, rect) => ipcRenderer.send("browser:place", tabId, rect),
   act: (tabId, action) => ipcRenderer.send("browser:act", tabId, action),
   close: (tabId) => ipcRenderer.send("browser:close", tabId),

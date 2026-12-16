@@ -137,20 +137,25 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, firstWo
   const composioApi = composio && (await load("composio.mjs")).createComposio({ file: path.join(userDataDir, "files-edition", "composio.json"), files: sealedFiles(safeStorage), ...composio });
   // The owner's apps: their file, and the one listener the health checks set once the window exists.
   const appsFile = path.join(userDataDir, "files-edition", "apps.json");
-  let appWritten = null;
+  const appWritten = [];
   const { readLocalApps, appAddressReader } = await load("localApps.mjs");
   return {
-    // electron { session, ipcMain, app, allowed, window }: the dropped-shortcut reader, then the health
-    // checks (desktop-app-drop.js, desktop-app-health.js). Resolves to null when health is off.
-    startApps: (electron) => {
+    // electron { session, ipcMain, app, allowed, window, webTab }: the dropped-shortcut reader, the health
+    // checks, then the apps' own views when the web tab is on (desktop-app-drop.js, desktop-app-health.js,
+    // desktop-app-views.js). Resolves to the health service, null when health is off.
+    startApps: async (electron) => {
       require("./desktop-app-drop").registerAppDrop({ ipcMain: electron.ipcMain, allowed: electron.allowed, nativeDir, parse: codec.parseDroppedFile });
-      return require("./desktop-app-health").startAppHealth({
-        ...electron, nativeDir, stateFile: path.join(userDataDir, "files-edition", "app-health.json"), scope: `user:${registry.ownerId}`,
-        apps: { rows: () => readLocalApps(appsFile), ...appAddressReader(codec), ownPorts: reservedPorts, onWritten: (listener) => { appWritten = listener; } },
-      });
+      const scope = `user:${registry.ownerId}`;
+      const apps = { rows: () => readLocalApps(appsFile), ...appAddressReader(codec), ownPorts: reservedPorts, onWritten: (listener) => { appWritten.push(listener); } };
+      const health = await require("./desktop-app-health").startAppHealth({ ...electron, nativeDir, stateFile: path.join(userDataDir, "files-edition", "app-health.json"), scope, apps });
+      if (electron.webTab) {
+        const { resolvedClass } = await load("appProbe.mjs");
+        await require("./desktop-app-views").startAppViews({ ...electron, tabs: electron.webTab, userData: userDataDir, scope, pinsOf: health?.pinsOf, apps: { ...apps, classesOf: (addresses) => resolvedClass(addresses, apps.classOf) } });
+      }
+      return health;
     },
     localApi: createLocalApi({ session, registry, databases, serve, ai: { provider, guessCounter: createDayCounter({ file: path.join(userDataDir, "files-edition", "ai-guess-day.json") }) }, integrations, composio: composioApi, systems, machines, platform,
-      appsFiles: { file: appsFile, installedFile: path.join(userDataDir, "files-edition", "installed-apps.json"), onWritten: (change) => appWritten?.(change) },
+      appsFiles: { file: appsFile, installedFile: path.join(userDataDir, "files-edition", "installed-apps.json"), onWritten: (change) => { for (const listener of appWritten) listener(change); } },
       rules: codec,
       viewsFile: path.join(userDataDir, "files-edition", "live-views.json"), whenReady: () => ready }),
     databases,

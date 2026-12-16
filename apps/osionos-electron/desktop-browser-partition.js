@@ -97,13 +97,16 @@ function refuseEverything(ses, onReport) {
   });
 }
 
-/** The hardened partition, once its proxy rule is in place. Rejects when the proxy step fails. */
-async function openPartition({ session, network, onReport, preview = null }) {
-  const ses = session.fromPartition(PARTITION);
+/** The hardened partition, once its proxy rule is in place. Rejects when the proxy step fails.
+ *  `name` and `filters` are an app's (ruling apps-os AO32): its own partition, and its own
+ *  { cancels(details): Promise<boolean>, withholds(details): boolean } in place of the web tab's
+ *  own-network pair. Everything else is the same hardening, and an app gets no preview. */
+async function openPartition({ session, network, onReport, preview = null, name = PARTITION, filters = null }) {
+  const ses = session.fromPartition(name);
   refuseEverything(ses, onReport);
   // LP7: the scheme answers in this partition alone; a retry after a failed proxy step reuses it.
   if (preview && !ses.protocol.isProtocolHandled(PREVIEW_SCHEME)) ses.protocol.handle(PREVIEW_SCHEME, preview.serve);
-  const cancels = privateRequestFilter(network, onReport);
+  const cancels = filters ? filters.cancels : privateRequestFilter(network, onReport);
   // An unexpected throw cancels: both filters fail closed.
   ses.webRequest.onBeforeRequest((details, callback) => {
     if (String(details.url).startsWith(`${PREVIEW_SCHEME}:`)) {
@@ -114,7 +117,7 @@ async function openPartition({ session, network, onReport, preview = null }) {
     }
     cancels(details).then((cancel) => callback({ cancel }), () => callback({ cancel: true }));
   });
-  const withholds = privateResponseFilter(network, onReport);
+  const withholds = filters ? filters.withholds : privateResponseFilter(network, onReport);
   ses.webRequest.onHeadersReceived((details, callback) => {
     let cancel = true;
     try { cancel = withholds(details); } catch { /* fail closed: cancel stays true */ }
@@ -124,4 +127,4 @@ async function openPartition({ session, network, onReport, preview = null }) {
   return ses;
 }
 
-module.exports = { openPartition, PARTITION };
+module.exports = { openPartition, PARTITION, networkHostOf, askerUrls, PRIVATE_ADDRESS, NAME_NOT_RESOLVED };

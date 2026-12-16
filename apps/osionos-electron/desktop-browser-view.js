@@ -73,12 +73,13 @@ function startedFrom(event, chainUrl) {
   }
 }
 
-function guardNavigation(wc, { chainUrl, advanceChain, isOwnNetwork, load, report }) {
+// mayMove(from, to) is an app's own rule for a move (desktop-app-network.js); the web tab's is BM2.
+function guardNavigation(wc, { chainUrl, advanceChain, isOwnNetwork, load, report, mayMove = (from, to) => moveAllowed(from, to, isOwnNetwork) }) {
   const judge = (event, from) => {
     const committed = wc.getURL();
     const allowed = event.isMainFrame === false
       ? frameAllowed(event, committed)
-      : moveAllowed(from, event.url, isOwnNetwork) || sameToken(committed, event.url);
+      : mayMove(from, event.url) || sameToken(committed, event.url);
     if (allowed) return true;
     event.preventDefault();
     if (event.isMainFrame !== false) report({ title: "", problem: refusal(event.url) });
@@ -92,7 +93,7 @@ function guardNavigation(wc, { chainUrl, advanceChain, isOwnNetwork, load, repor
   // Caveat: a page that strips its referrer (rel=noreferrer) reads as public, so a LAN page's own
   // noreferrer link to its LAN is refused; the owner can still type the address.
   wc.setWindowOpenHandler(({ url, referrer }) => {
-    if (moveAllowed((referrer && referrer.url) || "", url, isOwnNetwork)) load(url);
+    if (mayMove((referrer && referrer.url) || "", url)) load(url);
     return { action: "deny" };
   });
   wc.on("will-navigate", judgeStarted);

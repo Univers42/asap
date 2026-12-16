@@ -20,6 +20,7 @@ let allow = true;
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "app-drop-"));
   const codec = await import(pathToFileURL(path.join(NATIVE, ".generated", "omdCodec.mjs")).href);
+  assert.equal(typeof codec.parseDroppedFile, "function", "the codec is older than the app: rebuild it (node native/build-codec.mjs) from an app checkout at f0baa56b or later");
   const ipcMain = { handle: (channel, listener) => { assert.equal(channel, "apps:read-shortcut"); handler = listener; } };
   registerAppDrop({ ipcMain, allowed: () => allow, nativeDir: NATIVE, parse: codec.parseDroppedFile });
 });
