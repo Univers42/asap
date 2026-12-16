@@ -177,7 +177,7 @@ describe("pages as files", () => {
     assert.equal(hits.length, 1);
     assert.match(hits[0].snippet, /tomato/);
     assert.deepEqual(await call("GET", "/api/chat/rooms"), { status: 404, body: { error: "not_served" } });
-    assert.deepEqual((await call("GET", "/api/capabilities")).body, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: false, aiLocal: false } });
+    assert.deepEqual((await call("GET", "/api/capabilities")).body, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: false, appApprovals: false, aiLocal: false } });
   });
 
   it("answers the owner's pages and to-dos as the bridge's self-data rows", async () => {

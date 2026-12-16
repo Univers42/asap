@@ -104,7 +104,7 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
     "POST /api/auth/bridge/logout": (req) => { session.logout(req.headers.get("authorization")); return new Response(null, { status: 204 }); },
     "POST /api/auth/login": () => json(403, { error: "local_owner_only" }),
     "POST /api/auth/register": () => json(403, { error: "local_owner_only" }),
-    "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: Boolean(databases), aiLocal: Boolean(ai), ...(integrations ? { integrations: true } : {}), ...(composio ? { composio: true } : {}), ...(withSystems ? { h6Systems: true } : {}), ...(withMachines ? { h6Machines: true } : {}) } }),
+    "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: Boolean(databases), appApprovals: false, aiLocal: Boolean(ai), ...(integrations ? { integrations: true } : {}), ...(composio ? { composio: true } : {}), ...(withSystems ? { h6Systems: true } : {}), ...(withMachines ? { h6Machines: true } : {}) } }),
   };
 
   const lockedRoutes = {
