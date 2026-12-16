@@ -12,12 +12,12 @@ import { randomBytes } from "node:crypto";
 import * as fsOps from "./.generated/hostfs/fs-ops.mjs";
 import { createStagedSaves, save as fsSave } from "./.generated/hostfs/fs-save.mjs";
 import { createWatchHub } from "./.generated/hostfs/fs-watch.mjs";
-import { resolveTarget } from "./.generated/hostfs/fs-confine.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { createBoxLimiter } from "./hostFsBoxes.mjs";
 import { createFolderOps } from "./hostFsFolders.mjs";
 import { createWorkspaceOps } from "./hostFsWorkspaces.mjs";
 import { createModeOps } from "./hostFsModeOps.mjs";
+import { createReadOps } from "./hostFsReads.mjs";
 import { createEditOps } from "./hostFsEdits.mjs";
 import { createTransfers } from "./transferEngine.mjs";
 import { refusalOf } from "./hostFsWhy.mjs";
@@ -30,8 +30,6 @@ export { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
 // The Connector browses $HOME by relative path; the desktop asks the OS dialog instead (chooseRoot).
 const CONNECTOR_ONLY = new Set(["pick", "addRoot"]);
-
-const readOnlyOn = (platform, listed) => (platform === "win32" ? listed.map((root) => ({ ...root, readOnly: true })) : listed);
 
 export function createFsSessions({
   roots, chooseFolder, confirmWritable = async () => false, confirmEdits = async () => false, confirmSensitive = async () => false, isFocused, isLive,
@@ -167,34 +165,7 @@ export function createFsSessions({
   const gitOps = git?.({ rootOf, editable, inOneBox, platform }) ?? null;
   const taskOps = tasks?.({ rootOf, inOneBox }) ?? null;
 
-  const PERFORM = {
-    // LF49: every structural write on a Windows folder answers ReadOnly, so the menu offers none.
-    roots: async () => ({ roots: readOnlyOn(platform, spaces.markWorkspaces(await roots.list())) }),
-    list: async (_s, { root, rel }) => ops.list(await rootOf(root), rel),
-    stat: async (_s, { root, rel }) => ops.stat(await rootOf(root), rel),
-    read: async (_s, { root, rel, offset, length }) => ops.read(await rootOf(root), rel, offset, length),
-    watch: async (session, { root, rel }) => {
-      const dir = await resolveTarget(await rootOf(root), rel);
-      const watch = session.watches.add(dir);
-      if (watch === null) throw fsFail("NoSpace");
-      session.watchRoots.set(watch, root);
-      return { watch };
-    },
-    unwatch: async (session, { watch }) => {
-      session.watchRoots.delete(watch);
-      if (!session.watches.remove(watch)) throw fsFail("NotFound");
-      return {};
-    },
-    pageOf: async (_s, { root, rel }) => spaces.pageOf(root, rel),
-    removeRoot: async (_s, { root }) => {
-      spaces.detachRoot(root);
-      await roots.remove(root);
-      transfers.dropRoot(root);
-      endWatchesOf(root);
-      broadcast({ op: "roots" });
-      return {};
-    },
-  };
+  const PERFORM = createReadOps({ roots, spaces, ops, platform, rootOf, transfers, endWatchesOf, broadcast });
 
   // `through` is main's fs limiter for a local op; a machine op passes its own, since it runs inside
   // its link's limiter and a hung remote read must not hold a local list behind it (MS9).
