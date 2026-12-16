@@ -60,6 +60,19 @@ function onPagesChanged(listener) {
 // and the name it holds, or a refusal (ruling apps-os AO41). The page never sees the path.
 const appDropApi = () => ({ read: (file) => ipcRenderer.invoke("apps:read-shortcut", webUtils.getPathForFile(file)) });
 
+// The programs on this computer (ruling apps-os AO109–AO120): the page names one by the id main
+// made, and adds one only through main's own dialog; it never sends a path to start.
+const systemAppsApi = () => ({
+  list: () => ipcRenderer.invoke("systemApps:list"),
+  icon: (id) => ipcRenderer.invoke("systemApps:icon", id),
+  launch: (id) => ipcRenderer.invoke("systemApps:launch", id),
+  hide: (id, hidden) => ipcRenderer.invoke("systemApps:hide", id, hidden === true),
+  addProgram: () => ipcRenderer.invoke("systemApps:add-program"),
+  addFolder: () => ipcRenderer.invoke("systemApps:add-folder"),
+  remove: (entry) => ipcRenderer.invoke("systemApps:remove", entry),
+  onChange: relayTo("systemApps:changed"),
+});
+
 const appHealthApi = () => ({
   list: () => ipcRenderer.invoke("apps:health-list"),
   check: (appId) => ipcRenderer.send("apps:health-check", appId),
@@ -149,7 +162,7 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   ...(location.origin === "app://osionos" ? { windowGlass } : {}),
   ...(ptyAllowed ? { pty: localPtyApi() } : {}),
   // Places the terminal view over the panel, or asks main to show it; main decides (ADR 0097). No shell API comes with it.
-  ...(filesEdition ? { appDrop: appDropApi(), appHealth: appHealthApi() } : {}),
+  ...(filesEdition ? { appDrop: appDropApi(), appHealth: appHealthApi(), systemApps: systemAppsApi() } : {}),
   ...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show"), themeTerminal: (theme) => ipcRenderer.send("terminal:theme", theme) } : {}),
   ...(localFolders ? { localFolders: true } : {}),
   // Main filters what a widget's frame may reach (ruling apps-os AO60), so the page may frame them.

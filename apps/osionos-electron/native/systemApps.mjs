@@ -1,0 +1,197 @@
+// The programs on this computer (ruling apps-os AO109–AO120): the OS's own listing folders plus
+// the owner's path (programs and folders added through main's dialog), cached on disk, re-checked
+// by mtime on each list, and started by id only, with no argument and no shell.
+
+import { spawn } from "node:child_process";
+import { constants, promises as fs } from "node:fs";
+import path from "node:path";
+import { readJson, writeJson } from "./jsonStore.mjs";
+import { appId, currentDesktops, rootChanged, scanRoot, systemRoots } from "./systemAppScan.mjs";
+import { iconFor } from "./systemAppIcons.mjs";
+
+const CACHE_VERSION = 1;
+const PATH_EMPTY = Object.freeze({ folders: [], programs: [], hidden: [] });
+const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
+const isPathFile = (d) => d && strings(d.folders) && strings(d.programs) && strings(d.hidden);
+// Caveat: gio answers once the program is started, so this only bounds a launcher that hangs;
+// a program that starts and then fails is not seen.
+const LAUNCH_WAIT_MS = 5000;
+
+/** The environment a started program gets (AO116): the session's, not the app's. */
+export function programEnv(env, platform) {
+  const out = {};
+  for (const [key, value] of Object.entries(env)) if (!key.startsWith("ELECTRON_") && key !== "NODE_OPTIONS") out[key] = value;
+  if (platform === "linux" && env.ORIGINAL_XDG_CURRENT_DESKTOP) {
+    out.XDG_CURRENT_DESKTOP = env.ORIGINAL_XDG_CURRENT_DESKTOP;
+    delete out.ORIGINAL_XDG_CURRENT_DESKTOP;
+  }
+  return out;
+}
+
+const onPath = async (command, env) => {
+  for (const dir of (env.PATH || "").split(path.delimiter).filter(Boolean)) {
+    const file = path.join(dir, command);
+    if (await fs.access(file, constants.X_OK).then(() => true, () => false)) return file;
+  }
+  return null;
+};
+
+// runs(command, args, env): resolves to the exit code, or null when it is still running.
+function runDetached(command, args, env) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { detached: true, stdio: "ignore", env, cwd: env.HOME || env.USERPROFILE || undefined });
+    const timer = setTimeout(() => { child.unref(); resolve(null); }, LAUNCH_WAIT_MS);
+    child.once("error", () => { clearTimeout(timer); resolve(-1); });
+    child.once("exit", (code) => { clearTimeout(timer); resolve(code); });
+  });
+}
+
+/** deps: { file, cacheFile, iconDir, platform, env, home,
+ *  platformIcon(path) → PNG bytes or null, run and shares (tests) }. */
+export function createSystemApps({ file, cacheFile, iconDir, platform, env, home, platformIcon, run = runDetached, shares }) {
+  const context = () => ({ platform, lang: env.LC_ALL || env.LC_MESSAGES || env.LANG || "", desktops: currentDesktops(env), masked: new Set() });
+  const readPath = () => readJson(file, { isValid: isPathFile, empty: PATH_EMPTY, name: "system_apps" });
+  const writePath = (data) => writeJson(file, data, { name: "system_apps" });
+  let roots = null; // [{dir, kind, source, dirs, apps}]
+  let checking = null;
+
+  const wanted = () => {
+    const own = readPath();
+    return [...systemRoots({ platform, env, home, shares }).map((r) => ({ ...r, source: "system" })), ...own.folders.map((dir) => ({ dir, kind: "folder", source: "added" }))];
+  };
+  // Every root again, in order: a Linux entry masks the same id in a later folder (AO118).
+  const scanAll = async () => {
+    const ctx = context();
+    const out = [];
+    for (const root of wanted()) out.push({ ...(await scanRoot(root, ctx)), source: root.source });
+    return out;
+  };
+  const save = () => writeJson(cacheFile, { v: CACHE_VERSION, platform, roots }, { name: "system_apps_cache" });
+  const loadCache = () => {
+    const cached = readJson(cacheFile, { isValid: (d) => d && d.v === CACHE_VERSION && d.platform === platform && Array.isArray(d.roots), empty: null, name: "system_apps_cache" });
+    return cached?.roots ?? null;
+  };
+  const sameRoots = (a) => {
+    const want = wanted();
+    return a.length === want.length && a.every((r, i) => r.dir === want[i].dir && r.kind === want[i].kind);
+  };
+
+  const programs = async (own) => {
+    const out = [];
+    for (const program of own.programs) {
+      const kind = program.toLowerCase().endsWith(".app") ? "bundle" : program.toLowerCase().endsWith(".lnk") ? "shortcut" : "program";
+      const present = await fs.stat(program).then(() => true, () => false);
+      out.push({ id: appId(kind, program), name: path.basename(program).replace(/\.(app|lnk|exe|desktop|appimage)$/iu, ""), kind, path: program, source: "added", missing: !present, program });
+    }
+    return out;
+  };
+
+  /** Every app the shelf shows, hidden ones marked, plus the folders searched. */
+  const view = async () => {
+    const own = readPath();
+    const hidden = new Set(own.hidden);
+    const seen = new Set();
+    const apps = [];
+    for (const app of [...(await programs(own)), ...roots.flatMap((r) => r.apps.map((a) => ({ ...a, source: r.source })))]) {
+      if (seen.has(app.id)) continue;
+      seen.add(app.id);
+      apps.push({ id: app.id, name: app.name, kind: app.kind, source: app.source, hidden: hidden.has(app.id), missing: app.missing === true, removable: Boolean(app.program) });
+    }
+    apps.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    return { apps, folders: roots.map((r) => ({ dir: r.dir, source: r.source })), programs: own.programs };
+  };
+
+  const byId = async (id) => {
+    const own = readPath();
+    return (await programs(own)).find((a) => a.id === id) ?? roots?.flatMap((r) => r.apps).find((a) => a.id === id) ?? null;
+  };
+
+  return {
+    /** The cached list at once; refresh(onChange) then re-checks it (AO113, AO114). */
+    async list() {
+      if (!roots) roots = loadCache();
+      if (!roots || !sameRoots(roots)) {
+        roots = await scanAll();
+        save();
+      }
+      return view();
+    },
+    /** Re-checks every folder's mtime; resolves to the new view when anything changed, else null. */
+    refresh() {
+      checking ??= (async () => {
+        try {
+          if (!roots) return null;
+          let changed = !sameRoots(roots);
+          for (const root of roots) if (!changed && (await rootChanged(root))) changed = true;
+          if (!changed) return null;
+          roots = await scanAll();
+          save();
+          return view();
+        } finally {
+          checking = null;
+        }
+      })();
+      return checking;
+    },
+    async launch(id) {
+      const app = await byId(id);
+      if (!app || app.missing) return { ok: false, reason: "gone" };
+      const childEnv = programEnv(env, platform);
+      let command = app.path;
+      let args = [];
+      if (app.kind === "bundle") [command, args] = ["/usr/bin/open", ["-a", app.path]];
+      else if (app.kind === "desktop") {
+        const gio = await onPath("gio", childEnv);
+        const gtk = gio ? null : await onPath("gtk-launch", childEnv);
+        if (gio) [command, args] = [gio, ["launch", app.path]];
+        else if (gtk && app.desktopId) [command, args] = [gtk, [app.desktopId]];
+        else return { ok: false, reason: "no_launcher" };
+      } else if (platform === "win32" && app.kind === "shortcut") {
+        // Explorer opens a shortcut as the Start Menu does: its target with its own arguments. WB6
+        // keeps the shell module's open-a-path call out of the desktop app.
+        [command, args] = [path.join(env.SystemRoot || env.windir || "C:\\Windows", "explorer.exe"), [app.path]];
+      }
+      const code = await run(command, args, childEnv);
+      return code === null || code === 0 ? { ok: true } : { ok: false, reason: "launch_failed" };
+    },
+    async icon(id) {
+      const app = await byId(id);
+      return app ? iconFor(app, { iconDir, platform, env, home, platformIcon, shares }) : null;
+    },
+    /** chosen: a path main's own dialog returned (AO111). */
+    async addProgram(chosen) {
+      const own = readPath();
+      if (!own.programs.includes(chosen)) writePath({ ...own, programs: [...own.programs, chosen] });
+      return { ok: true };
+    },
+    async addFolder(chosen) {
+      const own = readPath();
+      if (!own.folders.includes(chosen)) writePath({ ...own, folders: [...own.folders, chosen] });
+      roots = await scanAll();
+      save();
+      return { ok: true };
+    },
+    /** Takes an added program (by its id) or folder off the owner's path; an exact match or nothing. */
+    async remove(entry) {
+      const own = readPath();
+      // An added program is named by its id; an added folder by the folder as stored.
+      const program = (await programs(own)).find((a) => a.id === entry);
+      if (program) entry = program.program;
+      const next = { ...own, programs: own.programs.filter((p) => p !== entry), folders: own.folders.filter((f) => f !== entry) };
+      if (next.programs.length === own.programs.length && next.folders.length === own.folders.length) return { ok: false, reason: "unknown" };
+      writePath(next);
+      if (next.folders.length !== own.folders.length) {
+        roots = await scanAll();
+        save();
+      }
+      return { ok: true };
+    },
+    async setHidden(id, hidden) {
+      const own = readPath();
+      const rest = own.hidden.filter((h) => h !== id);
+      writePath({ ...own, hidden: hidden ? [...rest, id] : rest });
+      return { ok: true };
+    },
+    view: () => (roots ? view() : null),
+  };
+}

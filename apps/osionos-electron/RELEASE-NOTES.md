@@ -51,6 +51,13 @@ there; the page keeps a reference to the app, never its address. A widget, and a
 page: it cannot reach this computer or your network, open a window on them, or ask anything of
 the app itself. An embed that points at an address on your own network is shown as a card with
 its link instead of inside the page.
+The **On this computer** shelf lists the programs installed here, found where the system's own
+menu finds them: `/Applications` and `~/Applications` on a Mac, the Start Menu on Windows, and
+the desktop entries (Flatpak and Snap included) on Linux. A click starts the program. **This
+computer** shows the folders searched, the way a command is found on a PATH: add a program or a
+folder of your own and it joins the shelf; hide a program you never use. The list is kept on
+disk and read again only for a folder that changed, so the shelf is there at once. Windows Store
+apps are not listed yet.
 
 **Install with one command.** It finds the newest release, checks the download against
 `SHA256SUMS.txt` and installs it:

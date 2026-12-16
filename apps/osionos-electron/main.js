@@ -6,7 +6,7 @@
 // the background, and provides a window whose chrome is the app's own top bar
 // (its window controls call the preload bridge; macOS keeps the system's buttons).
 // ===========================================================================
-const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain, safeStorage, screen, webFrameMain, powerMonitor } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain, safeStorage, screen, webFrameMain, powerMonitor, nativeImage } = require("electron");
 const path = require("node:path");
 const { existsSync, readFileSync } = require("node:fs");
 const crypto = require("node:crypto");
@@ -244,7 +244,7 @@ app.whenReady().then(async () => {
     console.error("[desktop] tailnet proxy exception not applied; every request uses the system proxy:", e && e.message ? e.message : e);
   }
   createWindow();
-  if (filesEdition) require("./desktop-files-edition").openAfterWindow({ win: mainWindow, openDatabases: filesEdition.openDatabases, onUnlocked: () => { if (filesEdition.databases) require("./desktop-engine-offer").launchOffers({ win: mainWindow, dialog, documentsDir: app.getPath("documents"), userDataDir: app.getPath("userData"), databases: filesEdition.databases, inOneBox: filesEdition.inOneBox, openAttach: openMounts }); }, apps: () => filesEdition.startApps({ session, ipcMain, app, allowed: appTopFrame, window: () => mainWindow, webTab }) });
+  if (filesEdition) require("./desktop-files-edition").openAfterWindow({ win: mainWindow, openDatabases: filesEdition.openDatabases, onUnlocked: () => { if (filesEdition.databases) require("./desktop-engine-offer").launchOffers({ win: mainWindow, dialog, documentsDir: app.getPath("documents"), userDataDir: app.getPath("userData"), databases: filesEdition.databases, inOneBox: filesEdition.inOneBox, openAttach: openMounts }); }, apps: () => filesEdition.startApps({ session, ipcMain, app, allowed: appTopFrame, window: () => mainWindow, webTab, dialog, shell, nativeImage }) });
   // Test copies driven over CDP cannot press the databases shortcut.
   if (process.env.ASAP_OPEN_DATABASES === "1" && filesEdition?.databases) {
     mainWindow.once("show", () => openMounts());

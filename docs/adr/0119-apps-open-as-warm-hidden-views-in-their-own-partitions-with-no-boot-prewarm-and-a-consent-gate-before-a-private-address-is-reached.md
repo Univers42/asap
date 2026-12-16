@@ -209,3 +209,34 @@ Gives up:
 - A widget in a shared or published page, and a widget of an installed public app or a workspace-approved one. Each needs an approval record the reader's side can check (S4, S6) and its own ruling; until then such a block is a card for everyone but its author, and for its author too once the page is shared.
 - Markdown export of the block is words, with no link and no address. The `.omd` page file is the lossless form.
 - The app list is read when a block mounts: a widget switched on afterwards shows once the page is opened again. Blocks that mount later (another page) re-read the list once in the background, one request for all of them.
+
+## As built: S7, the programs on this computer (2026-12-16)
+
+Why: the owner asked on 2026-12-16 for the Apps desktop to show the apps installed on the computer, found the way a PATH is searched, with a program added by hand joining that path. Before this the desktop listed web apps only, so a new install showed an empty desktop. This lifts "web apps at an address only" for one shelf. Ruling apps-os S7, AO109 to AO120.
+
+What changed:
+
+- `native/systemAppScan.mjs` lists the system's own folders: `/Applications`, `/System/Applications` and `~/Applications` (bundles by name, one folder down, never inside a bundle) on macOS; the Start Menu's two `Programs` folders (`.lnk`, uninstallers left out) on Windows; and on Linux `XDG_DATA_HOME`, `XDG_DATA_DIRS`, Flatpak's and Snap's `applications` folders. On Linux it reads the desktop entries in those folders, with `Hidden`, `NoDisplay`, `OnlyShowIn` and `NotShowIn` judged against the session's desktop (Electron rewrites `XDG_CURRENT_DESKTOP`; the original is used). A user folder masks the same id below it.
+- `native/systemApps.mjs` keeps the owner's path (`system-apps.json`: programs, folders, hidden ids) and a cache (`system-apps-cache.json`: each root's apps and the mtime of every folder read). A list answers from the cache; the mtimes are then checked, and any change rescans every root in order and sends the new list.
+- A program is started by its id only (AO109, AO110): `open -a` on macOS; `gio launch` (else `gtk-launch`) on Linux; `explorer.exe` on the shortcut on Windows (WB6 keeps `shell.openPath` out); an added executable is spawned bare. No argument, no shell, and the session's environment without `ELECTRON_*` and `NODE_OPTIONS`.
+- Icons are read when a tile first draws: Electron's file icon on macOS and Windows, the icon theme on Linux. Only a PNG (by its magic) or an SVG (by its tag) of at most 256 KiB is used, as a data URL in an `<img>`. A disk cache holds them, keyed by id and source mtime.
+- The page (`src/features/marketplace/model/systemApps.ts`, the `On this computer` shelf and the `This computer` sheet) holds ids and names. It adds a program or a folder by asking the desktop to show its own dialog.
+
+Measured (bench `sa-bench.mjs`, the module with no Electron, 2026-12-16):
+
+| | Linux (66 apps, 7 roots) | Mac (82 apps, 3 roots) |
+|---|---|---|
+| first scan | 65.5 ms | 10.7 ms |
+| list from the cache | 0.9 ms | 0.6 ms |
+| mtime re-check | 0.4 ms | 0.1 ms |
+| every icon, first read | 99 ms (53 found) | needs Electron |
+| every icon, cached | 2.5 ms | 2.2 ms |
+
+Memory: the list in main is the cache's size (14 KB on Linux, 9 KB on the Mac). No watcher is held open.
+
+Gives up: a `.desktop` file edited in place (same folder mtime) shows its old name until something else in its folder changes. An app nested deeper than the depth limits (bundles 2, entries and shortcuts 4) is not listed.
+
+Not here:
+
+- Windows Store (UWP) apps. Listing them runs PowerShell (`Get-StartApps`), which AO112 forbids.
+- A program added to the path is not added to the OS's own menu: the path is ASAP's.
