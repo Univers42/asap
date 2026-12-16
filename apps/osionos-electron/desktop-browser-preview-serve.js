@@ -227,4 +227,4 @@ async function pageFileOf(url, entryOf, fsp = fs.promises) {
   return file ? { rel, real: file.real, buffer: null, machine: false } : null;
 }
 
-module.exports = { createPreviewHandler, createFontHandler, previewServers, resolveFile, openChecked, pageFileOf, MAX_BYTES, FONT_MAX_BYTES };
+module.exports = { createPreviewHandler, createFontHandler, previewServers, resolveFile, openChecked, segmentsOf, pageFileOf, MAX_BYTES, FONT_MAX_BYTES };

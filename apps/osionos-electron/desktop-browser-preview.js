@@ -54,6 +54,9 @@ function base32(bytes) {
   return bits > 0 ? out + BASE32[(value << (5 - bits)) & 31] : out;
 }
 
+/** A fresh token: a letter, then 128 random bits in base32 (LP8); the live server's path token too (HL23). */
+const newToken = (randomBytes = crypto.randomBytes) => `p${base32(randomBytes(16))}`;
+
 /** clearOrigin(origin) is the partition's clearStorageData, called once per dead token. */
 function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = globalThis, clearOrigin = () => {} } = {}) {
   // Insertion order is minting order, so the first unbound entry is the oldest.
@@ -96,7 +99,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
   /** single: the token serves `name` only, never its folder (BF24). */
   function mint(folder, name, { single = false } = {}) {
     makeRoom();
-    const token = `p${base32(randomBytes(16))}`;
+    const token = newToken(randomBytes);
     tokens.set(token, { folder, only: single ? name : null, buffer: null, bytes: 0, tabId: null, timer: startUnbound(token) });
     return urlOf(token, name);
   }
@@ -132,7 +135,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
   function reserve(bytes) {
     if (!roomFor(bytes)) return null;
     makeRoom();
-    const token = `p${base32(randomBytes(16))}`;
+    const token = newToken(randomBytes);
     const entry = { folder: null, only: null, buffer: null, bytes, pending: true, tabId: null, timer: null };
     tokens.set(token, entry);
     return {
@@ -187,7 +190,7 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
   /** A machine page (BF31): `name` is the page under the token's folder, served through `source`. */
   function mintSource(source, name) {
     makeRoom();
-    const token = `p${base32(randomBytes(16))}`;
+    const token = newToken(randomBytes);
     const entry = { folder: null, only: null, buffer: null, bytes: 0, tabId: null, timer: startUnbound(token), source, reads: 0, cache: new Map(), holds: new Set(), draining: new Set() };
     entry.machine = machineOf(token, entry);
     tokens.set(token, entry);
@@ -245,4 +248,4 @@ function createPreviewRegistry({ randomBytes = crypto.randomBytes, timers = glob
   };
 }
 
-module.exports = { createPreviewRegistry, tokenOf, sameToken, PREVIEW_SCHEME, FONT_SCHEME, fontUrlOf, previewUrlOf, BUFFER_BUDGET };
+module.exports = { createPreviewRegistry, newToken, tokenOf, sameToken, PREVIEW_SCHEME, FONT_SCHEME, fontUrlOf, previewUrlOf, BUFFER_BUDGET };

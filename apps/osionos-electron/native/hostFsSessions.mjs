@@ -25,6 +25,7 @@ import { ACTION_OPS, createHostActions } from "./hostFsActions.mjs";
 import { createDownloads } from "./hostFsDownload.mjs";
 import { GIT_OPS } from "./hostFsGit.mjs";
 import { TASK_OPS } from "./hostFsTasks.mjs";
+import { SERVE_OPS } from "./hostFsServe.mjs";
 import { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 export { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
@@ -61,6 +62,8 @@ export function createFsSessions({
   git = null,
   // Run panel (ADR 0109 U4): `({ rootOf, inOneBox }) => ops`; null: Unsupported.
   tasks = null,
+  // Live servers (ADR 0122): `({ rootOf, inOneBox, broadcast }) => ops`; null: Unsupported.
+  serve = null,
 }) {
   const sessions = new Map();
   const limiter = createLimiter(nodeWide);
@@ -161,11 +164,14 @@ export function createFsSessions({
         session.watchRoots.delete(watch);
       }
     }
+    // HL30: a removed root takes its live servers with it.
+    serveOps?.stopRoot(rootId);
   }
 
   const actions = createHostActions({ rootOf, ...host });
   const gitOps = git?.({ rootOf, editable, inOneBox, platform, trash }) ?? null;
   const taskOps = tasks?.({ rootOf, inOneBox }) ?? null;
+  const serveOps = serve?.({ rootOf, inOneBox, broadcast }) ?? null;
 
   const PERFORM = createReadOps({ roots, spaces, ops, platform, rootOf, transfers, endWatchesOf, broadcast });
 
@@ -258,6 +264,7 @@ export function createFsSessions({
     // Outside the session queue: git has its own deadline and per-root queue (WB32).
     if (GIT_OPS.has(request.op)) return gitOps ? gitOps.call(request) : { error: "Unsupported" };
     if (TASK_OPS.has(request.op)) return taskOps ? taskOps.call(request) : { error: "Unsupported" };
+    if (SERVE_OPS.has(request.op)) return serveOps ? serveOps.call(request) : { error: "Unsupported" };
     if (ACTION_OPS.has(request.op)) return enqueue(session, () => actions[request.op](request));
     if (CONNECTOR_ONLY.has(request.op) || !Object.hasOwn(PERFORM, request.op)) return { error: "Unsupported" };
     return enqueue(session, () => PERFORM[request.op](session, request));

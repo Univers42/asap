@@ -6,7 +6,10 @@
 // and previewSaved tells the live previews about a save the app landed on a machine (asap #242);
 // without them the files op answers no-web-tab. openInBrowser gets a realpath hostFsActions checked
 // twice around the owner's yes (ADR 0117 HL14) and hands the browser its file URL, nothing else.
+// openServed opens only a live server's own address (ADR 0122), which hostFsServe takes from its list.
 const { pathToFileURL } = require("node:url");
+
+const SERVED_URL = /^http:\/\/127\.0\.0\.1:\d{1,5}\/p[a-z2-7]{26}\/$/;
 
 // startTask (WB40 WB43) opens a new tab whose ticket carries the confirmed line: "full" when the
 // view already holds maxPerWindow shells, "refused" when there is no view or it would not open.
@@ -16,6 +19,7 @@ function hostActionsFor({ clipboard, shell, terminalView, tickets, windowId, pre
     copyText: (text) => clipboard.writeText(text),
     reveal: (real) => shell.showItemInFolder(real),
     openInBrowser: (real) => shell.openExternal(pathToFileURL(real).href),
+    openServed: (url) => (SERVED_URL.test(url) ? shell.openExternal(url) : Promise.reject(new Error("not a live server address"))),
     openTerminal: async (dir) => {
       if (!terminalView || !tickets) return false;
       return terminalView.open((viewId) => tickets.mint({ windowId: windowId(), viewId, cwdReal: dir }));

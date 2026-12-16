@@ -17,6 +17,7 @@ const { transferBox } = require("./desktop-transfer-box");
 const { showHidden } = require("./desktop-mounts");
 const { commitBox, discardBox, gitSide } = require("./desktop-git");
 const { wantsTasks, tasksSide } = require("./desktop-tasks");
+const { serveBox, serveSide } = require("./desktop-live-server");
 
 const FRAME_HEADER = "x-asap-frame";
 const FILES_API = "app://files/api/fs";
@@ -252,6 +253,7 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   const scm = gitFlags ? await gitSide({ load, userDataDir, home, flags: gitFlags, confirmCommit: (box) => askOver(dialog, live(), commitBox(box)),
     confirmDiscard: (box) => askOver(dialog, live(), discardBox(box)), log }) : null;
   const tasks = host && host.startTask ? await tasksSide({ load, enabled: tasksOn, dialog, live, startTask: host.startTask }) : null;
+  const served = host && host.openServed ? await serveSide({ load, home, confirmServe: (box) => askOver(dialog, live(), serveBox(box)), openUrl: host.openServed }) : null;
   roots = openHostRoots({ userData: userDataDir, home, appPaths, asapDir, workspaceDirs, isTaken: side.isTaken });
   const sessions = createFsSessions({
     roots, chooseFolder, chooseSave, workspaces, machines: side.machines, inOneBox,
@@ -265,7 +267,7 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
     confirmTransfer: (box) => askOver(dialog, live(), transferBox(box)),
     confirmBrowser: (page) => askOver(dialog, live(), browserBox(page)),
     journal,
-    trash, host, git: scm && scm.git, tasks,
+    trash, host, git: scm && scm.git, tasks, serve: served && served.serve,
     isFocused: () => Boolean(live() && live().isFocused()),
     isLive: (key) => frameOf(key) !== null,
   });
@@ -285,6 +287,7 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
       session.webRequest.onBeforeSendHeaders(null);
       sessions.closeAll();
       if (scm) scm.stop();
+      if (served) served.stopAll();
     },
   };
 }

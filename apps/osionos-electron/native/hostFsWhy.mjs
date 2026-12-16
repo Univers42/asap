@@ -48,6 +48,9 @@ const LOCAL_WHY = Object.freeze({
   "task-changed": "Unsupported",
   platform: "Unsupported",
   "tasks-off": "Unsupported",
+  // Live server (ADR 0122, HL28 HL30): a folder too broad to serve, a fifth server while four run.
+  broad: "PermissionDenied",
+  limit: "NoSpace",
 });
 
 /** The refusal for `why`, with the code the contract pairs it with; an unknown why is a bug here. */

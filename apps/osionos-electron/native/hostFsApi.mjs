@@ -7,6 +7,7 @@ import { isFsRel, readFsRequest } from "./.generated/hostfs/fs-wire.mjs";
 import { GateRefusal } from "./hostFsSessions.mjs";
 import { GIT_OPS, isGitCall } from "./hostFsGit.mjs";
 import { TASK_OPS, isTaskCall } from "./hostFsTasks.mjs";
+import { SERVE_OPS, isServeCall } from "./hostFsServe.mjs";
 import { FILES_ORIGIN } from "./hostRoots.mjs";
 import guards from "../desktop-guards.js";
 
@@ -92,6 +93,8 @@ function readCall(message) {
   if (GIT_OPS.has(op)) return isRoot(fields.root) && isGitCall(op, fields) ? { op, session, fields } : null;
   // ADR 0109 U4 WB44: a run names a task by index and list hash, never by its command text.
   if (TASK_OPS.has(op)) return isRoot(fields.root) && isTaskCall(op, fields) ? { op, session, fields } : null;
+  // ADR 0122: a live server is named by root and id, never by path or URL.
+  if (SERVE_OPS.has(op)) return isRoot(fields.root) && isServeCall(op, fields) ? { op, session, fields } : null;
   if (op === "events") return keysAre(fields, ["after"]) && isCursor(fields.after) ? { op, session, fields } : null;
   const checked = readFsRequest(JSON.stringify({ id: 1, op, ...fields }));
   if (!checked) return null;
