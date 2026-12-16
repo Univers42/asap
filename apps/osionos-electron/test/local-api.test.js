@@ -21,13 +21,13 @@ before(async () => {
   ({ createLocalApi } = await load("localApi.mjs"));
 });
 
-function rig() {
+function rig({ graph = false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "asap-local-"));
   const trashed = [];
   const trash = async (abs) => { trashed.push(abs); fs.renameSync(abs, path.join(home, `trashed-${trashed.length}`)); };
   const registry = openRegistry({ configPath: path.join(home, "userData", "workspaces.json"), base: path.join(home, "Documents", "ASAP"), codec, trash });
   const session = createLocalSession({ ownerId: registry.ownerId, workspaces: registry.list });
-  const api = createLocalApi({ session, registry });
+  const api = createLocalApi({ session, registry, ...(graph ? { pagesToGraph: codec.pagesToGraph } : {}) });
   let token = null;
   const call = async (method, p, body, headers = {}) => {
     const res = await api(new Request(`app://osionos${p}`, {
@@ -211,6 +211,61 @@ describe("pages as files", () => {
   });
 });
 
+describe("local graph (the Second Brain's data, read from the workspace folders)", () => {
+  const nodeId = (page) => `osionos:osionos_pages:${page._id}`;
+  const shape = (graph) => ({
+    nodes: graph.nodes.map((n) => [n.id, n.resource, n.data.title]).sort(),
+    edges: graph.edges.map((e) => [e.from, e.to, e.type]).sort(),
+  });
+
+  it("answers the bridge's page graph: a node per page, its folder as parent, its mentions as links", async () => {
+    const { call, signIn, registry } = rig({ graph: true });
+    await signIn();
+    const workspaceId = registry.list()[0]._id;
+    const make = async (body) => (await call("POST", "/api/pages", { workspaceId, ...body })).body;
+    const projects = await make({ title: "Projects" });
+    const roadmap = await make({ title: "Roadmap", parentPageId: projects._id });
+    const notes = await make({ title: "Notes", content: [
+      para("n1", `see [[page:${roadmap._id}]] twice [[page:${roadmap._id}]]`, { children: [para("n2", `and [[page:${projects._id}]], a page that is gone [[page:gone]]`)] }),
+    ] });
+    await call("PATCH", `/api/pages/${notes._id}`, { content: [para("n1", `itself [[page:${notes._id}]] and [[page:${roadmap._id}]]`, { children: [para("n2", `[[page:${projects._id}]] [[page:gone]]`)] })] });
+
+    const expected = {
+      nodes: [[nodeId(projects), "osionos_pages", "Projects"], [nodeId(roadmap), "osionos_pages", "Roadmap"], [nodeId(notes), "osionos_pages", "Notes"]].sort(),
+      edges: [[nodeId(roadmap), nodeId(projects), "parent"], [nodeId(notes), nodeId(roadmap), "link"], [nodeId(notes), nodeId(projects), "link"]].sort(),
+    };
+    for (const route of ["/api/graph/pages?scope=all", `/api/graph/pages?workspaceId=${workspaceId}`, "/api/graph/data?scope=account"]) {
+      const answer = await call("GET", route);
+      assert.equal(answer.status, 200, route);
+      assert.deepEqual(shape(answer.body), expected, route);
+    }
+  });
+
+  it("drops a link when its mention leaves the page, and an archived page with its edges", async () => {
+    const { call, signIn, registry } = rig({ graph: true });
+    await signIn();
+    const workspaceId = registry.list()[0]._id;
+    const make = async (body) => (await call("POST", "/api/pages", { workspaceId, ...body })).body;
+    const target = await make({ title: "Target" });
+    const source = await make({ title: "Source", content: [para("s1", `[[page:${target._id}]]`)] });
+    assert.equal((await call("GET", "/api/graph/pages?scope=all")).body.edges.length, 1);
+    await call("PATCH", `/api/pages/${source._id}`, { content: [para("s1", "no mention now")] });
+    assert.deepEqual((await call("GET", "/api/graph/pages?scope=all")).body.edges, []);
+    await call("PATCH", `/api/pages/${target._id}`, { archivedAt: new Date().toISOString() });
+    assert.deepEqual(shape((await call("GET", "/api/graph/pages?scope=all")).body).nodes, [[nodeId(source), "osionos_pages", "Source"]]);
+  });
+
+  it("needs the session, refuses an unknown workspace, and is not served without the graph builder", async () => {
+    const { call, signIn } = rig({ graph: true });
+    assert.equal((await call("GET", "/api/graph/pages?scope=all")).status, 401);
+    await signIn();
+    assert.deepEqual(await call("GET", "/api/graph/pages?workspaceId=nope"), { status: 404, body: { error: "workspace_not_found" } });
+    const bare = rig();
+    await bare.signIn();
+    assert.deepEqual(await bare.call("GET", "/api/graph/pages?scope=all"), { status: 404, body: { error: "not_served" } });
+  });
+});
+
 // groot pins the app to its live main, which may predate the table (osionos b98d01a9b).
 const ROUTE_TABLE = path.join(__dirname, "..", "..", "osionos", "app", "src", "shared", "api", "localFilesRoutes.json");
 describe("the app's route table (F10)", () => {
@@ -220,12 +275,13 @@ describe("the app's route table (F10)", () => {
     // Where a router ships (Linux files edition), /api/databases and /api/systems are served too.
     // The saved-view routes stay unlisted on purpose: listing them would switch on the app's own
     // object-database sync (liveViews.mjs).
-    const routes = createLocalApi({ session, registry, databases: {}, systems: {}, serve: async () => null, ai: { provider: {} }, integrations: {}, composio: {}, viewsFile: "unused", appsFiles: { file: "unused", installedFile: "unused" }, rules: {} }).routes;
+    const routes = createLocalApi({ session, registry, databases: {}, systems: {}, serve: async () => null, ai: { provider: {} }, integrations: {}, composio: {}, viewsFile: "unused", appsFiles: { file: "unused", installedFile: "unused" }, rules: {}, pagesToGraph: () => ({}) }).routes;
     // These ship in the app and here in separate repositories; either order of landing passes.
     const EITHER_ORDER = [
       "GET /api/marketplace/apps", "POST /api/marketplace/apps", "GET /api/marketplace/apps/:id",
       "PATCH /api/marketplace/apps/:id", "DELETE /api/marketplace/apps/:id",
       "GET /api/marketplace/installed", "POST /api/marketplace/installed",
+      "GET /api/graph/pages", "GET /api/graph/data",
       "POST /api/databases/folder", "GET /api/databases/:id/probe", "GET /api/databases/:id/changes", "POST /api/ai/local/guess", "GET /api/ai/local/guess/settings", "PUT /api/ai/local/guess/settings",
       "GET /api/integrations/pieces", "GET /api/integrations/connections", "POST /api/integrations/connections", "DELETE /api/integrations/connections/:id", "POST /api/integrations/run", "POST /api/integrations/options",
       "GET /api/integrations/composio", "POST /api/integrations/composio", "DELETE /api/integrations/composio", "POST /api/integrations/composio/search", "POST /api/integrations/composio/connect-app", "POST /api/integrations/composio/run"];

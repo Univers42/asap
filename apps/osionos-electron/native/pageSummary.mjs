@@ -1,6 +1,6 @@
 // What the files edition's store keeps of a page between requests (groot ruling
 // asap-local-rows-ruling-2026-12-09, RW1): the front-matter keys the server owns, the codec's
-// page fields and the page's to_do blocks; never its content or body, so a workspace of
+// page fields, the page's to_do blocks and the pages it mentions; never its content or body, so a workspace of
 // 100 000 rows stays small. get() and patch() read and parse their own file.
 import { MAX_DEPTH, hashOf } from "./workspaceFs.mjs";
 
@@ -35,7 +35,21 @@ export function todosOf(blocks, depth = 0, out = []) {
   return out;
 }
 
+// The pages a page mentions inline, as the editor writes a mention (`[[page:<id>]]`), once each.
+// Caveat: only a block's `content` string is read, nested blocks included. A mention kept
+// anywhere else (a table cell, a database property) is not seen, so that link is missing from
+// the graph; nothing is ever reported that the page does not hold.
+const PAGE_MENTION = /\[\[page:([^\]]+)\]\]/g;
+export function linksOf(blocks, depth = 0, out = new Set()) {
+  if (depth > MAX_DEPTH) return out;
+  for (const b of Array.isArray(blocks) ? blocks : []) {
+    if (typeof b?.content === "string") for (const hit of b.content.matchAll(PAGE_MENTION)) out.add(hit[1]);
+    linksOf(b?.children, depth + 1, out);
+  }
+  return out;
+}
+
 export function summaryOf({ meta, patch, content }) {
   const { sort_order, archived_at, updated_at, version } = meta;
-  return { meta: { sort_order, archived_at, updated_at, version }, patch, todos: todosOf(content) };
+  return { meta: { sort_order, archived_at, updated_at, version }, patch, todos: todosOf(content), links: [...linksOf(content)] };
 }

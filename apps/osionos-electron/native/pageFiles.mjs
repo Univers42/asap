@@ -292,6 +292,15 @@ export function openWorkspace({ root, workspaceId, ownerId, codec, trash, now = 
       return rows;
     },
 
+    // The inline [[page:]] mentions as the bridge's osionos_page_links rows, from the summaries.
+    // A folder read by another deriver (a database's rows) keeps no mentions.
+    links() {
+      ensureFresh();
+      const rows = [];
+      for (const entry of entries.values()) for (const target of files.get(entry.rel).links ?? []) rows.push({ source: entry.id, target });
+      return rows;
+    },
+
     search(q, limit = 12) {
       if (String(q ?? "").trim()) ensureFresh();
       return searchPages({ entries: entries.values(), readFull, pageOf }, q, limit);

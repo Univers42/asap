@@ -154,7 +154,7 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, firstWo
       }
       return health;
     },
-    localApi: createLocalApi({ session, registry, databases, serve, ai: { provider, guessCounter: createDayCounter({ file: path.join(userDataDir, "files-edition", "ai-guess-day.json") }) }, integrations, composio: composioApi, systems, machines, platform,
+    localApi: createLocalApi({ session, registry, pagesToGraph: codec.pagesToGraph, databases, serve, ai: { provider, guessCounter: createDayCounter({ file: path.join(userDataDir, "files-edition", "ai-guess-day.json") }) }, integrations, composio: composioApi, systems, machines, platform,
       appsFiles: { file: appsFile, installedFile: path.join(userDataDir, "files-edition", "installed-apps.json"), onWritten: (change) => { for (const listener of appWritten) listener(change); } },
       rules: codec,
       viewsFile: path.join(userDataDir, "files-edition", "live-views.json"), whenReady: () => ready }),

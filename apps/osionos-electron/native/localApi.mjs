@@ -61,6 +61,12 @@ function openTasks(stores, due, now = Date.now()) {
     .map((t) => ({ pageId: t.page_id, blockId: t.block_id, workspaceId: t.workspace_id, content: t.content, checked: t.checked, dueAt: t.due_at }));
 }
 
+// The bridge's page graph (GET /api/graph/pages, osionos scripts/bridge-graph.mjs) over the
+// workspace folders: a node per page, its folder as the parent edge, its inline [[page:]]
+// mentions as links. The rows are the bridge's osionos_pages columns the builder reads.
+const graphRow = (p) => ({ ...pageRow(p), owner_id: p.ownerId, workspace_id: p.workspaceId, properties: p.properties });
+const pageGraph = (stores, pagesToGraph) => pagesToGraph(stores.flatMap((s) => s.list().map(graphRow)), stores.flatMap((s) => s.links()));
+
 // "GET /api/pages/:id" → a regex over "GET /api/pages/<one segment>", one capture per parameter.
 const patternOf = (route) => new RegExp(`^${route.replace(/:[^/]+/g, "([^/]+)")}$`);
 
@@ -73,9 +79,10 @@ const patternOf = (route) => new RegExp(`^${route.replace(/:[^/]+/g, "([^/]+)")}
 // integrations: integrations.mjs (connected apps); absent, /api/integrations/* is not served.
 // composio: composio.mjs (the owner's Composio key); absent, /api/integrations/composio* is not served.
 // systems: the store desktop-systems.js makes (Systems & data P1); served only beside databases.
+// pagesToGraph: the bridge's graph builder, bundled with the codec; absent, /api/graph/* is not served.
 // machines: the machine registry (machineRegistry.mjs); h6Machines needs it and stays off on Windows
 // until a Windows-runner test passes against a loopback sshd (ruling machines-ssh MS27).
-export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, integrations = null, composio = null, systems = null, machines = null, platform = process.platform, viewsFile = null, appsFiles = null, rules = null, whenReady = async () => {} }) {
+export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, integrations = null, composio = null, systems = null, machines = null, pagesToGraph = null, platform = process.platform, viewsFile = null, appsFiles = null, rules = null, whenReady = async () => {} }) {
   const withSystems = Boolean(databases && systems);
   const withMachines = Boolean(withSystems && machines && platform !== "win32");
   function storeOf(workspaceId) {
@@ -142,6 +149,14 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
       }
       throw new ApiError(404, { error: "not_found" });
     },
+    ...(pagesToGraph ? {
+      "GET /api/graph/pages": (req, url) => {
+        const workspaceId = url.searchParams.get("workspaceId");
+        return json(200, pageGraph(workspaceId ? [storeOf(workspaceId)] : registry.stores(), pagesToGraph));
+      },
+      // The account's graph. The records of attached databases are not in it yet: it answers the pages.
+      "GET /api/graph/data": () => json(200, pageGraph(registry.stores(), pagesToGraph)),
+    } : {}),
     ...sealed,
     ...(appsFiles && rules ? localAppRoutes({ ...appsFiles, readBody: bodyOf, rules }) : {}),
     ...(viewsFile ? liveViewRoutes({ file: viewsFile, readBody: bodyOf }) : {}),
