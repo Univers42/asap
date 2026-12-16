@@ -18,6 +18,20 @@ machine; Make private… narrows a setgid or sticky team folder on a machine and
 another account on this computer can change a folder on the way to an open file, its tab says so
 in one quiet line, with Make private… when those folders are yours. Saves keep working either way.
 
+The Second Brain (the graph of your pages and the links between them) and the whiteboard are
+drawn by the app itself: nothing else has to run, and neither loads until you open it. A board is
+a file in the workspace folder, under `.whiteboards`, and both views wear the app's theme and
+palette. A shape keeps the colour it was drawn with, so one drawn on the light paper stays dark
+on the dark one. Closing a board gives its page memory back. About 4 event listeners and a few
+KiB per open remain (Univers42/hydrawn#36). After its first use a closed Second Brain keeps about
+50 MiB and a closed whiteboard about 35 MiB (Univers42/asap#290). With 20 000 pages the app uses
+about 740 MiB before any board opens; the first large board you open adds about 60 MiB, and later
+opens add about 20 MiB while the board is open. Memory a board's engine took is kept for the next
+board and returned when the app restarts. In a pane narrower than about 500 px, as beside a split
+editor, the board's style panel covers the left half of the canvas: close the panel or widen the
+pane (Univers42/hydrawn#37). The gallery lists the boards of the workspace you are in, and
+re-reads its list when you come back to it.
+
 **Install with one command.** It finds the newest release, checks the download against
 `SHA256SUMS.txt` and installs it:
 
