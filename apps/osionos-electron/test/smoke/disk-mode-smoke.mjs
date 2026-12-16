@@ -16,6 +16,7 @@ if (!port || !root || !isAbsolute(root) || yesFlag !== "--box-yes" || !yes || no
 }
 
 const mac = process.platform === "darwin";
+const LINK_OUT = "This link points outside the folder, so ASAP does not follow it.";
 const app = connect(port);
 const verdict = verdicts();
 const paths = (names) => names.map((name) => join(root, name));
@@ -178,9 +179,8 @@ async function unlock(pane, file, expected) {
   }), "tab did not unlock");
 }
 
-// "Make file read-only" is held until the tree's own frame is armed (LF31), which only a trusted
-// press does; a script's click is refused, as it is for a page. The press lands on the explorer's
-// empty space: on a row it would open that file, and openFile waits for a new pane.
+// The press lands on the explorer's empty space: on a row it would open that file, and openFile
+// waits for a new pane.
 async function armTree() {
   await markOwner(page, tree, "disk-mode-tree");
   const [offset, point] = await Promise.all([
@@ -238,12 +238,16 @@ async function blocked(file, target = file) {
     if (!await clickRow(tree, dir)) throw new Skip(dir + " hidden in tree");
   }
   if (file === link) {
-    // A link that leaves the folder is confined: the tree opens no tab for it, so nothing can unlock it.
-    const pane = await openFile(tree, basename(file), app);
+    // A link that leaves the folder says so in the tree and opens no tab, not even one that cannot read it
+    // (#264: 0.6.84 opened "This file could not be read", which a wait for editor lines took for no tab).
+    const before = (await app.filesFrames()).length;
+    check(await clickRow(tree, basename(file)), "link row missing");
+    const said = await until(() => evaluate(tree, `document.querySelector("[role=alert]")?.innerText ?? null`), (text) => text?.includes(LINK_OUT));
+    check(said?.includes(LINK_OUT), "notice " + JSON.stringify(said ?? null));
+    await sleep(1000);
+    check((await app.filesFrames()).length === before, "a tab opened for the link");
     check(mode(target) === "444", "target mode changed");
-    if (!pane) return "opens no tab (leaves the folder); target 444";
-    await bar(pane, false);
-    return "read-only, no Make writable; target 444";
+    return "says it leaves the folder, opens no tab; target 444";
   }
   const text = await bar(await open(file), false);
   if (file === inside) {

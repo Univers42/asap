@@ -32,11 +32,12 @@ export function createAcross({ machines, local, journal, push, isWorkspaceRoot }
     return { source, dest, name, identity: source.identity };
   }
 
-  async function boxOf(session, { cut }, { source, dest, name }) {
+  async function boxOf(session, { from, to, cut }, { source, dest, name }) {
     const refused = await dest.sensitive(session, name, source.folder);
     if (refused) throw fsFail(refused);
     return {
       mode: cut ? "cut" : "copy", from: source.label, to: dest.label, name, folder: source.folder,
+      fromDir: from.rel.includes("/") ? posix.dirname(from.rel) : "", toDir: to.toDir,
       count: source.items.length, bytes: source.bytes, skipped: source.skipped,
       ...(cut && source.machineLabel ? { machine: source.machineLabel } : {}),
     };

@@ -1,6 +1,7 @@
 # 0099. ASAP Local opens this computer's files as body tabs and saves them only from an armed, visible frame
 
 - Status: accepted
+- Superseded in part (the arm gate, LF31/LF60/LF64/FP19) by ADR 0118 (0118-the-files-frames-take-edits-without-an-arm-gate.md).
 - Date: 2026-12-13
 - Deciders: devil (ruling `/mnt/storage/dlesieur/research/rulings/disk-file-tabs.md`); the desktop builder lives with it. Amends ADR 0098.
 

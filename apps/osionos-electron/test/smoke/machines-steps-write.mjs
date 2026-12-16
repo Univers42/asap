@@ -3,8 +3,8 @@
 // the original bytes (MW42), a save that lands on R's disk keeping the file's mode, New file / New
 // folder from the menus and an F2 rename that the open tab follows, none of them asking a box.
 // Caveat: disk effects are read from R's own folder (fx.root, the same filesystem as the sshd), in
-// bounded polls of 8 s; a slower link reads FAIL, never a pass. Main disarms the frames while a
-// box has the focus, so every gesture after a box starts with a press in the tree (focusRow).
+// bounded polls of 8 s; a slower link reads FAIL, never a pass. Every gesture after a box starts
+// with a press in the tree (focusRow) to aim the keys.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -32,7 +32,8 @@ async function menuOnRow(ctx) {
   const menu = opened?.menu;
   say("row-menu-opens-at-the-pointer", Boolean(opened?.atPointer && opened.inside), opened ? `menu at ${Math.round(menu.left)},${Math.round(menu.top)} ${Math.round(menu.width)}x${Math.round(menu.height)} in ${menu.w}x${menu.h}, at pointer ${opened.atPointer}, inside ${opened.inside}` : "no menu after a right-click");
   const open = ["Rename", "Delete"].every((label) => itemOf(menu, label) && !itemOf(menu, label).disabled);
-  say("row-menu-offers-writes-on-arrival", open && !menu?.reason && Boolean(itemOf(menu, "Make read-only")) && !itemOf(menu, "Allow edits…"), `items ${menuText(menu)}, reason ${JSON.stringify(menu?.reason)}`);
+  // Asap #238: the folder's Make read-only is on its header and area only, never on a row.
+  say("row-menu-offers-writes-on-arrival", open && !menu?.reason && !itemOf(menu, "Make read-only") && !itemOf(menu, "Allow edits…"), `items ${menuText(menu)}, reason ${JSON.stringify(menu?.reason)}`);
   await p.shot("menu-on-machine-row");
   await closeMenu(ctx, tree);
   return Boolean(menu);

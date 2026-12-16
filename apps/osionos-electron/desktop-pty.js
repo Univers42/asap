@@ -3,8 +3,10 @@
 // The shells live in a utilityProcess (pty-host.js); the main process brokers create and kill from
 // the main window's top frame, and each pty's I/O runs on its own port, frame to host (ADR 0039).
 // Nothing from page content chooses the shell, its argv or env. The cwd is home, or a realpath
-// main resolved from a granted root through a ticket (ADR 0109); never page bytes.
+// main resolved from a granted root: through a ticket (ADR 0109), or the first This-computer folder
+// for a shell no Explorer item asked for (R240); never page bytes.
 const path = require("node:path");
+const { isSameDirectory } = require("./desktop-pty-tickets");
 
 const PTY_LIMITS = Object.freeze({
   maxPerWindow: 8,
@@ -67,8 +69,24 @@ const closeQuietly = (port) => { try { port.close(); } catch { /* already closed
 // Runs inside the pty host: one pty bound to one port, in its own closure. The port's holder gets
 // this shell's I/O and nothing else; the pty's exit closes the port, the port's close kills the pty,
 // and every exit still reaches main through report() so its slot is freed.
-function bindPtyPort({ pty, port, report }) {
+// Caveat: "the shell is ready" is guessed from its first output byte, or 2 s of silence. An rc
+// file that reads stdin before its prompt eats the line, and a prompt slower than 2 s gets the
+// line typed ahead (the tty buffers it, so it still runs once). Measured on bash only (WB42).
+const TASK_INPUT_WAIT_MS = 2000;
+const TASK_INPUT_MAX = 4096;
+
+function bindPtyPort({ pty, port, report, input, setTimer = setTimeout, clearTimer = clearTimeout }) {
   let open = true;
+  let pending = typeof input === "string" ? input : null;
+  const timer = pending === null ? null : setTimer(() => typeIn(), TASK_INPUT_WAIT_MS);
+  function typeIn() {
+    clearTimer(timer);
+    const line = pending;
+    pending = null;
+    if (open && line !== null) {
+      try { pty.write(line); } catch (err) { console.error("[pty-host] the task line was not typed:", err && err.message); }
+    }
+  }
   let exited = false;
   let unacked = 0;
   let paused = false;
@@ -77,6 +95,8 @@ function bindPtyPort({ pty, port, report }) {
   function kill() {
     if (!open) return;
     open = false;
+    pending = null;
+    clearTimer(timer);
     closeQuietly(port);
     try { pty.kill(); } catch { /* the pty already exited */ }
   }
@@ -101,10 +121,13 @@ function bindPtyPort({ pty, port, report }) {
     unacked += data.length;
     if (!paused && unacked > PTY_LIMITS.highWatermark) { paused = true; pty.pause(); }
     send({ op: "data", data });
+    if (pending !== null) typeIn();
   });
   pty.onExit(({ exitCode }) => {
     if (exited) return;
     exited = true;
+    pending = null;
+    clearTimer(timer);
     if (open) {
       open = false;
       send({ op: "exit", exitCode });
@@ -121,7 +144,7 @@ function bindPtyPort({ pty, port, report }) {
 function createPtySessions({ spawn, post, env, home, shell, args }) {
   const live = new Map();
 
-  function create({ id, cols, rows, cwd }, port) {
+  function create({ id, cols, rows, cwd, input }, port) {
     const report = (exitCode) => { live.delete(id); post({ op: "exit", id, exitCode }); };
     let pty;
     try {
@@ -132,7 +155,8 @@ function createPtySessions({ spawn, post, env, home, shell, args }) {
       report(-1);
       return;
     }
-    live.set(id, bindPtyPort({ pty, port, report }));
+    const line = typeof input === "string" && input.length <= TASK_INPUT_MAX ? input : undefined;
+    live.set(id, bindPtyPort({ pty, port, report, input: line }));
   }
 
   function handle(message, ports = []) {
@@ -150,7 +174,9 @@ function createPtySessions({ spawn, post, env, home, shell, args }) {
 // Runs in the main process. Every call carries the IPC event; a sender that is not the main
 // window's top frame on app://osionos, or a page that does not own the pty, changes nothing.
 // Each pty gets a channel: one end to the host bound to that pty, the other to the creating window.
-function createPtyBroker({ senderAllowed, mainContents, startHost, randomId, createChannel, tickets = null }) {
+// startDir (asap #240, ruling R240): main's own choice of folder for a shell no Explorer item asked for,
+// the first This-computer folder; null, or a folder that fails a ticket's check, keeps home.
+function createPtyBroker({ senderAllowed, mainContents, startHost, randomId, createChannel, tickets = null, startDir = null }) {
   const owners = new Map();
   let host = null;
 
@@ -160,12 +186,14 @@ function createPtyBroker({ senderAllowed, mainContents, startHost, randomId, cre
   };
   const countFor = (contents) => [...owners.values()].filter((owner) => owner === contents).length;
 
-  function spawnFor(sender, cols, rows, cwd) {
-    if (countFor(sender) >= PTY_LIMITS.maxPerWindow) return { why: "terminal-full" };
+  const hasRoom = (contents) => !contents || countFor(contents) < PTY_LIMITS.maxPerWindow;
+
+  function spawnFor(sender, cols, rows, cwd, input) {
+    if (!hasRoom(sender)) return { why: "terminal-full" };
     const id = randomId();
     const { port1, port2 } = createChannel();
     owners.set(id, sender);
-    toHost({ op: "create", id, cols, rows, ...(cwd ? { cwd } : {}) }, [port1]);
+    toHost({ op: "create", id, cols, rows, ...(cwd ? { cwd } : {}), ...(input === undefined ? {} : { input }) }, [port1]);
     sender.postMessage("pty:port", { id }, [port2]);
     return id;
   }
@@ -176,14 +204,19 @@ function createPtyBroker({ senderAllowed, mainContents, startHost, randomId, cre
     const resolved = tickets ? await tickets.take(ticket, event.sender && event.sender.id) : null;
     if (!senderAllowed(event, mainContents()) || !isSize(cols) || !isSize(rows)) return null;
     if (!resolved) return { why: "ticket" };
-    return spawnFor(event.sender, cols, rows, resolved.cwd);
+    return spawnFor(event.sender, cols, rows, resolved.cwd, resolved.input);
+  }
+
+  async function startDirOf() {
+    const dir = await Promise.resolve().then(startDir).catch(() => null);
+    return typeof dir === "string" && path.isAbsolute(dir) && (await isSameDirectory(dir)) ? dir : null;
   }
 
   function create(event, cols, rows, ticket) {
     if (ticket !== undefined) return createWithTicket(event, cols, rows, ticket);
     if (!senderAllowed(event, mainContents())) return null;
     if (!isSize(cols) || !isSize(rows)) return null;
-    return spawnFor(event.sender, cols, rows, null);
+    return startDir ? startDirOf().then((cwd) => spawnFor(event.sender, cols, rows, cwd)) : spawnFor(event.sender, cols, rows, null);
   }
 
   function kill(event, id) {
@@ -219,7 +252,7 @@ function createPtyBroker({ senderAllowed, mainContents, startHost, randomId, cre
     }
   }
 
-  return { create, kill, onHostMessage, onHostExit, killOwnedBy };
+  return { create, kill, hasRoom, onHostMessage, onHostExit, killOwnedBy };
 }
 
-module.exports = { PTY_LIMITS, ptyEnabledFor, terminalViewFor, cleanShellEnv, shellCommand, bindPtyPort, createPtySessions, createPtyBroker };
+module.exports = { PTY_LIMITS, TASK_INPUT_WAIT_MS, ptyEnabledFor, terminalViewFor, cleanShellEnv, shellCommand, bindPtyPort, createPtySessions, createPtyBroker };

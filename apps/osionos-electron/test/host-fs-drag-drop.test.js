@@ -50,7 +50,7 @@ describe("Drag and drop between frames (MW69-MW76)", { skip: process.platform ==
   it("MW70 a cut inside one root is the folder move, and the clipboard is left alone", async () => {
     assert.deepEqual(await source.call({ op: "clip", root: ID_A, rel: "x.txt", mode: "copy" }), { ok: true });
     const { token } = await begin("dir/sub/b.txt");
-    assert.deepEqual(await drop(token, "cut", ID_A, ""), { ok: true, pasted: true, rel: "b.txt", kept: [] });
+    assert.deepEqual(await drop(token, "cut", ID_A, ""), { ok: true, pasted: true, rel: "b.txt", from: "dir/sub/b.txt", kept: [] });
     assert.equal(rig.read(ID_A, "b.txt"), "bb");
     assert.equal((await target.call({ op: "paste", root: ID_B, toDir: "" })).pasted, true, "the clip outlives a drag");
   });

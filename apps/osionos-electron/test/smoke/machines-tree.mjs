@@ -41,6 +41,7 @@ async function frameOrigin(p, iframe) {
 // Right-click `finder` (or the window point `spot`); answers { menu, press, inside, atPointer } or null.
 export async function openMenu(ctx, frame, iframe, finder, spot = null) {
   const { p, fr } = ctx;
+  if (!spot) await drawRow(fr, frame, finder);
   const at = spot ?? await until(() => fr.at(frame, iframe, finder));
   if (!at) return null;
   await p.clickAt(at.x, at.y, 1, "right");
@@ -65,18 +66,43 @@ export async function closeMenu(ctx, frame) {
 const activeRow = `document.activeElement?.closest?.("[role=treeitem]")?.getAttribute("aria-label") ?? null`;
 const rowIndex = (name) => `[...document.querySelectorAll("[role=treeitem]")].findIndex((n) => n.getAttribute("aria-label") === ${JSON.stringify(name)})`;
 const activeIndex = `[...document.querySelectorAll("[role=treeitem]")].indexOf(document.activeElement?.closest?.("[role=treeitem]"))`;
+// Caveat: the tree's scroller is taken to be the first ancestor of a row whose overflow-y scrolls; a
+// tree nested in a second scroller would scroll the inner one only, and drawRow then answers false.
+// `page` null scrolls to the top; otherwise one page down, answering false at the bottom.
+const scrollTree = (page) => `(() => {
+  let n = document.querySelector("[role=treeitem]")?.parentElement;
+  while (n && !/(auto|scroll)/.test(getComputedStyle(n).overflowY)) n = n.parentElement;
+  if (!n) return false;
+  const before = n.scrollTop;
+  n.scrollTop = ${page === null ? 0 : "before + n.clientHeight * 0.8"};
+  return ${page === null ? "true" : "n.scrollTop !== before"};
+})()`;
+
+// The virtual list draws only the rows in view, so a row out of view is drawn by scrolling the tree
+// from its top a page at a time. Answers whether `finder` (a row, or a node in one) is in view.
+export async function drawRow(fr, frame, finder) {
+  const drawn = async (ms) => Boolean(await until(() => fr.evaluate(frame, `Boolean(${finder})`), Boolean, ms));
+  let found = await drawn(0);
+  if (!found && (await fr.evaluate(frame, scrollTree(null)))) found = await drawn(1000);
+  for (let page = 0; !found && page < 40 && (await fr.evaluate(frame, scrollTree(page))); page++) found = await drawn(500);
+  if (found) await fr.evaluate(frame, `(${finder})?.scrollIntoView({ block: "nearest" })`);
+  return found;
+}
 
 // A press on the folder row `anchor` (arms the frame; never the root row, a press toggles it),
-// then the arrow keys to the row `name`. A file row is not pressed: that opens it as a tab.
+// then the arrow keys to the row `name`. A file row is not pressed: that opens it as a tab. The
+// list is virtual: a row below the drawn ones is not in the page yet, so the walk goes down to it,
+// and an earlier walk that went down far leaves the anchor undrawn until drawRow scrolls back.
 export async function focusRow(ctx, frame, iframe, name, anchor) {
   const { p, fr } = ctx;
+  await drawRow(fr, frame, treeRow(anchor));
   if (!(await fr.press(frame, iframe, `${treeRow(anchor)}?.querySelector("div")`))) return false;
   await until(() => fr.evaluate(frame, activeRow), Boolean, 2000);
   for (let step = 0; step < 40; step++) {
     const [now, target] = await Promise.all([fr.evaluate(frame, activeIndex), fr.evaluate(frame, rowIndex(name))]);
-    if (target < 0 || now < 0) return false;
+    if (now < 0) return false;
     if (now === target) return true;
-    await p.key(now < target ? "ArrowDown" : "ArrowUp");
+    await p.key(target < 0 || now < target ? "ArrowDown" : "ArrowUp");
     await sleep(80);
   }
   return (await fr.evaluate(frame, activeRow)) === name;

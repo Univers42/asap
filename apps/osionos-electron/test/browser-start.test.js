@@ -8,7 +8,8 @@ const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { startWebTab, createBrowserTabs } = require("../desktop-browser");
+const { createBrowserTabs } = require("../desktop-browser");
+const { startWebTab } = require("../desktop-browser-ipc");
 const { fakeSession, fakeViewClass, fakeWindow } = require("./support/fake-browser");
 const { createFakeClock } = require("./support/fake-clock");
 
@@ -43,9 +44,9 @@ describe("startWebTab", () => {
     });
   }
 
-  it("registers the six channels, the history's four and the suggestions' two behind the sender check (C12)", async () => {
+  it("registers the seven channels, the history's four and the suggestions' two behind the sender check (C12)", async () => {
     const s = started({}, () => false);
-    assert.deepEqual(Object.keys(s.handles), ["suggest:query", "history:snapshot", "history:clear", "history:forget", "history:user", "browser:open", "browser:search", "browser:preview"]);
+    assert.deepEqual(Object.keys(s.handles), ["suggest:query", "history:snapshot", "history:clear", "history:forget", "history:user", "browser:open", "browser:search", "browser:preview", "browser:preview-refresh"]);
     assert.deepEqual(Object.keys(s.ons).sort(), ["browser:act", "browser:close", "browser:place", "suggest:cancel"]);
     assert.deepEqual(await s.handles["browser:open"]({}, "t1", "example.com"), { ok: false, reason: "off" });
     assert.equal(s.made.length, 0);

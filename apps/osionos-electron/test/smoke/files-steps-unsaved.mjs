@@ -1,5 +1,5 @@
 // An unsaved edit survives a bulk close: Close All from the tab menu asks once in the page's own
-// box, with Cancel focused first, and Escape keeps the edit. An armed editor saves by itself 1.2 s
+// box, with Cancel focused first, and Escape keeps the edit. The editor saves by itself 1.2 s
 // after the last key (useMonacoEditor SAVE_DEBOUNCE_MS), so "kept" is one of two outcomes: the tab
 // still marked unsaved with the disk as it was, or the editor's own save landed the edit on disk.
 // Either way no edit is lost; a closed tab with the old bytes on disk is the FAIL. The editor's undo
@@ -11,7 +11,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { sleep } from "./smoke-cdp.mjs";
 import { until } from "./machines-page.mjs";
 import { paneIframe } from "./machines-frames.mjs";
 import { DISK, DISK_ROOT } from "./files-disk-fixture.mjs";
@@ -67,12 +66,10 @@ export async function stepsUnsaved(ctx) {
   const held = kept && disk === before ? "kept unsaved, disk unchanged" : open && disk === `${before}x` ? "saved by the editor itself" : null;
   ctx.say("close-all-asks-before-unsaved-changes", asked.chosen && Boolean(asked.text?.includes(FILE)) && asked.focused === "Cancel" && asked.gone && held !== null,
     `Close All ${asked.chosen ? "chosen" : "not chosen"}, box ${JSON.stringify(asked.text)}, focused ${JSON.stringify(asked.focused)}, closed by Escape ${asked.gone}, edit ${held ?? `lost: tab ${open ? "open" : "closed"}, disk ${JSON.stringify(disk)}`}`);
-  // WHY: the box covered the frame, and IntersectionObserver v2 says "visible" again up to ~100 ms
-  // after it is gone; a press before that is refused by design (LF31), and the undo then never lands.
-  await sleep(400);
+  // The page's box took the focus; the press aims the undo keys back at the editor.
   await ctx.fr.press(frame, paneIframe, VIEW_LINES);
   await ctx.p.key("z", "KeyZ", 2);
-  // The disk is the truth: an armed editor saves the undone text 1.2 s after the key, even when the
+  // The disk is the truth: the editor saves the undone text 1.2 s after the key, even when the
   // undo lands while the edit's own save is in flight (the folder watcher's echo of that save once
   // reloaded the edit over the undo, 2026-12-14). The tab's mark is read once the disk is back.
   const undoneAt = Date.now();

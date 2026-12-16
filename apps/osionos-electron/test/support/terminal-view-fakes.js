@@ -51,6 +51,9 @@ function setup({ focused = true } = {}) {
     getContentBounds: () => ({ x: 400, y: 300, width: 1280, height: 800 }),
     contentView: { addChildView: (v) => win.children.push(v) },
     on: (name, fn) => { winListeners[name] = fn; },
+    once: (name, fn) => { winListeners[name] = fn; },
+    removeListener: (name, fn) => { if (winListeners[name] === fn) delete winListeners[name]; },
+    listens: (name) => Boolean(winListeners[name]),
     emit: (name) => winListeners[name](),
   };
   const ended = [];

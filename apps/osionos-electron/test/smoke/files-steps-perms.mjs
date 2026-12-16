@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { sleep } from "./smoke-cdp.mjs";
 import { until } from "./machines-page.mjs";
 import { button, FILES_PAGE, tabTitles, treeRow } from "./machines-frames.mjs";
+import { drawRow } from "./machines-tree.mjs";
 import { markOwnerWith, ownerIframe } from "./disk-cdp.mjs";
 import { DISK, DISK_ROOT } from "./files-disk-fixture.mjs";
 import { IFRAME } from "./files-steps-disk.mjs";
@@ -35,7 +36,7 @@ function digest(file) {
 async function openFile({ fr, tree }, name) {
   if (!tree) return null;
   const before = new Set((await fr.live()).map((f) => f.id));
-  if (!await fr.press(tree, IFRAME, rowOf(name))) return null;
+  if (!(await drawRow(fr, tree, rowOf(name))) || !await fr.press(tree, IFRAME, rowOf(name))) return null;
   const local = (u, f) => u.startsWith(FILES_PAGE) && !u.includes("?machine=") && !before.has(f.id);
   // A file in a folder is titled by its path (os-locked-dir/inside.txt), a top-level one by its name.
   const titled = `[...document.querySelectorAll("span[title]")].some((n) => n.title === ${JSON.stringify(name)} || n.title.endsWith(${JSON.stringify(`/${name}`)}))`;
@@ -108,6 +109,7 @@ export async function stepsPerms(ctx) {
     const top = `(() => { const a = (${treeRow(DISK.osLocked)})?.closest("[data-workspace-explorer-scroll]"); if (a) a.scrollTop = 0; return Boolean(${treeRow(DISK.osLockedDir)}); })()`;
     if (ctx.tree) await until(() => ctx.fr.evaluate(ctx.tree, top), Boolean, 4000);
     for (let tries = 0; ctx.tree && tries < 2 && !await ctx.fr.evaluate(ctx.tree, listed); tries++) {
+      await drawRow(ctx.fr, ctx.tree, rowOf(DISK.osLockedDir));
       await ctx.fr.press(ctx.tree, IFRAME, rowOf(DISK.osLockedDir));
       await until(() => ctx.fr.evaluate(ctx.tree, listed), Boolean, 4000);
     }

@@ -118,21 +118,37 @@ async function relayToBaas(net, baasTarget, request, url) {
 // narrower than the app's, and frame-ancestors has no effect in Report-Only.
 // localApi(request): the files-only Local edition's API (groot ADR 0092), answered in-process on
 // the app's own origin: there is no port for another process or a browser tab to reach.
-// Measured in Electron 44 (files smoke, 2026-12-09): a same-origin fetch reaches this handler
-// with no Origin and no Sec-Fetch-* header, so "Origin must be app://osionos" refused the app
-// itself. What holds instead: a write must be JSON, which makes any cross-origin write (e.g. from
-// app://terminal) a CORS request with a preflight; the preflight carries that foreign Origin and
-// is refused here with no Access-Control-Allow-* header, so the browser never sends the write.
-// Caveat: a same-origin caller cannot be told apart from the app; that is the app itself, and
-// signed-in routes still need its bearer token.
+// Measured in Electron 44.8 (files smokes of 2026-12-09 and 2026-12-16): no request reaches
+// this handler with an Origin, Sec-Fetch-* or Referer header, the app's own included, and no
+// preflight is ever sent to it. So the app cannot be told from another origin here. What keeps
+// another origin's page out is the scheme itself: FILES does not mark it CORS-enabled
+// (appSchemePrivileges, desktop-guards.js), so Chromium refuses every cross-origin request in
+// CORS mode inside the page that asks (CorsDisabledScheme). That is every PUT, PATCH and
+// DELETE, every write with a JSON body, and every read of an answer. What still arrives from
+// another origin is a no-cors request: a GET, or a POST with a form's content type, its answer
+// unreadable to the sender. The JSON-only rule below is what stops that POST.
+// The OPTIONS and Origin refusals stay for a runtime that sends them.
+// Caveat: with corsEnabled on the scheme (FULL and LOCAL until Univers42/asap#287), a framed
+// page of another origin sends any request and reads the answer; signed-in routes are then
+// held by the bearer token alone. The DELETE pass and the picture exception below are safe
+// only without that privilege (ruling embedded-brain-board CS2).
+// A same-origin caller cannot be told apart from the app; that is the app itself.
+// One write is not JSON: a board's picture, a PNG sent with PUT (ruling PG1-PG8). No page of
+// another origin, form, image or beacon can send a PUT in no-cors mode, whatever its content
+// type; and it is looked at only after the origin checks above it.
+// Caveat: the slug pattern is a copy of the board contract's SLUG (the contract is bundled
+// with the codec and loaded after this file); test/local-boards.test.js holds the two
+// to the same slugs, and a contract that widens without it leaves new slugs with no picture.
 const SAFE_METHODS = new Set(["GET", "HEAD"]);
+const BOARD_PICTURE = /^\/api\/whiteboard\/v1\/boards\/[a-z0-9]{8,32}\/thumbnail$/;
+const isBoardPicture = (request, type) => request.method === "PUT" && /^image\/png\s*(;|$)/i.test(type) && BOARD_PICTURE.test(new URL(request.url).pathname);
 function refuseForeignWrite(request) {
   if (SAFE_METHODS.has(request.method)) return null;
   const json = { "content-type": "application/json" };
   const origin = request.headers.get("origin");
   if (request.method === "OPTIONS" || (origin !== null && origin !== "app://osionos")) return new Response('{"error":"forbidden_origin"}', { status: 403, headers: json });
   const type = String(request.headers.get("content-type") || "");
-  if (request.method !== "DELETE" && !/^application\/json\b/i.test(type)) return new Response('{"error":"json_only"}', { status: 415, headers: json });
+  if (request.method !== "DELETE" && !/^application\/json\b/i.test(type) && !isBoardPicture(request, type)) return new Response('{"error":"json_only"}', { status: 415, headers: json });
   return null;
 }
 
@@ -160,4 +176,4 @@ function createAppHandler({ net, rendererDir, baasTarget, rendererPolicy, render
   };
 }
 
-module.exports = { resolveAppRequest, terminalCsp, filesCsp, createAppHandler };
+module.exports = { resolveAppRequest, terminalCsp, filesCsp, createAppHandler, BOARD_PICTURE };

@@ -16,14 +16,25 @@ import { tempName } from "./remoteNames.mjs";
 
 // The machine half of WRITES-CONTRACT's closed why set, each with the one code it travels with, so
 // the frame words a refusal from a name and main never sends free text (mirrors W1's hostFsWhy).
+// Why "Make private…" cannot repair a way (ADR 0116 B, MC16 MC23): its own closed set, carried only
+// with "cannot-repair". A setgid or sticky folder is narrowed with its bits kept (ruling R262), so the
+// earlier "special" is gone; the frame still words it for an older main.
+export const REPAIRS = Object.freeze(["admin", "root", "other", "still-shared", "server"]);
+
 export const MACHINE_WHY = Object.freeze({
   os: "PermissionDenied", git: "PermissionDenied", "too-large": "TooLarge", "shared-path": "PermissionDenied", "not-yours": "ReadOnly",
   "unsafe-rename": "ReadOnly", "no-atomic-replace": "Unsupported", name: "Unsupported", "server-read-only": "ReadOnly",
+  "cannot-repair": "PermissionDenied",
 });
 
 /** A wire error that carries the contract's `why`; a why outside the set, or with another code, is a bug here. */
-export function refused(error, why) {
+export function refused(error, why, repair) {
   if (MACHINE_WHY[why] !== error || !Object.hasOwn(MACHINE_WHY, why)) throw new Error(`no such why for ${error}: ${why}`);
+  if (why === "cannot-repair") {
+    if (!REPAIRS.includes(repair)) throw new Error("unknown repair");
+    return Object.assign(fsFail(error), { why, repair });
+  }
+  if (repair !== undefined) throw new Error("unexpected repair");
   return Object.assign(fsFail(error), { why });
 }
 
@@ -32,12 +43,12 @@ const WRITABLE_BY_OTHERS = 0o022;
 const STICKY = 0o1000;
 
 /** "/", "/a", "/a/b" … for an absolute "/a/b". */
-function ancestry(dir) {
+export function ancestry(dir) {
   const parts = dir.split("/").filter(Boolean);
   return ["/", ...parts.map((_, at) => `/${parts.slice(0, at + 1).join("/")}`)];
 }
 
-const isTrusted = (node, uid) => node.kind === "dir" && node.mode !== null && (node.uid === uid || node.uid === 0);
+export const isTrusted = (node, uid) => node.kind === "dir" && node.mode !== null && (node.uid === uid || node.uid === 0);
 
 // A delete plan keeps only the uid. Bind the proof to this operation's LSTATs so
 // a resumed walk uses the current link and no server attribute can supply a proof.
@@ -67,7 +78,7 @@ export function isPrivateDir(node, trust) {
 // A folder others may write into is safe only when it is sticky and the next one down is ours, so
 // they cannot rename it away (/tmp/<ours>). The folder we write in is never let through that way:
 // there the next component is the entry we are about to create, which no LSTAT can vouch for.
-function passes(node, next, trust) {
+export function passes(node, next, trust) {
   const { uid } = trust;
   if (othersCannotWrite(node, trust)) return true;
   return (node.mode & STICKY) !== 0 && next !== undefined && next.uid === uid;

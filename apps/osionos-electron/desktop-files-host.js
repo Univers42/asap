@@ -6,7 +6,7 @@
 // the two boxes that guard a save (ADR 0099, LF32, LF37): main draws them over its own window, the
 // button a stray Return or Escape presses changes nothing, and the folder's path is shown by main
 // and never sent to a page. A delete is asked the same way and reaches only the Trash handed in
-// (LF56, LF57). `windowFocus` reports whether the app window is focused and since when (FP19).
+// (LF56, LF57). `Menu` (null: frame-drawn) pops row menus.
 const path = require("node:path");
 const { readFileSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
@@ -14,7 +14,10 @@ const { isFilesPage } = require("./desktop-guards");
 const { sealedFiles } = require("./desktop-seal");
 const { askOwner } = require("./desktop-confirms");
 const { transferBox } = require("./desktop-transfer-box");
-const { commitBox, gitSide } = require("./desktop-git");
+const { showHidden } = require("./desktop-mounts");
+const { commitBox, discardBox, gitSide } = require("./desktop-git");
+const { wantsTasks, tasksSide } = require("./desktop-tasks");
+const { serveBox, serveSide } = require("./desktop-live-server");
 
 const FRAME_HEADER = "x-asap-frame";
 const FILES_API = "app://files/api/fs";
@@ -54,10 +57,24 @@ function filesFrameKey(key, { fromId, mainFrame }) {
 // The owner's answer to a box over `win`, drawn as every other box is (askOwner); no window, no box.
 const askOver = async (dialog, win, box) => (win ? askOwner(dialog, [win], box) : false);
 
-const writableBox = ({ label, name }) => ({
+// R260: a Finder-locked file says Locked, as Finder's Get Info does, and what unlocking it allows.
+const writableBox = ({ label, name, locked = false }) => (locked ? {
+  buttons: ["Cancel", "Unlock"],
+  message: `“${name}” is locked. Unlock it?`,
+  detail: `In “${label}”.\n\nThis turns off Locked, as unticking it in Finder's Get Info does, so you can save the file. Other programs you run can change it too.`,
+} : {
   buttons: ["Cancel", "Make writable"],
   message: `Make “${name}” writable?`,
   detail: `In “${label}”.\n\nThis adds write permission for you. Other programs you run can change this file too.`,
+});
+
+// ADR 0117 HL15 HL16: on every open. U4 (asap #243, 2026-12-16): Chrome and Firefox refuse a file:// page's
+// fetch, module import and XHR of its siblings. Caveat: Safari is unmeasured, so the box also says the worst case.
+const browserBox = ({ name }) => ({
+  buttons: ["Cancel", "Open in Browser"],
+  message: `Open “${showHidden(name)}” in your browser?`,
+  detail: "The page will run in your browser, outside ASAP's protection, with internet access.\n\n" +
+    "Chrome and Firefox stop a page opened as a file from loading other files with fetch or modules, so parts of it may not work. Other browsers may let it read the other files in its folder.",
 });
 
 const editsBox = ({ label, path: folder }) => ({
@@ -100,6 +117,26 @@ const machineEditsBox = ({ label, machine }) => ({
   buttons: ["Cancel", "Allow edits"],
   message: `Allow edits in “${label}” on “${machine}”?`,
   detail: "ASAP will be able to change files in that folder on that machine; nothing changes until you do. Removing the folder from the Explorer turns this off.",
+});
+
+// A null machine is this computer (R265): the same boxes, said of the computer the owner sits at.
+const onWhere = (machine) => (machine === null ? "on this computer" : `on “${machine}”`);
+const machinePrivateBox = ({ label, machine, folders, group }) => ({
+  buttons: ["Cancel", "Make private"],
+  message: `Make the folders on the way to “${label}” private ${onWhere(machine)}?`,
+  detail: folders.map(({ path, before, after }) => `${showHidden(path)}  ${before} → ${after}`).join("\n") +
+    `\n\nOther accounts on ${machine === null ? "this computer" : "that machine"}, and anyone who uses ${group}, will no longer be able to change these folders.`,
+});
+const machineCannotRepairBox = ({ machine, path, repair }) => ({
+  type: "info", buttons: ["OK"],
+  message: `Cannot make “${showHidden(path)}” private ${onWhere(machine)}.`,
+  detail: {
+    admin: "This connection uses the root account.",
+    root: "The filesystem root and folders owned by root cannot be changed here.",
+    other: "This entry is not a folder owned by your account.",
+    "still-shared": "The path would still be shared after the change.",
+    server: machine === null ? "This computer did not let ASAP open that folder for this change." : "This machine does not allow opening a folder for this change.",
+  }[repair],
 });
 
 // MW15, MW12: the counts are main's own walk; an entry whose name cannot be shown is never removed.
@@ -167,36 +204,6 @@ async function machineSide({ load, userDataDir, registry, systems, safeStorage, 
   return { machines: createMachineFs({ registry, systems, store, ...confirms }), isTaken: (id) => store.has(id) };
 }
 
-// FP19: main tracks the window's last `focus` event so the files frame can tell OS blur from
-// an in-app focus move without asking the page.
-function createWindowFocus(live, now = Date.now) {
-  let tracked = null;
-  let lastFocusAt = null;
-  const onFocus = () => { lastFocusAt = now(); };
-  const unlisten = () => {
-    if (tracked && typeof tracked.removeListener === "function") tracked.removeListener("focus", onFocus);
-    tracked = null;
-    lastFocusAt = null;
-  };
-  const sync = () => {
-    const win = live();
-    if (!win) { unlisten(); return null; }
-    if (win !== tracked) {
-      unlisten();
-      tracked = win;
-      if (typeof win.on === "function") win.on("focus", onFocus);
-    }
-    return win;
-  };
-  sync();
-  const read = () => {
-    const win = sync();
-    if (!win) return { focused: false, sinceFocusMs: null };
-    return { focused: Boolean(win.isFocused()), sinceFocusMs: lastFocusAt === null ? null : Math.max(0, now() - lastFocusAt) };
-  };
-  return { read, stop: unlisten };
-}
-
 // window() is the app's BrowserWindow or null; workspaceDirs() lists the workspace folders (LF14).
 // workspaces is the files edition's registry, so a root can open as a workspace (LF40, LF45, LF46).
 // registry and systems are its machines and stored systems, null when it has none; inOneBox is the
@@ -204,7 +211,7 @@ function createWindowFocus(live, now = Date.now) {
 // shell.trashItem; null leaves every delete answering no-trash (LF56). host is main's
 // { copyText, reveal, openTerminal } (ADR 0109); null answers every host action Unsupported.
 // gitFlags is wantsGit's { read, write } (ADR 0109 U3, WB36); null answers every git op Unsupported.
-async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, inOneBox = null, trash = null, host = null, gitFlags = null, session, webFrameMain, dialog, window, now = Date.now, log = console.error }) {
+async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir, workspaceDirs, workspaces = null, registry = null, systems = null, safeStorage = null, inOneBox = null, trash = null, host = null, gitFlags = null, tasksOn = false, session, webFrameMain, dialog, window, Menu = null, log = console.error }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const { openHostRoots } = await load("hostRoots.mjs");
   const { createFsSessions } = await load("hostFsSessions.mjs");
@@ -215,7 +222,6 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   const recovered = await journal.recover();
   if (recovered.removed || recovered.bothKept) log(`files host: transfer recovery removed ${recovered.removed} temp(s), kept both copies of ${recovered.bothKept}`);
   const live = () => { const win = window(); return win && !win.isDestroyed() ? win : null; };
-  const focus = createWindowFocus(live, now);
   const mainFrame = () => { const win = live(); return win ? win.webContents.mainFrame : null; };
   const frameOf = (key) => filesFrameKey(key, { fromId: (p, r) => webFrameMain.fromId(p, r), mainFrame: mainFrame() });
   const chooseFolder = async () => {
@@ -235,26 +241,35 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   const side = await machineSide({
     load, userDataDir, registry, systems, safeStorage, rootIds: () => roots.ids(),
     confirms: {
+      confirmPrivate: (box) => askOver(dialog, live(), machinePrivateBox(box)),
+      confirmWritable: (file) => askOver(dialog, live(), writableBox(file)),
+      tellCannotRepair: (box) => askOver(dialog, live(), machineCannotRepairBox(box)),
       confirmShow: (box) => askOver(dialog, live(), showBox(box)),
       confirmEdits: (box) => askOver(dialog, live(), machineEditsBox(box)),
       confirmSensitive: (box) => askOver(dialog, live(), sensitiveBox(box)),
       confirmDelete: (box) => askOver(dialog, live(), machineDeleteBox(box)),
     },
   });
-  const scm = gitFlags ? await gitSide({ load, userDataDir, home, flags: gitFlags, confirmCommit: (box) => askOver(dialog, live(), commitBox(box)), log }) : null;
+  const scm = gitFlags ? await gitSide({ load, userDataDir, home, flags: gitFlags, confirmCommit: (box) => askOver(dialog, live(), commitBox(box)),
+    confirmDiscard: (box) => askOver(dialog, live(), discardBox(box)), log }) : null;
+  const tasks = host && host.startTask ? await tasksSide({ load, enabled: tasksOn, dialog, live, startTask: host.startTask }) : null;
+  const served = host && host.openServed ? await serveSide({ load, home, confirmServe: (box) => askOver(dialog, live(), serveBox(box)), openUrl: host.openServed }) : null;
   roots = openHostRoots({ userData: userDataDir, home, appPaths, asapDir, workspaceDirs, isTaken: side.isTaken });
   const sessions = createFsSessions({
     roots, chooseFolder, chooseSave, workspaces, machines: side.machines, inOneBox,
     confirmWorkspace: (root) => askOver(dialog, live(), workspaceBox(root)),
     confirmWritable: (file) => askOver(dialog, live(), writableBox(file)),
+    confirmPrivate: (box) => askOver(dialog, live(), machinePrivateBox(box)),
+    tellCannotRepair: (box) => askOver(dialog, live(), machineCannotRepairBox(box)),
     confirmEdits: (root) => askOver(dialog, live(), editsBox(root)),
     confirmSensitive: (file) => askOver(dialog, live(), sensitiveBox(file)),
     confirmDelete: (entry) => askOver(dialog, live(), deleteBox(entry)),
     confirmTransfer: (box) => askOver(dialog, live(), transferBox(box)),
+    confirmBrowser: (page) => askOver(dialog, live(), browserBox(page)),
     journal,
-    trash, host, git: scm && scm.git,
+    trash, host, git: scm && scm.git, tasks, serve: served && served.serve,
     isFocused: () => Boolean(live() && live().isFocused()),
-    windowFocus: focus.read,
+    menu: Menu ? (await load("hostMenu.mjs")).createMenuPopup({ Menu, window: live }) : null,
     isLive: (key) => frameOf(key) !== null,
   });
   const api = createFsApi({ sessions, frameOf: (request) => frameOf(request.headers.get(FRAME_HEADER)), log });
@@ -266,14 +281,16 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   sweeper.unref();
   return {
     handle: (request) => api.handle(request),
+    // R240: where a shell no Explorer item asked for starts (desktop-pty.js startDir).
+    firstFolder: () => roots.first(),
     stop: () => {
       clearInterval(sweeper);
-      focus.stop();
       session.webRequest.onBeforeSendHeaders(null);
       sessions.closeAll();
       if (scm) scm.stop();
+      if (served) served.stopAll();
     },
   };
 }
 
-module.exports = { FRAME_HEADER, wantsLocalFolders, stampFrame, filesFrameKey, askOver, writableBox, editsBox, machineEditsBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, folderPicker, createWindowFocus, startFilesHost };
+module.exports = { FRAME_HEADER, wantsLocalFolders, wantsTasks, stampFrame, filesFrameKey, askOver, writableBox, editsBox, browserBox, machineEditsBox, machinePrivateBox, machineCannotRepairBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, folderPicker, startFilesHost };

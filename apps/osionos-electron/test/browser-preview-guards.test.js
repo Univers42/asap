@@ -10,7 +10,7 @@ const { openPartition } = require("../desktop-browser-partition");
 const { createOwnNetwork } = require("../desktop-browser-network");
 const { guardView } = require("../desktop-browser-view");
 const { isOwnNetworkHost } = require("../desktop-browser-url");
-const { PREVIEW_SCHEME, createPreviewRegistry } = require("../desktop-browser-preview");
+const { PREVIEW_SCHEME, FONT_SCHEME, createPreviewRegistry } = require("../desktop-browser-preview");
 const { createPreviewHandler } = require("../desktop-browser-preview-serve");
 const { fakeSession, fakeContents, fakeEvent } = require("./support/fake-browser");
 
@@ -30,7 +30,7 @@ const sub = (url, page, top = page) => ({ url, resourceType: "image", frame: { u
 
 describe("the preview scheme in the partition (LP7, LP17)", () => {
   const owner = fakeContents();
-  const preview = { serve: async () => new Response("x"), boundHere: (contents, url) => contents === owner && url.startsWith(`${T}/`) };
+  const preview = { serve: async () => new Response("x"), serveFont: async () => new Response("f"), boundHere: (contents, url) => contents === owner && url.startsWith(`${T}/`) };
 
   it("registers the handler on the web-tab partition only, when openPartition runs (LP7)", async () => {
     const ses = await partition({ preview });
@@ -38,11 +38,14 @@ describe("the preview scheme in the partition (LP7, LP17)", () => {
     const sources = fs.readdirSync(path.join(__dirname, "..")).filter((name) => name.endsWith(".js"));
     const handlers = sources.filter((name) => /protocol\.handle\(\s*PREVIEW_SCHEME/u.test(fs.readFileSync(path.join(__dirname, "..", name), "utf8")));
     assert.deepEqual(handlers, ["desktop-browser-partition.js"]);
+    const fontHandlers = sources.filter((name) => /protocol\.handle\(\s*(FONT_SCHEME|"asap-font")/u.test(fs.readFileSync(path.join(__dirname, "..", name), "utf8")));
+    assert.deepEqual(fontHandlers, ["desktop-browser-partition.js"]);
   });
 
   it("registers it once when the partition opens again after a failure", async () => {
     const ses = fakeSession();
     ses.protocol.handle(PREVIEW_SCHEME, preview.serve);
+    ses.protocol.handle(FONT_SCHEME, preview.serveFont);
     ses.protocol.handle = () => { throw new Error("already handled"); };
     const network = createOwnNetwork({ resolveHost: async () => ({ endpoints: [] }), networkInterfaces: interfaces });
     await openPartition({ session: { fromPartition: () => ses }, network, onReport: () => {}, preview });

@@ -1,7 +1,6 @@
 // The gate in front of app://files/api/fs (ADR 0098 LF3): POST only, JSON only, from the files
 // origin and a files frame of the main window only, a body capped on the bytes that arrive, no CORS header
 // on any answer, and an events long-poll that ends by its deadline or its stream's cancel (U2).
-// `windowFocus` accepts only `{ op: "windowFocus", session }` (FP19).
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -64,7 +63,8 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
 
   it("accepts only a single literal file and no page approval for permission changes", async () => {
     const session = await hello();
-    for (const op of ["unlockable", "makeFileWritable", "makeFileReadOnly"]) {
+    const ops = ["unlockable", "makeFileWritable", "makeFileReadOnly", "chainCheck", "dismissChain"];
+    for (const op of ops) {
       const call = { session, op, root: ID_A, rel: "a.md" };
       assert.equal((await api.handle(post(call))).status, 200);
       for (const extra of [{ yes: true }, { recursive: true }, { mode: 420 }, { root: [] },
@@ -74,7 +74,7 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
       // Main never expands a glob: `[`, `*` and `{` are part of a real file's name.
       assert.equal((await api.handle(post({ ...call, rel: "notes [draft] *{1}.md" }))).status, 200);
     }
-    assert.deepEqual(performed, ["unlockable", "unlockable", "makeFileWritable", "makeFileWritable", "makeFileReadOnly", "makeFileReadOnly"]);
+    assert.deepEqual(performed, ops.flatMap((op) => [op, op]));
   });
 
   it("mints a session for the files frame and serves an op with it", async () => {
@@ -198,17 +198,28 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
     for (const body of good) assert.equal((await api.handle(post(body))).status, 200, JSON.stringify(body));
   });
 
-  it("FP19 takes windowFocus with exactly a session, and nothing else", async () => {
+  // The arm gate is retired (ruling 2026-12-15): windowFocus is refused like any unknown op.
+  it("refuses windowFocus with 400 shape, like any unknown op, running nothing", async () => {
     const session = await hello();
-    for (const body of [{ op: "windowFocus" }, { op: "windowFocus", session: "x" }, { op: "windowFocus", session, extra: 1 }]) {
-      assert.equal((await api.handle(post(body))).status, 400, JSON.stringify(body));
-    }
-    assert.deepEqual(performed, []);
-    assert.equal((await api.handle(post({ op: "windowFocus", session: "0".repeat(32) }))).status, 403);
     const response = await api.handle(post({ op: "windowFocus", session }));
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: "shape" });
+    assert.deepEqual(performed, []);
+  });
+
+  it("takes a menu of known ids and a known reason only, and answers Unsupported with no popup wired", async () => {
+    const session = await hello();
+    const bad = [
+      { op: "menu", session, items: [{ id: "open", disabled: false }] },
+      { op: "menu", session, items: [{ id: "open", disabled: false, label: "x" }], held: null },
+      { op: "menu", session, items: [{ id: "rm -rf", disabled: false }], held: null },
+      { op: "menu", session, items: [{ id: "open", disabled: false }], held: "Say this" },
+    ];
+    for (const body of bad) assert.equal((await api.handle(post(body))).status, 400, JSON.stringify(body));
+    assert.deepEqual(performed, []);
+    const response = await api.handle(post({ op: "menu", session, items: [{ id: "open", disabled: false }], held: null }));
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { ok: true, focused: false, sinceFocusMs: null });
-    assert.deepEqual(performed, ["windowFocus"]);
+    assert.deepEqual(await response.json(), { error: "Unsupported" });
   });
 
   it("puts no Access-Control-Allow-* header on any answer (LF3)", async () => {

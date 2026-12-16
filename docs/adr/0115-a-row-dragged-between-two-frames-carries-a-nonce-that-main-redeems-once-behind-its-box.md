@@ -1,6 +1,6 @@
 # 0115. A row dragged between two frames carries only a nonce, and main redeems it once, behind its box
 
-- Status: accepted (2026-12-14). devil: PROCEED-WITH-CONDITIONS, machines-writes Amendment 3, MW69–MW78 (2026-12-14), gated on the U16 spike.
+- Status: accepted (2026-12-14). devil: PROCEED-WITH-CONDITIONS, machines-writes Amendment 3, MW69–MW78 (2026-12-14), gated on the U16 spike. The arm and IOv2 terms are superseded by ADR 0118; see Amendment 7 below.
 - Date: 2026-12-14
 - Deciders: devil (ruling); the desktop builder (apps/osionos-electron) and the editor-client builder (osionos `src/editor-client/`, `src/features/ide/ui/`) live with it.
 - Ruling: `/mnt/storage/dlesieur/research/rulings/machines-writes.md`, "Amendment 3 — drag across frames".
@@ -25,7 +25,7 @@
 
 - A cross-frame drop can only do what a Copy/Cut/Paste between the same two roots does. The frame carries no path across, and main's box remains the authority.
 - A drop between two roots inside one frame also goes through main and its box, because the ledger claims only its own root.
-- A source frame that is not armed starts a drag main never hears of; its drop is refused as unknown after 2 s and worded in the target.
+- A source frame that is not armed starts a drag main never hears of; its drop is refused as unknown after 2 s and worded in the target. Superseded with the arm gate (ADR 0118, MW104).
 - The packaged smoke (`test/smoke/machines-steps-drag.mjs`) drags between two machine frames on Linux under Xvfb: a plain drag moves, an Alt drag copies, and main's box asks first. The fixture's machines share one filesystem, so it proves the frame-to-frame path, not a copy between two disks. `test/transfer-across-drag.test.js` runs a cut and a copy between a machine and This computer through main, without a pointer.
 - On Linux under X, the source window loses focus about 38 ms after `dragstart` when it held focus before the press, and that blur disarms the frame. Before Amendment 4 the disarm revoked the token, and the smoke's first drag failed on every run (4 of 4).
 - `test/smoke/machines-steps-drag-disk.mjs` drags between This computer and a machine on Linux both ways, replays an Escaped drag's nonce (refused), and records whether a same-frame move survives the blur (MW84).
@@ -36,6 +36,8 @@
 
 ## Amendment 4 — a disarm mid-drag does not revoke (2026-12-14)
 
+Superseded with the arm gate by ADR 0118 and Amendment 7; kept for the measurements.
+
 devil: PROCEED-WITH-CONDITIONS, machines-writes Amendment 4, MW79–MW85.
 
 - **MW79.** MW72's "on disarm it sends `dragRevoke`" is withdrawn. A trusted drag's nonce ends by a `dragend` with "none", a single redeem, main's 30 s TTL, a session or root drop, the next `start()`, or the next arming. `setArmed(false)` revokes nothing.
@@ -45,3 +47,15 @@ devil: PROCEED-WITH-CONDITIONS, machines-writes Amendment 4, MW79–MW85.
 - **MW84.** A same-frame move (`claim` needs `drag.arm === armOf()`) is refused on Linux: in 3 of 3 runs the trusted `drop` reached the `anchor` row and the file did not move. That fits the blur having disarmed the frame before the drop; no check was instrumented to prove which one refused. The claim check is not loosened here.
 - **MW86–MW92 (Amendment 5, 2026-12-15).** MW84's refusal was a bug on develop since LF64, fixed first on develop as its own unit (MW90). LF64's claim now reads "armed at `dragstart`, no re-arm since, still visible": `claim` needs a trusted drag, `drag.arm !== null`, `drag.arm === armings` and an IOv2-visible frame, so the drag's own blur no longer refuses (MW86). An arming or a hidden page forgets the held drag (MW87), and a root drop claims only an `isTrusted` event (MW88). The root's `dragover` sets `dropEffect` as a row does: only for a foreign drag, Alt gives "copy" and otherwise "move"; the frame's own drag allows "move" alone, so it keeps that (MW91). The Linux traces and 3 of 3 runs onto a row and onto root space are `machines-writes-mw89-*.log` next to the ruling (MW89); under xvfb no blur fires mid-drag, so the Mac runs are the ones that show the fix.
 - What this gives up: the nonce now lives from `dragstart` until one of the ends above, instead of about 38 ms on X. Who can read it is unchanged: only a trusted `drop` reads it with `getData`.
+
+## Amendment 7 — drags after the arm gate (2026-12-16)
+
+devil: PROCEED-WITH-CONDITIONS, machines-writes Amendment 7, MW104–MW111. ADR 0118 deleted the arm gate and the IOv2 visibility it fed, so the rows that read them are restated.
+
+- **MW104.** A trusted `dragstart` on a desktop tree mints the nonce, records it and sends `dragBegin`, with no arm. An untrusted one gets a nonce and no record, and main hears nothing.
+- **MW105.** MW80 and MW87 go with the gate. A leftover token ends by a `dragend` with "none", a single redeem, the next `start()`, main's 30 s TTL, or a session or root drop.
+- **MW106.** `claim` returns `rel` for the ledger's own trusted record with the same nonce and root. MW88 and MW91 are unchanged.
+- **MW107.** A target accepts a foreign drag when the nonce flavour is there, its ledger holds no drag of that root, and the root takes edits. Main's checks and box (MW47, MW70, MW71) are unchanged.
+- **MW108.** No arm code is left in the editor-client (`armGate.ts`, `setArmed`, `setVisible`, `pageHidden`).
+- **MW109–MW110.** MW83 and MW89 run on the packaged Linux app and then on a Mac test copy, with a probe that hooks `fetch` and records `dragBegin`, `dragRevoke`, `dropTransfer` and `dragend`'s `dropEffect`.
+- What this gives up: a compromised app page can hide a files frame over its own content and turn a person's drag into a same-root move with no box, the risk ADR 0118 names. A move between roots still needs main's box.

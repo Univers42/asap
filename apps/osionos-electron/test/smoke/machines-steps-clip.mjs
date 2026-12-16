@@ -32,7 +32,7 @@ const bytes = (file) => { try { return readFileSync(file, "utf8"); } catch { ret
 const settled = (probe) => until(() => Promise.resolve(probe()), Boolean, 15_000);
 const otherSections = `[...document.querySelectorAll('button[aria-expanded="true"][aria-controls]')].map((b) => b.title).filter((t) => !t.startsWith("Studio") && !t.startsWith("Roam"))`;
 
-// What the frame's arm gate sees (IntersectionObserver v2) and what the page draws over its corners.
+// What the frame's visibility looks like (IntersectionObserver v2) and what the page draws over its corners.
 // Caveat: one observer entry, at one moment, and four corner points: an overlap away from the corners
 // or one that comes later is not named here.
 const v2 = `new Promise((done) => { const o = new IntersectionObserver(([e]) => { o.disconnect(); done({ visible: e.isVisible, w: Math.round(e.intersectionRect.width), h: Math.round(e.intersectionRect.height) }); }, { trackVisibility: true, delay: 100 }); o.observe(document.querySelector("[data-workspace-explorer-scroll]") ?? document.body); })`;

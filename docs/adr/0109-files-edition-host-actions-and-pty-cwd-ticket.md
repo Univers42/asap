@@ -41,7 +41,13 @@
   - The typed-cd path is retired.
 - **U2: PwC** (WB17–WB23).
   - One worker router, no network, and the 2307/2792 suppression carries a Caveat.
-  - Memory is measured against 513 MiB.
+  - Memory is measured against amendments 2 and 3 (WB58–WB72), as package PSS after a 5 s settle
+    with no forced GC (amendment 4, WB74), deltas inside one run on the medians of 5 quiet runs
+    paired with develop's: one TS tab only ≤ tree + 130 MiB, ten TS tabs 30 s after the last switch
+    ≤ tree + 200 and ≤ develop's tree median + 200, 1000 a hard stop, ≤ 30 MiB per parked frame
+    over ≥ 3. Tree only is INFO. All tabs closed is back within 60 of the tree only.
+  - Amendment 4 (WB73–WB77): TS/JS problems are off by default and a switch in Settings, Editing;
+    a platform turns them on by default only after 5 paired medians meet WB75.
 - **U3 read: PwC** (WB24–WB32, WB35).
   - Absolute git paths only, never `/usr/bin/git` or `xcrun` on a Mac. CLT is detected with
     `xcode-select -p`. The floor is 2.32.

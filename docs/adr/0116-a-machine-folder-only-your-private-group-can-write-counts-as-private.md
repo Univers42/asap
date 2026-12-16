@@ -1,6 +1,6 @@
 # 0116. A machine folder writable only by our own private group counts as private when that machine's /etc proves it
 
-- Status: accepted for A (2026-12-15); B (Make private…) proposed
+- Status: accepted for A (2026-12-15); B (Make private…) accepted 2026-12-15 with one deviation from MC18 (below)
 - Date: 2026-12-15
 - Deciders: devil (ruling); the desktop builder of Machines over SSH, and the owner's Ubuntu and Mac links, live with it
 
@@ -46,6 +46,10 @@
 - The ACL hole is accepted and named in the Caveat. A folder with an ACL that lets another account write passes.
   The way out is "Make private…", because chmod g-w lowers the ACL mask (measured).
 - Four MW41 fixtures change from own-gid 0o775 to 0o777, and each gets a twin that proves A (MC11).
-- The conditions MC1–MC23 are the acceptance criteria. B starts only after A's smoke rows pass.
+- The conditions MC1–MC23 are the acceptance criteria. B starts only after A's smoke rows pass (they did on
+  2026-12-15: a1–a4 from a Mac to Ubuntu, b1–b2 from Ubuntu to a Mac, `test/smoke/machine-chain-smoke.mjs`).
+- B narrows a folder with setuid, setgid or sticky set and keeps those bits: 2775 becomes 2755 (ruling
+  R262 on asap #262, 2026-12-16). Until then it left the folder as it was (`special`), because the wire
+  encoder refused a mode above 0o777; only this repair now sends up to 0o7777.
 - Reverse A on the day a host that passes the proof is shown to give G to another account through something the
   proof reads as clean.

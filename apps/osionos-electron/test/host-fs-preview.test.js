@@ -43,7 +43,7 @@ describe("the preview op (ADR 0112)", { skip: process.platform === "win32" && "W
     fs.symlinkSync(path.join(outside, "x.html"), path.join(dir, "out.html"));
     const { ask, session } = await localWorld(dir, preview);
     assert.deepEqual((await ask({ op: "preview", session, root: ID_A, rel: "top.html" })).body, { ok: true, url: URL_OF("index.html") });
-    assert.deepEqual((await ask({ op: "preview", session, root: ID_A, rel: "out.html" })).body, { error: "PermissionDenied" });
+    assert.deepEqual((await ask({ op: "preview", session, root: ID_A, rel: "out.html" })).body, { error: "PermissionDenied", why: "link-outside" });
     assert.deepEqual((await ask({ op: "preview", session, root: ID_A, rel: ".git/x.html" })).body, { error: "PermissionDenied", why: "git" });
     assert.deepEqual(minted, [[path.join(dir, "site"), "index.html"]]);
   });

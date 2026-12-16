@@ -8,7 +8,8 @@ const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { registerBrowserIpc, IDLE_MS } = require("../desktop-browser");
+const { WEB_IDLE_MS } = require("../desktop-browser");
+const { registerBrowserIpc } = require("../desktop-browser-ipc");
 const { PREVIEW_SCHEME } = require("../desktop-browser-preview");
 const { fakeContents, fakeEvent } = require("./support/fake-browser");
 const { world } = require("./support/browser-world");
@@ -65,7 +66,7 @@ describe("openPreview and mintPreview", () => {
   it("keeps the binding when WM3 retires the view, and ends it when the tab closes (LP9)", async () => {
     const { w, url } = minted();
     await w.tabs.openPreview("t1", url);
-    await w.clock.advance(IDLE_MS + 1);
+    await w.clock.advance(WEB_IDLE_MS + 1);
     assert.equal(w.made[0].webContents.closed, true, "the idle view was retired");
     assert.deepEqual(await w.tabs.openPreview("t1", url), { ok: true, url });
     w.tabs.close("t1");
@@ -117,7 +118,7 @@ describe("the browser:preview channel (LP13)", () => {
   it("forwards the main window's top frame and refuses any other sender", async () => {
     const yes = wired(true);
     assert.deepEqual(await yes.handles["browser:preview"]({}, "t1", "asap-preview://x/"), { ok: true, url: "asap-preview://x/" });
-    assert.deepEqual(yes.calls, [["t1", "asap-preview://x/"]]);
+    assert.deepEqual(yes.calls, [["t1", "asap-preview://x/", { live: false }]]);
     const no = wired(false);
     assert.deepEqual(await no.handles["browser:preview"]({}, "t1", "asap-preview://x/"), { ok: false, reason: "off" });
     assert.deepEqual(no.calls, []);

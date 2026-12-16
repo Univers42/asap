@@ -8,33 +8,30 @@ const os = require("node:os");
 const { openPartition, PARTITION } = require("./desktop-browser-partition");
 const { createOwnNetwork } = require("./desktop-browser-network");
 const { guardView } = require("./desktop-browser-view");
+const { isTabId, liveContents, newTab, noteRetired, stateOf } = require("./desktop-browser-tab-state");
 const { viewBounds } = require("./desktop-view-bounds");
-const { HARDENED_EDITIONS } = require("./desktop-guards");
 const { createPreviewRegistry } = require("./desktop-browser-preview");
-const { createPreviewHandler } = require("./desktop-browser-preview-serve");
+const { previewServers } = require("./desktop-browser-preview-serve");
+const { createPreviewLive } = require("./desktop-preview-live");
+const { createPreviewMenu } = require("./desktop-preview-menu");
 
 // Caveat (WM2): each live view is a renderer process; 3 is the ceiling WM5's 250 MB per simple
 // page allows, not a measure of a heavy page. A fourth closes the least recently shown, which
 // loses its scroll and anything typed (the app shows its "Load <host>" placeholder, BD14).
 const MAX_LIVE = 3;
 // Caveat (WM3): a view hidden this long is closed with the same loss; a page the owner left
-// playing audio in the background stops too.
+// playing audio in the background stops too. An app's view keeps 5 minutes (ADR 0119 AO27); a web
+// tab's is kept 15 (WR-6): at 5 an article's place or a half-filled form was gone after ordinary
+// work. Not 30 (WR-8): three heavy pages hidden for 10 minutes on the owner's Mac held 3.5 GB in 31
+// processes and one of them 4.4 % of a core, over the 1.5 GB and 2 % the longer stay was allowed.
 const IDLE_MS = 5 * 60 * 1000;
+const WEB_IDLE_MS = 15 * 60 * 1000;
 // Caveat: below this a page is unreadable, so a panel squeezed smaller hides the view instead.
 const MIN_SIZE = { width: 200, height: 120 };
-const TAB_ID = /^[A-Za-z0-9_.:-]{1,128}$/u;
 const OFF = { ok: false, reason: "off" };
 // WHY (G2-22): a page with no background of its own draws on the view's. Over a see-through main
 // window that must stay the web's white, never the desktop behind the window.
 const PAGE_BACKGROUND = "#ffffff";
-
-const isTabId = (tabId) => typeof tabId === "string" && TAB_ID.test(tabId);
-const liveContents = (tab) => (tab && tab.view && !tab.view.webContents.isDestroyed() ? tab.view.webContents : null);
-
-/** BD6: off with a remote profile, off under no-sandbox, on only in the hardened editions. */
-function webTabFor(edition, { remote, noSandbox }) {
-  return HARDENED_EDITIONS.has(edition) && !remote && !noSandbox;
-}
 
 // BD3: the one place a URL reaches a view, and it is checked here whatever the caller checked. A
 // preview passes only with the registry, which only openPreview hands over, and binds it (LP9).
@@ -50,17 +47,7 @@ function load(tab, url, previews = null) {
   return true;
 }
 
-function stateOf(tab) {
-  const wc = liveContents(tab);
-  const history = wc && wc.navigationHistory;
-  return {
-    tabId: tab.id, url: tab.url, title: tab.title,
-    canGoBack: Boolean(history && history.canGoBack()), canGoForward: Boolean(history && history.canGoForward()),
-    loading: tab.loading, live: Boolean(wc), problem: tab.problem,
-  };
-}
-
-function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date.now, timers = globalThis, resolveHost = null, networkInterfaces = os.networkInterfaces, app = null, platform = process.platform, history = null }) {
+function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date.now, timers = globalThis, resolveHost = null, networkInterfaces = os.networkInterfaces, app = null, platform = process.platform, history = null, watch, ui = null }) {
   const tabs = new Map();
   const network = createOwnNetwork({
     resolveHost: resolveHost || ((host) => session.fromPartition(PARTITION).resolveHost(host)),
@@ -69,6 +56,11 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   });
   let partition = null;
   let browserSession = null;
+  // Every session a view of this pool lives in: the web tab's, and one per app (ruling apps-os AO32).
+  const owned = new Set();
+  const adopt = (ses) => { owned.add(ses); refuseClientCertificates(); };
+  // A lane is who opens a tab: its session, what an opened address is granted, the guards' network hooks, and what happens as its view hides and shows.
+  const webLane = { session: () => ensurePartition(), admit: (url) => network.addOwnerHost(new URL(url).hostname), hooks: { isOwnNetwork: network.isOwnNetwork, history } };
   let attachedTo = null;
   const previews = createPreviewRegistry({ timers, clearOrigin: (origin) => { if (browserSession) browserSession.clearStorageData({ origin }).catch(() => {}); } });
   const win = () => {
@@ -81,10 +73,17 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   };
   const report = (tab, patch) => {
     Object.assign(tab, patch);
+    if (patch.problem === null) tab.asked = null;
     if ("url" in patch) tab.chainUrl = patch.url;
     toPage("browser:state", stateOf(tab));
   };
   const tabOf = (contents) => [...tabs.values()].find((tab) => liveContents(tab) === contents);
+  const onReport = (contents, patch) => { const tab = tabOf(contents); if (tab) report(tab, { ...patch, url: contents.getURL() }); };
+  // ADR 0112 HL6-HL12: a preview's reload goes through the live pace; a web page's straight to its view.
+  const live = createPreviewLive({ previews, contentsOf: liveContents, timers, now, watch });
+  const reloadTab = (tab) => { if (live.reload(tab)) return; if (tab.asked && tab.problem?.retryable) load(tab, tab.asked); else liveContents(tab)?.reload(); };
+  const electronUi = ui || { get Menu() { return require("electron").Menu; }, get clipboard() { return require("electron").clipboard; }, get dialog() { return require("electron").dialog; } };
+  const menu = createPreviewMenu({ previews, ui: electronUi, toPage, reload: reloadTab, win });
 
   // BM4: with no handler Electron hands a site the first client certificate the owner holds. The
   // web tab answers with none; every other window's prompt stays the app's. Once per main: a
@@ -108,31 +107,26 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     partition = partition || openPartition({
       session,
       network,
-      onReport: (contents, patch) => { const tab = tabOf(contents); if (tab) report(tab, { ...patch, url: contents.getURL() }); },
+      onReport,
       preview: {
-        serve: createPreviewHandler({ entryOf: previews.entryOf }),
+        ...previewServers({ entryOf: previews.entryOf }),
         boundHere: (contents, url) => { const tab = tabOf(contents); return Boolean(tab) && previews.isBoundTo(url, tab.id); },
       },
-    }).then((ses) => { browserSession = ses; refuseClientCertificates(); return ses; }, (error) => { partition = null; throw error; });
+    }).then((ses) => { browserSession = ses; adopt(ses); return ses; }, (error) => { partition = null; throw error; });
     return partition;
   };
 
-  const stopIdle = (tab) => {
-    if (tab.idle) timers.clearTimeout(tab.idle);
-    tab.idle = null;
-  };
-  const startIdle = (tab) => {
-    stopIdle(tab);
-    tab.idle = timers.setTimeout(() => retire(tab), IDLE_MS);
-  };
+  const stopIdle = (tab) => { if (tab.idle) timers.clearTimeout(tab.idle); tab.idle = null; };
+  const startIdle = (tab) => { stopIdle(tab); tab.idle = timers.setTimeout(() => retire(tab, { why: "idle" }), tab.lane === webLane ? WEB_IDLE_MS : IDLE_MS); };
 
   // The view goes; the tab stays, so the app can show its placeholder and open it again.
-  function retire(tab, { quiet = false } = {}) {
+  function retire(tab, { quiet = false, why = null } = {}) {
     stopIdle(tab);
     const view = tab.view;
     if (!view) return;
+    noteRetired(tab, why);
     tab.view = null;
-    tab.shown = false;
+    tab.shown = tab.paused = false;
     const w = win();
     if (w) w.contentView.removeChildView(view);
     if (!view.webContents.isDestroyed()) view.webContents.close();
@@ -146,14 +140,16 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     tab.view.setVisible(false);
     const w = win();
     if (w && tab.view.webContents.isFocused()) w.webContents.focus();
-    if (wasShown) startIdle(tab);
+    if (!wasShown) return;
+    startIdle(tab);
+    tab.lane.onHide?.(tab);
   }
 
   function makeRoom(except) {
     const live = [...tabs.values()].filter((tab) => tab !== except && tab.view);
     if (live.length < MAX_LIVE) return;
     live.sort((a, b) => a.lastShown - b.lastShown);
-    retire(live[0]);
+    retire(live[0], { why: "room" });
   }
 
   function build(tab, w, ses) {
@@ -166,15 +162,16 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     guardView(tab.view.webContents, {
       chainUrl: () => tab.chainUrl,
       advanceChain: (url) => { tab.chainUrl = url; },
-      isOwnNetwork: network.isOwnNetwork,
+      ...tab.lane.hooks,
       load: (url) => load(tab, url),
-      report: (patch) => report(tab, patch),
+      report: (patch) => { report(tab, patch); if (patch.loading === false && !tab.shown) tab.lane.onHide?.(tab); },
       isShown: () => tab.shown,
       mainContents: () => w.webContents,
       onChord: (chord) => toPage("browser:chord", { tabId: tab.id, chord }),
-      onCrash: () => hide(tab), history,
+      onCrash: () => hide(tab),
       platform,
     });
+    menu.attach(tab, tab.view.webContents);
     tab.view.setBackgroundColor(PAGE_BACKGROUND);
     tab.view.setVisible(false);
     w.contentView.addChildView(tab.view);
@@ -182,23 +179,27 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   }
 
   // open and search share everything past their own check: one partition, one view, one load.
-  async function openUrl(tabId, url, isPreview = false) {
+  async function openUrl(tabId, url, isPreview = false, lane = webLane) {
     let ses;
     try {
-      ses = await ensurePartition();
+      ses = await lane.session();
     } catch {
       return OFF;
     }
     const w = win();
     if (!w) return OFF;
     if (w !== attachedTo) attach(w);
-    const tab = tabs.get(tabId) || { id: tabId, view: null, url: "", chainUrl: "", title: "", loading: false, problem: null, shown: false, lastShown: 0, idle: null };
+    const tab = tabs.get(tabId) || newTab(tabId);
     tabs.set(tabId, tab);
+    // A tab another lane opens starts from a fresh view: no page crosses from one session's rules to another's.
+    if (tab.lane !== lane) retire(tab, { quiet: true });
+    tab.lane = lane;
     if (!tab.view) build(tab, w, ses);
     // Only the owner's own open or search reaches here, so only their names gain the LAN; a page's
     // window.open and a redirect go through load alone and never do. A preview names no host (LP8).
-    if (!isPreview) await network.addOwnerHost(new URL(url).hostname);
-    return load(tab, url, isPreview ? previews : null) ? { ok: true, url } : OFF;
+    if (!isPreview) await lane.admit(url, tab);
+    // Another lane may have taken the tab during the wait: its view is not this lane's to load.
+    return tab.lane === lane && load(tab, url, isPreview ? previews : null) ? { ok: true, url } : OFF;
   }
 
   async function open(tabId, text) {
@@ -216,11 +217,19 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   }
 
   // LP13: only a URL main minted, into the tab that first opened it.
-  async function openPreview(tabId, url) {
+  // HL8: { live: true } follows the token's files on disk until the tab closes.
+  async function openPreview(tabId, url, options = null) {
     if (!isTabId(tabId)) return OFF;
     const reason = previews.refusalFor(url, tabId);
-    return reason ? { ok: false, reason } : openUrl(tabId, url, true);
+    if (reason) return { ok: false, reason };
+    const answer = await openUrl(tabId, url, true);
+    if (answer.ok && options?.live === true) live.follow(tabs.get(tabId), url);
+    else if (answer.ok) live.forget(tabId);
+    return answer;
   }
+
+  // HL5: the page names the tab only; the token comes from the tab's own address.
+  const refreshPreview = (tabId) => isTabId(tabId) && tabs.has(tabId) && live.reload(tabs.get(tabId));
 
   function place(tabId, rect) {
     const tab = tabs.get(tabId);
@@ -231,6 +240,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     stopIdle(tab);
     tab.view.setBounds(bounds);
     tab.view.setVisible(true);
+    if (!tab.shown) tab.lane.onShow?.(tab);
     tab.shown = true;
     tab.lastShown = now();
   }
@@ -242,7 +252,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     const history = wc.navigationHistory;
     if (action === "back" && history.canGoBack()) history.goBack();
     else if (action === "forward" && history.canGoForward()) history.goForward();
-    else if (action === "reload") wc.reload();
+    else if (action === "reload") reloadTab(tab);
     else if (action === "stop") wc.stop();
     else if (action === "external" && isBrowsableUrl(tab.url)) shell.openExternal(tab.url);
     else if (action === "focus" && tab.shown && win() && win().isFocused()) wc.focus();
@@ -252,6 +262,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     const tab = tabs.get(tabId);
     if (!tab) return;
     retire(tab, { quiet: true });
+    live.forget(tabId);
     tabs.delete(tabId);
     previews.releaseTab(tabId);
   }
@@ -266,37 +277,24 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     w.webContents.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) hideAll(); });
     w.webContents.on("render-process-gone", hideAll);
     w.on("closed", () => {
-      for (const tab of tabs.values()) retire(tab, { quiet: true });
+      for (const tab of tabs.values()) { retire(tab, { quiet: true }); live.forget(tab.id); }
       tabs.clear();
       previews.killAll();
       attachedTo = null;
     });
   }
 
-  // Caveat: the views are told apart by their session; a webContents made in the browser
-  // partition by anything else would count as a web tab too, and nothing else makes one.
-  const ownsContents = (contents) => browserSession !== null && Boolean(contents) && contents.session === browserSession;
+  // Caveat: the views are told apart by their session; a webContents made in one of these
+  // partitions by anything else would count as a view of the pool too, and nothing else makes one.
+  const ownsContents = (contents) => Boolean(contents) && owned.has(contents.session);
+  // An app's door (desktop-app-views.js): its own lane into the same views, pool and guards.
+  const lanes = {
+    open: (tabId, url, lane) => (isTabId(tabId) && isBrowsableUrl(url) ? openUrl(tabId, url, false, lane) : OFF),
+    retire: (lane) => { for (const tab of tabs.values()) if (tab.lane === lane) retire(tab); },
+    report: (tab, patch = {}) => { if (tabs.get(tab.id) === tab) report(tab, patch); }, adopt, onReport,
+  };
 
-  return { open, search, openPreview, mintPreview: previews.mint, reservePreview: previews.reserve, mintPreviewSource: previews.mintSource, place, act, close, ownsContents };
+  return { open, search, openPreview, refreshPreview, mintPreview: previews.mint, reservePreview: previews.reserve, mintPreviewSource: previews.mintSource, machineSaved: live.saved, place, act, close, ownsContents, lanes };
 }
 
-/** The contract of 2026-12-14; allowed(event) is the C12 check (main window top frame, app page). */
-function registerBrowserIpc(ipcMain, tabs, allowed) {
-  ipcMain.handle("browser:open", async (event, tabId, text) => (allowed(event) ? tabs.open(tabId, text) : OFF));
-  ipcMain.handle("browser:search", async (event, tabId, template, query) => (allowed(event) ? tabs.search(tabId, template, query) : OFF));
-  ipcMain.handle("browser:preview", async (event, tabId, url) => (allowed(event) ? tabs.openPreview(tabId, url) : OFF));
-  ipcMain.on("browser:place", (event, tabId, rect) => { if (allowed(event)) tabs.place(tabId, rect); });
-  ipcMain.on("browser:act", (event, tabId, action) => { if (allowed(event)) tabs.act(tabId, action); });
-  ipcMain.on("browser:close", (event, tabId) => { if (allowed(event)) tabs.close(tabId); });
-}
-
-// The web tab (ADR 0111) and its suggestions (ADR 0114 LS18): main's one call; null when the gate is shut (BD6, SB1).
-function startWebTab({ edition, remote, noSandbox, ipcMain, allowed, historyDir, profile, ...electron }) {
-  if (!webTabFor(edition, { remote, noSandbox })) return null;
-  require("./desktop-web-suggest-ipc").startWebSuggest({ ipcMain, allowed });
-  const tabs = createBrowserTabs({ ...electron, history: require("./desktop-browsing-history-ipc").startBrowsingHistory({ ipcMain, allowed, historyDir, profile, ...electron }) });
-  registerBrowserIpc(ipcMain, tabs, allowed);
-  return tabs;
-}
-
-module.exports = { startWebTab, createBrowserTabs, registerBrowserIpc, webTabFor, MAX_LIVE, IDLE_MS };
+module.exports = { createBrowserTabs, OFF, MAX_LIVE, IDLE_MS, WEB_IDLE_MS };

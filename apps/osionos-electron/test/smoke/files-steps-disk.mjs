@@ -16,7 +16,7 @@ import { CANCEL, YES_SECOND } from "./machines-boxes.mjs";
 import { rows } from "./machines-steps-folder.mjs";
 import { holdAndLift } from "./machines-steps-hold.mjs";
 import { menuText, typeAtEnd } from "./machines-steps-write.mjs";
-import { chooseItem, closeMenu, focusRow, itemOf, nameInput, openMenu } from "./machines-tree.mjs";
+import { chooseItem, closeMenu, drawRow, focusRow, itemOf, nameInput, openMenu } from "./machines-tree.mjs";
 import { DISK, DISK_ROOT, LINK_TARGET_BODY } from "./files-disk-fixture.mjs";
 import { stepsPaste } from "./files-steps-paste.mjs";
 import { stepsHost } from "./files-steps-host.mjs";
@@ -43,7 +43,7 @@ export function trashed(name) {
 }
 
 // The Explorer's section opened, and its files frame drawn with the fixture's rows.
-async function treeOfThisComputer(ctx) {
+export async function treeOfThisComputer(ctx) {
   const { p, fr, say } = ctx;
   await p.evaluate(`(() => {
     const section = document.querySelector('section[aria-label="This computer"]');
@@ -57,14 +57,14 @@ async function treeOfThisComputer(ctx) {
   return tree;
 }
 
-// MW35: the granted folder offers every write on arrival, and the switch reads Make read-only.
+// MW35: the granted folder offers every write on arrival; a row has no folder switch (asap #238).
 async function editsOnArrival(ctx) {
   const { say, tree } = ctx;
   const opened = await openMenu(ctx, tree, IFRAME, rowOf(DISK.renameMenu));
   const menu = opened?.menu;
   say("this-computer-menu-at-the-pointer", Boolean(opened?.atPointer && opened.inside), opened ? `menu at ${Math.round(menu.left)},${Math.round(menu.top)} ${Math.round(menu.width)}x${Math.round(menu.height)} in ${menu.w}x${menu.h} for a press at ${opened.press.x},${opened.press.y}, at pointer ${opened.atPointer}, inside ${opened.inside}` : "no menu after a right-click");
   const open = ["Rename", "Delete"].every((label) => itemOf(menu, label) && !itemOf(menu, label).disabled);
-  say("this-computer-menu-offers-writes-on-arrival", open && !menu?.reason && Boolean(itemOf(menu, "Make read-only")) && !itemOf(menu, "Allow edits…"), `items ${menuText(menu)}, reason ${JSON.stringify(menu?.reason)}`);
+  say("this-computer-menu-offers-writes-on-arrival", open && !menu?.reason && !itemOf(menu, "Make read-only") && !itemOf(menu, "Allow edits…"), `items ${menuText(menu)}, reason ${JSON.stringify(menu?.reason)}`);
   if (opened) await closeMenu(ctx, tree);
   return Boolean(opened);
 }
@@ -129,6 +129,7 @@ async function saveWithNoBox(ctx) {
   const { p, fr, box, say, tree } = ctx;
   const file = join(DISK_ROOT, DISK.save);
   const before = new Set((await fr.live()).map((f) => f.id));
+  await drawRow(fr, tree, rowOf(DISK.save));
   await fr.press(tree, IFRAME, rowOf(DISK.save));
   ctx.filePane = await fr.find((u, f) => u.startsWith(FILES_PAGE) && !u.includes("?machine=") && !before.has(f.id), `Boolean(document.querySelector(".monaco-editor .view-lines"))`, 15_000);
   if (!ctx.filePane) return say("this-computer-save-lands-with-no-box", false, `no file pane; tabs ${JSON.stringify(await p.evaluate(tabTitles))}`);

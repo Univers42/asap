@@ -130,7 +130,7 @@ describe("Copy and paste across This computer roots (MW21-MW28)", { skip: proces
     rig.answer = () => false;
     assert.deepEqual(await paste(), { ok: true, pasted: false });
     assert.deepEqual(rig.boxes, [{
-      mode: "copy", from: "~/aa", to: "~/cc", name: "dir", folder: true, count: 3, bytes: 3,
+      mode: "copy", from: "~/aa", to: "~/cc", fromDir: "", toDir: "", name: "dir", folder: true, count: 3, bytes: 3,
       skipped: { links: 0, specials: 0, git: 0, names: 0 },
     }]);
     assert.deepEqual(rig.names(ID_B), []);

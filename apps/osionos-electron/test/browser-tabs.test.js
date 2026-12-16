@@ -6,7 +6,8 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { registerBrowserIpc, webTabFor, MAX_LIVE, IDLE_MS } = require("../desktop-browser");
+const { MAX_LIVE, IDLE_MS, WEB_IDLE_MS } = require("../desktop-browser");
+const { registerBrowserIpc, webTabFor } = require("../desktop-browser-ipc");
 const { fakeEvent } = require("./support/fake-browser");
 const { world } = require("./support/browser-world");
 
@@ -144,19 +145,41 @@ describe("createBrowserTabs", () => {
     assert.equal(w.made.length, 5);
   });
 
-  it("closes a view hidden for five minutes, never a shown one (WM3)", async () => {
+  it("closes a web tab's view hidden for fifteen minutes, never a shown one, and says it went idle (WM3, WR-1, WR-6, WR-8)", async () => {
     const w = world();
     await w.tabs.open("t1", "example.com");
     w.tabs.place("t1", RECT);
-    await w.clock.advance(IDLE_MS * 2);
+    await w.clock.advance(WEB_IDLE_MS * 2);
     assert.equal(w.made[0].webContents.closed, false);
     w.tabs.place("t1", null);
-    await w.clock.advance(IDLE_MS - 1);
+    await w.clock.advance(WEB_IDLE_MS - 1);
     assert.equal(w.made[0].webContents.closed, false);
     await w.clock.advance(1);
     assert.equal(w.made[0].webContents.closed, true);
-    assert.equal(w.states().at(-1).live, false);
-    assert.equal(IDLE_MS, 300000);
+    assert.deepEqual([w.states().at(-1).live, w.states().at(-1).retired], [false, { why: "idle", wasShown: false, n: 1 }]);
+    assert.deepEqual([WEB_IDLE_MS, IDLE_MS], [900000, 300000]);
+    // Open again: the reason is gone while the view lives, and the next close counts on.
+    await w.tabs.open("t1", "example.com");
+    assert.equal("retired" in w.states().at(-1), false);
+    await w.clock.advance(WEB_IDLE_MS);
+    assert.deepEqual(w.states().at(-1).retired, { why: "idle", wasShown: false, n: 2 });
+  });
+
+  it("a room-retire of a shown tab reports wasShown true, of a hidden one false; the tab's own close says nothing (WR-1)", async () => {
+    const w = world();
+    for (const id of ["a", "b", "c"]) {
+      await w.tabs.open(id, `${id}.example`);
+      w.tabs.place(id, RECT);
+      await w.clock.advance(10);
+    }
+    await w.tabs.open("d", "d.example");
+    assert.deepEqual(w.states().filter((s) => s.tabId === "a").at(-1).retired, { why: "room", wasShown: true, n: 1 });
+    w.tabs.place("b", null);
+    await w.tabs.open("a", "a.example");
+    assert.deepEqual(w.states().filter((s) => s.tabId === "b").at(-1).retired, { why: "room", wasShown: false, n: 1 });
+    const before = w.states().length;
+    w.tabs.close("c");
+    assert.equal(w.states().length, before, "a closed tab reports nothing");
   });
 
   it("hides every view when the app page navigates or dies, closes them with the window (BD13)", async () => {
@@ -227,9 +250,9 @@ describe("registerBrowserIpc", () => {
     return { handles, ons, calls };
   }
 
-  it("registers the contract's five channels", () => {
+  it("registers the contract's six channels", () => {
     const { handles, ons } = wired(true);
-    assert.deepEqual(Object.keys(handles), ["browser:open", "browser:search", "browser:preview"]);
+    assert.deepEqual(Object.keys(handles), ["browser:open", "browser:search", "browser:preview", "browser:preview-refresh"]);
     assert.deepEqual(Object.keys(ons).sort(), ["browser:act", "browser:close", "browser:place"]);
   });
 

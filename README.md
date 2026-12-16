@@ -110,6 +110,26 @@ minutes on a cold machine, and `make showcase` lists what is running.
 > demo column in [Modules and points](#-modules-and-points) says what to turn
 > on, or demonstrate them on the deployed stack.
 
+### Only the desktop app
+
+ASAP Local is the desktop app on its own: a folder of files, no server and no
+account. One command installs the newest
+[release](https://github.com/Univers42/asap/releases):
+
+```powershell
+# Windows 10/11 (x64), in PowerShell
+irm https://raw.githubusercontent.com/Univers42/asap/main/install.ps1 | iex
+```
+
+```bash
+# macOS (Apple silicon) and Linux (x64)
+curl -fsSL https://raw.githubusercontent.com/Univers42/asap/main/install.sh | sh
+```
+
+Each script checks the download against the release's `SHA256SUMS.txt` before
+installing. Neither checks who built the file, and there is no build for Intel
+Macs; the release page has the attestation check and the manual steps.
+
 ### Prerequisites
 
 | You need | Why |

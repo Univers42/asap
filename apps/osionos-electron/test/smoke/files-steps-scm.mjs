@@ -50,8 +50,10 @@ async function openPanel({ p, fr, say }) {
   return frame;
 }
 
+// The view is drawn before main answers its roots request, and the folder <select> only then: a
+// pick made at once finds no select under load, and the view settles on the first root instead.
 async function readRepo({ fr, say }, frame) {
-  const picked = await fr.evaluate(frame, pickRepo);
+  const picked = await until(() => fr.evaluate(frame, pickRepo), (r) => r === true, 10_000);
   const state = await until(() => fr.evaluate(frame, panelState), (s) => s?.files.includes(`changes:${REPO.file}`), 10_000);
   say("scm-lists-modified-file", state?.files.includes(`changes:${REPO.file}`) === true, `folder pick ${picked}; ${JSON.stringify(state)}`);
   say("scm-shows-branch", state?.branch?.includes(REPO.branch) === true, `branch "${state?.branch}"`);
@@ -68,12 +70,12 @@ async function typeMessage(ctx, frame) {
   return value;
 }
 
-// What LF31's arm gate saw when a write press did nothing: the buttons, IOv2 inside, and what the page draws over the frame.
+// What the panel and the page looked like when a write press did nothing: the buttons, IOv2 inside, and what the page draws over the frame.
 // Caveat: one observer entry and four corner points, read after the press; a cover that came and went is not named.
 const V2 = `new Promise((done) => { const o = new IntersectionObserver(([e]) => { o.disconnect(); done({ visible: e.isVisible, w: Math.round(e.intersectionRect.width), h: Math.round(e.intersectionRect.height) }); }, { trackVisibility: true, delay: 100 }); o.observe(document.querySelector("[data-scm-view]") ?? document.body); })`;
 const BUTTONS = `({ stage: ${STAGE} ? { disabled: ${STAGE}.disabled, title: ${STAGE}.title } : null, commit: ${COMMIT}?.title ?? null })`;
 const COVERS = `(() => { const f = ${IFRAME}; if (!f) return null; const r = f.getBoundingClientRect(); return { rect: [r.x, r.y, r.width, r.height].map(Math.round), at: [[r.x + 2, r.y + 2], [r.right - 3, r.y + 2], [r.x + 2, r.bottom - 3], [r.right - 3, r.bottom - 3]].map(([x, y]) => { const n = document.elementFromPoint(x, y); return n === f ? "frame" : n ? n.tagName + "." + String(n.className).slice(0, 40) : null; }) }; })()`;
-async function armState({ p, fr }, frame) {
+async function pressState({ p, fr }, frame) {
   const inside = await fr.evaluate(frame, V2).catch((e) => String(e));
   return { panel: await fr.evaluate(frame, panelState), buttons: await fr.evaluate(frame, BUTTONS), inside, page: await p.evaluate(COVERS) };
 }
@@ -82,7 +84,7 @@ async function writeRepo(ctx, frame) {
   const { fr, box, say } = ctx;
   await fr.press(frame, IFRAME, STAGE);
   const staged = await until(() => fr.evaluate(frame, `Boolean(${STAGED})`), Boolean, 8000);
-  say("scm-stage-lands", staged === true, staged ? `${REPO.file} listed under staged` : JSON.stringify(await armState(ctx, frame)));
+  say("scm-stage-lands", staged === true, staged ? `${REPO.file} listed under staged` : JSON.stringify(await pressState(ctx, frame)));
   const typed = await typeMessage(ctx, frame);
   await box.rested();
   await fr.press(frame, IFRAME, COMMIT);

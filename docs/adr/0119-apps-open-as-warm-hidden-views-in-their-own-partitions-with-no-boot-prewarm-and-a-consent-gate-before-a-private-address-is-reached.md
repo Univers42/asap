@@ -1,0 +1,131 @@
+# 0119. Apps open as warm, hidden views in their own partitions, with no boot prewarm and a consent gate before a workspace's private address is reached
+
+- Status: accepted. devil: PROCEED-WITH-CONDITIONS AO1–AO68 on S0–S6. S1 is built (see As built); S2–S6 are not. Boot prewarm: BLOCK. Publish on text moderation alone: BLOCK. ASAP Local reading the hosted catalogue now: out of scope (below).
+- Date: 2026-12-15
+- Deciders: devil (ruling); osionos-electron + osionos builder (lives with it)
+- Design: `docs/superpowers/specs/2026-12-15-apps-os-design.md`
+
+## Context
+
+- Every web tab shares one cached session (`apps/osionos-electron/desktop-browser.js:108-118`), named by one constant (`desktop-browser-partition.js:8`). `ownsContents` recognises only that session (`desktop-browser.js:288-289`). One partition per app means generalising all three.
+- `openPartition` registers the `asap-preview` scheme on the partition it opens (`desktop-browser-partition.js:99-127`). LP7 keeps that scheme on the web-tab partition only.
+- A request with no asking frame counts as public (`desktop-browser-partition.js:30-37`). `addOwnerHost` trusts a host until the app quits (`desktop-browser-network.js:54-59`). Neither is a safe base for a per-app private allowance.
+- Attached-hidden views already ship: `setVisible(false)` after `addChildView` (`desktop-browser.js:178-184`). LRU eviction lives in `makeRoom` (`:153-158`). Dialogs are safe dialogs, not disabled ones (`:163-165`, BM7).
+- ADR 0111 starts with nothing loaded (WM1 :107), keeps at most 3 live views (WM2 :108) and loads on click (BD14 :93). It names "load at start" as a rejected alternative (:70).
+- The bridge's address check is literal-only (`apps/osionos/app/scripts/bridge-custom-app-rules.mjs:14-17`). It refuses loopback and `.local` (`:99-125`), returns 403 on publish (`:176-177`) and resets a private address (RL23, `:189-191`).
+- The marketplace list has no workspace filter (`scripts/bridge-api.mjs:3266-3279`). Publishing runs text moderation only (`:3354`). The moderation queue returns `{reports, held}` and has no review row (`moderationClient.ts:81-84`).
+- The web build reports frame-src violations but does not enforce them (`nginx.conf:9`). `desktop-guards.test.js:182,209` pins frame-src.
+- Spike, p95, Mac, to rAF:
+  - `setVisible` show: 1.29 ms.
+  - Frozen resume: 4.41 ms.
+  - Unattached: 35.57 ms. Offscreen: 35.67 ms.
+  - `backgroundThrottling: false`: 22.62 ms.
+  - Snapshot captured at click: 34.26 ms total, of which decode and paint take 15.76 ms.
+  - Remote fetch: 71.39 ms. LAN fetch: 0.24 ms.
+  - Linux under xvfb (software render): 34.18 ms after 1 s hidden and 50.25 ms after 60 s hidden. No Linux row fits 20 ms.
+- Unknown when this was written:
+  - Real-GPU Linux.
+  - Mac after 60 s and 5 min hidden (the Mac was locked).
+  - Timing to presentation rather than to rAF.
+  - A heavy SPA.
+  - M2 memory with 3 warm views.
+  - Whether `capturePage` returns a current image for a hidden, frozen or never-attached view (the spike captured only a visible one, harness `main.js:540-549`).
+  - Whether `session.fetch` passes through the partition's `webRequest` hooks.
+  - Local Network Access in app partitions.
+  - The Mac Local Network prompt (no `NSLocalNetworkUsageDescription` ships).
+  - Dialogs and focus from a hidden view.
+  - U4 (RL ruling) is absent.
+
+  Each is a condition below, not an assumption.
+
+## Decision
+
+Approach A stands, built in slices S0–S6:
+- Each app gets its own `persist:app:<id>` partition, validated by name.
+- A warm app is an attached view hidden with `setVisible(false)`, under default throttling. After 60 s it is frozen. After 5 min it is discarded.
+- One pool of 3 live views is shared with web tabs. The shown view is never evicted.
+- A snapshot is taken at hide time and never awaited at click. If it is not decoded yet, a placeholder shows instead.
+- Prewarm happens on hover only, never at boot.
+- A private, loopback or tailnet target is reached only through an endpoint-pinned predicate. That means exact origins, checked against both the asker and the top frame, re-resolved on every load, with no `ownerHosts` and no `asap-preview`.
+- S1–S3 are userspace-only. Workspace apps arrive in S4. The bridge filters list, detail and launch by membership and approval before any DNS lookup.
+- A device sends nothing to a workspace-named private endpoint before that member's own first open there. That covers prewarm, probes, widget renders and `healthPath` requests.
+- S6 publishes only through a platform-admin review row.
+- The 20 ms bar is a ship gate, not a spike result. It must hold to presentation on the packaged Mac (after 60 s and 5 min hidden) and on real-GPU Linux. If it fails there, the strategy is re-ruled, not shipped.
+
+## Alternatives considered
+
+- **Unattached or offscreen warm views**: 35.57 ms and 35.67 ms p95 on Mac. Both miss 20 ms before the app paints anything.
+- **`backgroundThrottling: false`**: 22.62 ms p95, still over 20 ms. It also keeps every hidden app burning CPU and battery.
+- **Boot prewarm**: breaks WM1 and BD14, revives ADR 0111:70, and makes every member's machine contact a workspace's private addresses at launch.
+- **One shared partition for all apps**: one app's cookies and storage become readable by every other app. Removal cannot clear a single app. LP7's `asap-preview` boundary is lost.
+- **Capture the snapshot at click**: 34.26 ms p95, so the placeholder itself breaks the 20 ms bar.
+- **Reuse the moderation queue as review**: `{reports, held}` carries no reviewer, decision or self-review guard. RL22 needs a real review.
+- **Probe with `dns.lookup` + `net.connect` from main**: skips the partition's `webRequest` filter and `details.ip`. It is a second, unguarded network path.
+
+## Consequences
+
+Conditions AO1–AO68 (in the session's ruling) are the acceptance criteria. Highlights:
+
+- AO24: no boot prewarm. At launch and on opening the Apps desktop there are zero app views, zero `persist:app:*` sessions and zero app requests.
+- AO19, AO55: consent gate. A device sends no prewarm, probe, widget render or `healthPath` request to a workspace-named private endpoint before the member's own first open on that device. An address change clears consent (AO52).
+- AO32, AO33: `openPartition(name)` gives app partitions no `asap-preview`, and `ownsContents` becomes a set. The endpoint-pinned predicate replaces `isOwnNetwork` for app views: exact origins, asker and top frame, re-resolve on every load, cross-private redirects refused, no `ownerHosts`.
+- AO27–AO30: the warm view is attached-hidden with default throttling. The idle ladder is 60 s grace, then freeze, then discard at 5 min. One pool of 3 is shared with web tabs. The snapshot is never awaited, at most 3 are kept decoded, and otherwise a placeholder shows.
+- AO2–AO4, AO7, AO40: the 20 ms table is measured to presentation:
+  - on the packaged Mac after 60 s and 5 min hidden, unfrozen and frozen;
+  - on Linux on the RX 6600, not xvfb.
+
+  `capturePage` must be proven on hidden, frozen and never-attached views before snapshots ship. Each run is n ≥ 30 and must reach p95 ≤ 20 ms.
+- AO6: the pool stays at 3 until M2 memory is measured.
+- AO8, AO17: probes run in one in-memory probe session (`session.resolveHost`, `session.fetch` with credentials omitted and manual redirects), never bare `dns.lookup` or `net.connect`. A 302 to a private address is refused. `healthPath` is a path only (AO18).
+- AO13, AO50–AO51: S1–S3 are userspace-only until S4. Permissions are tested as a role × state × action matrix. The bridge filters list, detail and launch by membership and approval before DNS.
+- AO15: loopback and `.local` are userspace-only, and ASAP's own ports are refused.
+- AO39: removing an app clears its partition.
+- AO58–AO63: widgets keep the RL9 sandbox, frame-src is unchanged, and shared pages get a placeholder. The web build reaches public https only, and cookies are not bridged.
+- AO64–AO65: S6 needs an `osionos_app_reviews` table with a server-side reviewer and no self-review. A publish that passes text moderation without an approved review row stays non-public.
+
+Out of scope:
+
+- **ASAP Local reading the hosted public catalogue now** (AO23). The fact that would change this: the hosted bridge offers an anonymous, cacheable, read-only catalogue endpoint, and ASAP Local adds an opt-in toggle for it.
+- **Boot prewarm.** The fact that would change this: WM1, BD14 and ADR 0111:70 are re-ruled with a measured case where hover prewarm plus the warm pool misses 20 ms on a real first open. Even then, a workspace's private apps are never prewarmed before consent.
+- **Publish on text moderation alone.** It does not lift under RL22.
+
+## As built: S1, addresses and health (2026-12-16)
+
+What exists on develop (app: osionos 41c1c9ae9, 23e625bd9, cf046d3ff, 1a60ebd93, b6d6e5908; desktop: asap cef2d0ef3, 63505b9f9, 17f2939af, be4e7f9ef):
+
+- An app carries ordered endpoints, each classed loopback, lan, tailnet, public or named. One write policy (`customAppWrite` in the app's `scripts/bridge-custom-app-rules.mjs`) serves the bridge and ASAP Local. Its limits sit in one table, `APP_ADDRESS_LIMITS` (AO14, AO15, AO16, AO18).
+- ASAP Local keeps the owner's apps in a file and serves the marketplace routes for userspace only (`native/localApps.mjs`, AO13, AO23). The cap is 500 apps: at 5 000 a list costs 29.60 ms p95 and a create 22.43 ms, over the 20 ms bar (`test/bench/local-apps-bench.mjs`).
+- Health runs in main on one timer (`native/healthSchedule.mjs`, limits in `HEALTH_LIMITS`, AO21) behind a consent store (`native/probeConsent.mjs`, AO19).
+- One check is `native/appProbe.mjs`: resolve, compare the class before anything is sent, request, compare the address Chromium connected to. The session is `desktop-app-health.js`: in memory, deny-all permissions, and an `onBeforeRequest` that cancels every URL not being asked at that moment (AO17).
+- The app's row in the marketplace panel shows one word per app and offers a check (`appHealth.ts` in the app).
+
+Measured, Electron 44.8.0, Linux and macOS:
+
+- A main-process `session.fetch` passes the session's `onBeforeRequest` and `onHeadersReceived`, with `details.ip` (AO8). This closes the "whether `session.fetch` passes through the partition's `webRequest` hooks" unknown above.
+- With `redirect: 'manual'`, a 302 rejects with "Redirect was cancelled" and its target gets 0 requests. The status is read from `onHeadersReceived`.
+- `test/smoke/app-health-smoke.cjs` runs the probe against a real session and local servers: 13 of 13 on Linux under xvfb.
+- A security review of the probe found no critical or high defect. Its findings are fixed in be4e7f9ef and 17f2939af: a private address never goes through a proxy (two sessions, one set direct), an answer that names no address is trusted for a public address only, a late answer is not pinned to a moved address, a check that ran out of time counts as a miss, and one address is asked at most once per interval however many apps name it.
+
+Stricter than ruled:
+
+- AO24 is applied to every address, public ones included. Nothing is checked until the owner opens, adds or re-addresses an app in the current run, and then only that app.
+- A named address pins the class it first resolved to on this device. A later check that resolves to another class reads "address changed" and sends nothing.
+
+What this gets wrong:
+
+- The pin is trust on first use: a name already pointed elsewhere before the first check is not detected.
+- The name is resolved for the comparison and Chromium resolves it again to connect. An answer that changes in between gets one request out, then reads "address changed" from the connected address.
+- A name served by split-horizon DNS reads "address changed" on the other network. The owner has no way to accept the new class short of re-entering the address; the App info panel owes that action.
+- An app nobody opened since launch shows no health, even if it answered yesterday.
+- Where only the proxy can resolve outside names, a public app reads "unresolved": nothing is sent to a name this device could not class first.
+- The direct session is unverified against a real proxy; the tests use a fake one.
+- N apps on one address are each checked every N intervals.
+
+Not built in S1:
+
+- The bridge's public probe (AO22): it waits on U4.
+- The App info panel (resolved addresses, certificate, latency per stage).
+- AO20's capture test over the renderer. The page-side store has no request and no storage, which is checked by reading it, not by capturing traffic.
+- AO11: the Mac Local Network prompt is unmeasured. No LAN app has been checked from a packaged Mac build.
+
+Reverse it by removing the Apps host gate, which returns apps to plain web tabs on the shared partition. Removing each app clears its partition (AO39), and the approvals migration has its rollback (AO47).

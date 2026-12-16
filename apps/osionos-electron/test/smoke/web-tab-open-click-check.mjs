@@ -1,17 +1,18 @@
 // ADR 0113 BF3 in the real app: clicking a file in the Explorer of a "This computer" folder opens a PDF
-// (whatever the case of its extension) and an HTML page in the web tab, on an asap-preview:// URL, and
-// no file tab. Enter on a focused row does the same. Each file tab frames app://files/index.html, so
-// a file tab would show up as one more target at that URL: the count staying put is the evidence.
+// (whatever the case of its extension) in the web tab, on an asap-preview:// URL, and no file tab. Enter on a
+// focused row does the same. An HTML page opens as its source instead, in a file tab and no web tab (ADR 0113,
+// amended 2026-12-15). Each file tab frames app://files/index.html, so a file tab shows up as one more target
+// at that URL: the count is the evidence.
 // Caveat: the click and the key are DOM events sent inside the frame, not OS input; a bug only in
 // how the OS delivers a real click is not caught here. Every wait polls every 250 ms up to its limit.
 import { cdp, sleep, CDP_HTTP } from "./smoke-cdp.mjs";
 
 const FILES_PAGE = "app://files/index.html";
-export const CLICK_CHECKS = ["web-tab-click-pdf", "web-tab-click-upper-pdf", "web-tab-click-html", "web-tab-enter-pdf"];
+export const CLICK_CHECKS = ["web-tab-click-pdf", "web-tab-click-upper-pdf", "explorer-click-html-opens-source", "web-tab-enter-pdf"];
 const CASES = [
   { rel: "doc.pdf", check: "web-tab-click-pdf", how: "click" },
   { rel: "UPPER.PDF", check: "web-tab-click-upper-pdf", how: "click" },
-  { rel: "page.html", check: "web-tab-click-html", how: "click" },
+  { rel: "page.html", check: "explorer-click-html-opens-source", how: "click", source: true },
   { rel: "enter.pdf", check: "web-tab-enter-pdf", how: "enter" },
 ];
 
@@ -80,15 +81,17 @@ export async function checkExplorerClicks(ctx) {
     return;
   }
   try {
-    for (const { rel, check, how } of CASES) {
+    for (const { rel, check, how, source = false } of CASES) {
       const before = await fileFrames();
       const seen = new Set((await targets()).map((t) => t.id));
       const sent = await explorer.ask(act(rel, how));
-      const preview = await waitFor(() => previewOf(rel, seen), 15000);
+      const preview = source ? null : await waitFor(() => previewOf(rel, seen), 15000);
+      if (source) await waitFor(async () => (await fileFrames()) > before, 15000);
       await sleep(1000);
       const after = await fileFrames();
-      ctx.say(sent === "sent" && Boolean(preview) && after === before, check,
-        `${how} ${rel}: ${sent}; web tab ${preview?.url ?? "none"}; file frames ${before} -> ${after}`);
+      const stray = source ? await previewOf(rel, seen) : null;
+      ctx.say(sent === "sent" && (source ? !stray && after === before + 1 : Boolean(preview) && after === before), check,
+        `${how} ${rel}: ${sent}; web tab ${(preview ?? stray)?.url ?? "none"}; file frames ${before} -> ${after}`);
     }
   } finally { explorer.client.close(); }
 }

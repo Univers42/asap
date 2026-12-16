@@ -8,34 +8,33 @@
 // delete that only moves an entry to the system Trash after main's own box, into or from a folder
 // whose owner allowed edits in main's own box, past the rules in hostFsWrites (LF32-LF37),
 // hostFsFolders (LF49-LF52), hostFsMoves (LF53, LF65-LF67) and hostFsDeletes (LF56-LF59, MW3).
-// `windowFocus` answers whether main's window is focused and since when without queueing (FP19).
 import { randomBytes } from "node:crypto";
 import * as fsOps from "./.generated/hostfs/fs-ops.mjs";
 import { createStagedSaves, save as fsSave } from "./.generated/hostfs/fs-save.mjs";
 import { createWatchHub } from "./.generated/hostfs/fs-watch.mjs";
-import { resolveTarget } from "./.generated/hostfs/fs-confine.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { createBoxLimiter } from "./hostFsBoxes.mjs";
 import { createFolderOps } from "./hostFsFolders.mjs";
 import { createWorkspaceOps } from "./hostFsWorkspaces.mjs";
 import { createModeOps } from "./hostFsModeOps.mjs";
+import { createReadOps } from "./hostFsReads.mjs";
 import { createEditOps } from "./hostFsEdits.mjs";
 import { createTransfers } from "./transferEngine.mjs";
-import { refusalOf } from "./hostFsWhy.mjs";
+import { refusalOf, refusedFor } from "./hostFsWhy.mjs";
 import { ACTION_OPS, createHostActions } from "./hostFsActions.mjs";
 import { createDownloads } from "./hostFsDownload.mjs";
 import { GIT_OPS } from "./hostFsGit.mjs";
+import { TASK_OPS } from "./hostFsTasks.mjs";
+import { SERVE_OPS } from "./hostFsServe.mjs";
 import { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 export { SESSION_LIMITS, GateRefusal, createLimiter } from "./hostFsLimits.mjs";
 
 // The Connector browses $HOME by relative path; the desktop asks the OS dialog instead (chooseRoot).
 const CONNECTOR_ONLY = new Set(["pick", "addRoot"]);
-const TRANSFER_OPS = new Set(["clip", "paste", "duplicate", "dragBegin", "dragRevoke", "dropTransfer"]);
-
-const readOnlyOn = (platform, listed) => (platform === "win32" ? listed.map((root) => ({ ...root, readOnly: true })) : listed);
 
 export function createFsSessions({
   roots, chooseFolder, confirmWritable = async () => false, confirmEdits = async () => false, confirmSensitive = async () => false, isFocused, isLive,
+  confirmPrivate = async () => false, tellCannotRepair = async () => false,
   // The files edition's workspace registry and the owner's yes to a folder as workspace (ADR 0100).
   workspaces = null, confirmWorkspace = async () => false,
   ops = { ...fsOps, save: fsSave }, hub = createWatchHub(),
@@ -57,10 +56,16 @@ export function createFsSessions({
   confirmTransfer = async () => false, journal = null, monotonic = () => performance.now(), freeBytes = null,
   // ADR 0113 BF45: main's save dialog for "Download a copy", `(name) => path | null`; null: Unsupported.
   chooseSave = null,
-  // Source Control (ADR 0109 U3): `({ rootOf, editable, inOneBox, platform }) => ops`; null: Unsupported.
+  // ADR 0117 HL15: the Open in Browser confirm, `({ name }) => yes`, Cancel by default.
+  confirmBrowser = async () => false,
+  // Source Control (ADR 0109 U3): `({ rootOf, editable, inOneBox, platform, trash }) => ops`; null: Unsupported.
   git = null,
-  // FP19: main's own focus state (`{ focused, sinceFocusMs }`), fail-closed when not wired.
-  windowFocus = () => ({ focused: false, sinceFocusMs: null }),
+  // Run panel (ADR 0109 U4): `({ rootOf, inOneBox }) => ops`; null: Unsupported.
+  tasks = null,
+  // main's row menu, `(fields) => answer` (hostMenu; null: Unsupported).
+  menu = null,
+  // Live servers (ADR 0122): `({ rootOf, inOneBox, broadcast }) => ops`; null: Unsupported.
+  serve = null,
 }) {
   const sessions = new Map();
   const limiter = createLimiter(nodeWide);
@@ -93,10 +98,10 @@ export function createFsSessions({
   const broadcast = (message) => { for (const session of sessions.values()) push(session, message); };
   const spaces = createWorkspaceOps({ roots, workspaces, confirmWorkspace, inOneBox, broadcast });
   const { allowEdits, makeReadOnly, sensitiveRefusal, editable, write, inTurnFile } = createEditOps({ roots, spaces, ops, inOneBox, confirmEdits, confirmSensitive, broadcast, enqueue });
-  const modes = createModeOps({ roots, spaces, editable, sensitiveRefusal, inOneBox, confirmSensitive, confirmWritable, enqueue, inTurnFile, platform, now: monotonic });
+  const modes = createModeOps({ roots, spaces, editable, sensitiveRefusal, inOneBox, confirmSensitive, confirmWritable, confirmPrivate, tellCannotRepair, enqueue, inTurnFile, platform, now: monotonic });
   // A download runs outside the session queue: its 10 s answer deadline would cut a long copy (BF45).
   const downloads = createDownloads({ inOneBox, chooseSave });
-  const remote = machines?.({ inOneBox, broadcast, enqueue, copyText: host?.copyText ?? null, previewBuffer: host?.previewBuffer ?? null, previewSource: host?.previewSource ?? null, download: downloads.copy }) ?? null;
+  const remote = machines?.({ inOneBox, broadcast, enqueue, copyText: host?.copyText ?? null, previewBuffer: host?.previewBuffer ?? null, previewSource: host?.previewSource ?? null, previewSaved: host?.previewSaved ?? null, download: downloads.copy }) ?? null;
   const folders = createFolderOps({
     platform, ops, editable, sensitiveRefusal, enqueue,
     claimedDirs: () => roots.claimedDirs(), isWorkspaceRoot: (rootId) => Boolean(workspaces?.forRoot(rootId)),
@@ -161,39 +166,16 @@ export function createFsSessions({
         session.watchRoots.delete(watch);
       }
     }
+    // HL30: a removed root takes its live servers with it.
+    serveOps?.stopRoot(rootId);
   }
 
   const actions = createHostActions({ rootOf, ...host });
-  const gitOps = git?.({ rootOf, editable, inOneBox, platform }) ?? null;
+  const gitOps = git?.({ rootOf, editable, inOneBox, platform, trash }) ?? null;
+  const taskOps = tasks?.({ rootOf, inOneBox }) ?? null;
+  const serveOps = serve?.({ rootOf, inOneBox, broadcast }) ?? null;
 
-  const PERFORM = {
-    // LF49: every structural write on a Windows folder answers ReadOnly, so the menu offers none.
-    roots: async () => ({ roots: readOnlyOn(platform, spaces.markWorkspaces(await roots.list())) }),
-    list: async (_s, { root, rel }) => ops.list(await rootOf(root), rel),
-    stat: async (_s, { root, rel }) => ops.stat(await rootOf(root), rel),
-    read: async (_s, { root, rel, offset, length }) => ops.read(await rootOf(root), rel, offset, length),
-    watch: async (session, { root, rel }) => {
-      const dir = await resolveTarget(await rootOf(root), rel);
-      const watch = session.watches.add(dir);
-      if (watch === null) throw fsFail("NoSpace");
-      session.watchRoots.set(watch, root);
-      return { watch };
-    },
-    unwatch: async (session, { watch }) => {
-      session.watchRoots.delete(watch);
-      if (!session.watches.remove(watch)) throw fsFail("NotFound");
-      return {};
-    },
-    pageOf: async (_s, { root, rel }) => spaces.pageOf(root, rel),
-    removeRoot: async (_s, { root }) => {
-      spaces.detachRoot(root);
-      await roots.remove(root);
-      transfers.dropRoot(root);
-      endWatchesOf(root);
-      broadcast({ op: "roots" });
-      return {};
-    },
-  };
+  const PERFORM = createReadOps({ roots, spaces, ops, platform, rootOf, transfers, endWatchesOf, broadcast });
 
   // `through` is main's fs limiter for a local op; a machine op passes its own, since it runs inside
   // its link's limiter and a hung remote read must not hold a local list behind it (MS9).
@@ -242,6 +224,18 @@ export function createFsSessions({
   // Out of scope reads as an unknown root, so a frame cannot learn which ids the other scope holds.
   const inScope = (session, rootId) => (remote?.machineOf(rootId) ?? null) === session.scope;
 
+  // HL14 HL15: the page is checked under the op deadline, asked about outside it (a box outlives
+  // opTimeoutMs, as allowEdits' does), and checked again after the yes before main opens it.
+  async function openInBrowser(session, request) {
+    const asked = await enqueue(session, () => actions.browserPage(request));
+    if (!asked.ok) return asked;
+    const answer = await inOneBox(() => confirmBrowser({ name: asked.name })).catch((error) => ({ failed: error }));
+    if (answer.failed) return refusalOf(answer.failed);
+    if (answer.refused) return { error: "Interrupted" };
+    if (answer.answer !== true) return refusalOf(refusedFor("declined"));
+    return enqueue(session, () => actions.openInBrowser(request, asked.real));
+  }
+
   async function download(session, request) {
     try {
       return await downloads.copy(session, await actions.sourceOf(request));
@@ -253,15 +247,13 @@ export function createFsSessions({
   /** One op for a session; resolves to the wire answer, rejects with GateRefusal (403, 429). */
   async function call(id, frameKey, request) {
     const session = sessionOf(id, frameKey);
-    if (request.op === "windowFocus") return { ok: true, ...windowFocus() };
+    if (request.op === "menu") return menu ? menu({ items: request.items, held: request.held }) : { error: "Unsupported" };
     if (typeof request.root === "string" && !inScope(session, request.root)) return { error: "NotFound" };
-    if (Object.hasOwn(modes, request.op)) return modes[request.op](session, request);
+    if (Object.hasOwn(modes, request.op) && !remote?.ownsModeOp?.(request)) return modes[request.op](session, request);
     const routed = remote ? await remote.route(session, request) : null;
-    if (routed) {
-      // A machine root's removal ends its clip and its drags as a local one's does (MW21, MW69).
-      if (request.op === "removeRoot" && routed.ok) transfers.dropRoot(request.root);
-      return routed;
-    }
+    // A machine root's removal ends its clip and its drags as a local one's does (MW21, MW69).
+    if (routed?.ok && request.op === "removeRoot") transfers.dropRoot(request.root);
+    if (routed) return routed;
     if (request.op === "chooseRoot") return choose();
     if (request.op === "allowEdits") return allowEdits(request.root);
     if (request.op === "makeReadOnly") return makeReadOnly(session, request.root);
@@ -271,10 +263,13 @@ export function createFsSessions({
     if (request.op === "move") return folders.move(session, request);
     if (request.op === "rename") return folders.rename(session, request);
     if (request.op === "delete") return folders.delete(session, request);
-    if (TRANSFER_OPS.has(request.op)) return transfers[request.op](session, request);
+    if (["clip", "paste", "duplicate", "dragBegin", "dragRevoke", "dropTransfer"].includes(request.op)) return transfers[request.op](session, request);
     if (request.op === "downloadCopy") return download(session, request);
+    if (request.op === "openInBrowser") return openInBrowser(session, request);
     // Outside the session queue: git has its own deadline and per-root queue (WB32).
     if (GIT_OPS.has(request.op)) return gitOps ? gitOps.call(request) : { error: "Unsupported" };
+    if (TASK_OPS.has(request.op)) return taskOps ? taskOps.call(request) : { error: "Unsupported" };
+    if (SERVE_OPS.has(request.op)) return serveOps ? serveOps.call(request) : { error: "Unsupported" };
     if (ACTION_OPS.has(request.op)) return enqueue(session, () => actions[request.op](request));
     if (CONNECTOR_ONLY.has(request.op) || !Object.hasOwn(PERFORM, request.op)) return { error: "Unsupported" };
     return enqueue(session, () => PERFORM[request.op](session, request));

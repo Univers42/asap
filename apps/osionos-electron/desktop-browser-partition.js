@@ -3,7 +3,8 @@
 // before its first request. electron's session module is passed in; this file never loads electron.
 
 const { applyProxyBypass } = require("./desktop-proxy");
-const { PREVIEW_SCHEME, sameToken } = require("./desktop-browser-preview");
+const { PREVIEW_SCHEME, FONT_SCHEME, sameToken, fontUrlOf, previewUrlOf } = require("./desktop-browser-preview");
+const { noteMainFrameRequest, isRetryable } = require("./desktop-browser-retry");
 
 const PARTITION = "persist:osionos-browser";
 const NETWORK_SCHEMES = new Set(["http:", "https:", "ws:", "wss:"]);
@@ -40,6 +41,10 @@ function askerUrls(details) {
 // A refused main frame takes the page with it, so the last page's title no longer names the tab.
 const PRIVATE_ADDRESS = { problem: { kind: "blocked", detail: "private-address" }, title: "" };
 const NAME_NOT_RESOLVED = { problem: { kind: "failed", detail: "ERR_NAME_NOT_RESOLVED" }, title: "" };
+// WR-10: with the network down every name fails here, before Chromium asks, so this is the failure a
+// lost connection really gives a web tab. The cancelled load commits nothing, so a reload would show
+// the page before it: `asked` keeps the address, and asking again goes through this same filter.
+const unresolved = (details) => ({ ...NAME_NOT_RESOLVED, asked: String(details.url), problem: { ...NAME_NOT_RESOLVED.problem, code: -105, retryable: isRetryable(details.webContents, -105) } });
 
 // BM1, judged by the one own-network predicate (desktop-browser-network.js). Caveat: the name is
 // resolved here and Chromium resolves it again to connect; an answer that changes in between (DNS
@@ -56,7 +61,7 @@ function privateRequestFilter(network, onReport) {
       if (network.isOwnNetwork(host)) return false;
       const kind = await network.targetKind(host);
       if (kind === "public") return false;
-      onReport(details.webContents, kind === "private" ? PRIVATE_ADDRESS : NAME_NOT_RESOLVED);
+      onReport(details.webContents, kind === "private" ? PRIVATE_ADDRESS : unresolved(details));
       return true;
     }
     return !fromOwnNetwork(details) && network.isPrivateTarget(host);
@@ -86,6 +91,20 @@ function previewRequestCancels(details, preview) {
   return !sameToken(askerUrls(details)[1], details.url);
 }
 
+// asap #245 FR4/FR5: asap-preview is not CORS-enabled (HL1), so a page's font load is redirected to
+// asap-font, the one scheme that is; any other load of asap-font (xhr, a CSS or JSON module, a frame)
+// is cancelled, so script reads none of its bytes (measured, Electron 44.8.0). The handler sees no
+// Sec-Fetch-Dest, so Chromium's resourceType here is the only signal that tells the two apart.
+function previewAnswer(details, preview) {
+  const url = String(details.url);
+  if (url.startsWith(`${FONT_SCHEME}:`)) {
+    const isPagesFont = Boolean(preview) && details.resourceType === "font" && sameToken(askerUrls(details)[1], previewUrlOf(url));
+    return { cancel: !isPagesFont };
+  }
+  if (previewRequestCancels(details, preview)) return { cancel: true };
+  return details.resourceType === "font" ? { redirectURL: fontUrlOf(url) } : { cancel: false };
+}
+
 function refuseEverything(ses, onReport) {
   ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   ses.setPermissionCheckHandler(() => false);
@@ -97,24 +116,30 @@ function refuseEverything(ses, onReport) {
   });
 }
 
-/** The hardened partition, once its proxy rule is in place. Rejects when the proxy step fails. */
-async function openPartition({ session, network, onReport, preview = null }) {
-  const ses = session.fromPartition(PARTITION);
+/** The hardened partition, once its proxy rule is in place. Rejects when the proxy step fails.
+ *  `name` and `filters` are an app's (ruling apps-os AO32): its own partition, and its own
+ *  { cancels(details): Promise<boolean>, withholds(details): boolean } in place of the web tab's
+ *  own-network pair. Everything else is the same hardening, and an app gets no preview. */
+async function openPartition({ session, network, onReport, preview = null, name = PARTITION, filters = null }) {
+  const ses = session.fromPartition(name);
   refuseEverything(ses, onReport);
   // LP7: the scheme answers in this partition alone; a retry after a failed proxy step reuses it.
   if (preview && !ses.protocol.isProtocolHandled(PREVIEW_SCHEME)) ses.protocol.handle(PREVIEW_SCHEME, preview.serve);
-  const cancels = privateRequestFilter(network, onReport);
+  if (preview && !ses.protocol.isProtocolHandled(FONT_SCHEME)) ses.protocol.handle(FONT_SCHEME, preview.serveFont);
+  const cancels = filters ? filters.cancels : privateRequestFilter(network, onReport);
   // An unexpected throw cancels: both filters fail closed.
   ses.webRequest.onBeforeRequest((details, callback) => {
-    if (String(details.url).startsWith(`${PREVIEW_SCHEME}:`)) {
-      let cancel = true;
-      try { cancel = previewRequestCancels(details, preview); } catch { /* fail closed */ }
-      callback({ cancel });
+    noteMainFrameRequest(details);
+    const url = String(details.url);
+    if (url.startsWith(`${PREVIEW_SCHEME}:`) || url.startsWith(`${FONT_SCHEME}:`)) {
+      let decision = { cancel: true };
+      try { decision = previewAnswer(details, preview); } catch { /* fail closed */ }
+      callback(decision);
       return;
     }
     cancels(details).then((cancel) => callback({ cancel }), () => callback({ cancel: true }));
   });
-  const withholds = privateResponseFilter(network, onReport);
+  const withholds = filters ? filters.withholds : privateResponseFilter(network, onReport);
   ses.webRequest.onHeadersReceived((details, callback) => {
     let cancel = true;
     try { cancel = withholds(details); } catch { /* fail closed: cancel stays true */ }
@@ -124,4 +149,4 @@ async function openPartition({ session, network, onReport, preview = null }) {
   return ses;
 }
 
-module.exports = { openPartition, PARTITION };
+module.exports = { openPartition, PARTITION, networkHostOf, askerUrls, PRIVATE_ADDRESS, NAME_NOT_RESOLVED };

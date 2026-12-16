@@ -2,13 +2,12 @@
 // when main hands the handler a files API (LF5), its pages carry an enforced CSP with no network
 // source (LF6), only its exact index page may be framed, and only by the app (LF2), and main, not
 // the page, names the frame behind every api/fs request (LF4, files-origin spike RESULT (a)).
-// `windowFocus` tracks the app window's focus state and last focus timestamp (FP19).
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { resolveAppRequest, filesCsp, createAppHandler } = require("../desktop-app-protocol");
-const { isAllowedSubframeUrl, rendererCsp } = require("../desktop-guards");
-const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders, askOver, editsBox, machineEditsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox, machineDeleteBox, folderPicker, createWindowFocus, startFilesHost } = require("../desktop-files-host");
+const { isAllowedSubframeUrl, rendererCsp, isFilesPage, DROP_PAGE } = require("../desktop-guards");
+const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders, askOver, editsBox, machineEditsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox, machineDeleteBox, folderPicker } = require("../desktop-files-host");
 
 const rendererDir = "/opt/osionos/renderer";
 const present = new Set(["index.html", "editor/index.html", "editor/assets/main.js", "terminal/index.html"].map((f) => path.join(rendererDir, f)));
@@ -287,36 +286,36 @@ describe("the boxes of a folder opened as a workspace are main's own (ADR 0100 L
   });
 });
 
-describe("windowFocus tracks the app window for app://files (FP19)", () => {
-  it("reads isFocused() and ms since the last focus event, and fails closed without a window", async (t) => {
-    const { EventEmitter } = require("node:events");
-    const fs = require("node:fs");
-    const os = require("node:os");
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "files-host-focus-"));
-    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+// The drop overlay (tree-row-to-page-body ruling, TD-13): the app lays this static files-origin page
+// over a page body while a tree row is dragged, so the browser has a drop target in the tree's own
+// process. It may be framed; it is not a files page, so main never names a frame key for it.
+describe("the drop overlay page is framed and holds no fs key (TD-13)", () => {
+  it("is exactly app://files/drop.html, allowed as a subframe only when the files host is on", () => {
+    assert.equal(DROP_PAGE, "app://files/drop.html");
+    assert.equal(isAllowedSubframeUrl(DROP_PAGE, { filesFrame: true }), true);
+    assert.equal(isAllowedSubframeUrl(DROP_PAGE), false);
+  });
+  for (const url of ["app://files/drop.html?machine=11111111-1111-4111-8111-111111111111", "app://files/drop.html?x=1", "app://files/drop.html#x", "app://files/Drop.html", "app://files/drop.js", "app://files/./drop.html", "app://files/drop.html/", "app://osionos/drop.html", "app://terminal/drop.html"]) {
+    it(`refuses ${url}`, () => assert.equal(isAllowedSubframeUrl(url, { filesFrame: true }), false));
+  }
+  it("is not a files page, so a frame showing it gets no key and can run no api/fs op", () => {
+    assert.equal(isFilesPage(DROP_PAGE), false);
     const mainFrame = { name: "top" };
-    let focused = false;
-    let clock = 1000;
-    let win = Object.assign(new EventEmitter(), { isDestroyed: () => false, isFocused: () => focused, webContents: { mainFrame } });
-    const frame = { origin: "app://files", url: "app://files/index.html", parent: mainFrame };
-    const started = await startFilesHost({
-      nativeDir: path.join(__dirname, "..", "native"), userDataDir: dir, home: dir, appPaths: [], asapDir: path.join(dir, "ASAP"),
-      workspaceDirs: () => [], session: { webRequest: { onBeforeSendHeaders: () => {} } }, webFrameMain: { fromId: () => frame },
-      dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) }, window: () => win, now: () => clock, log: () => {},
-    });
-    t.after(() => started.stop());
-    const call = async (body) => (await started.handle(new Request("app://files/api/fs", { method: "POST", headers: { "content-type": "application/json", [FRAME_HEADER]: "7:3" }, body: JSON.stringify(body) }))).json();
-    const { session } = await call({ op: "hello" });
-    assert.deepEqual(await call({ op: "windowFocus", session }), { ok: true, focused: false, sinceFocusMs: null });
-    focused = true;
-    win.emit("focus");
-    clock = 1250;
-    assert.deepEqual(await call({ op: "windowFocus", session }), { ok: true, focused: true, sinceFocusMs: 250 });
-    focused = false;
-    clock = 1500;
-    assert.deepEqual(await call({ op: "windowFocus", session }), { ok: true, focused: false, sinceFocusMs: 500 });
-    win = null;
-    assert.deepEqual(createWindowFocus(() => null, () => clock).read(), { focused: false, sinceFocusMs: null });
-    assert.equal((await started.handle(new Request("app://files/api/fs", { method: "POST", headers: { "content-type": "application/json", [FRAME_HEADER]: "7:3" }, body: JSON.stringify({ op: "windowFocus", session }) }))).status, 403);
+    const overlay = { processId: 4, routingId: 20, origin: "app://files", url: DROP_PAGE, parent: mainFrame };
+    const tree = { ...overlay, routingId: 9, url: "app://files/index.html" };
+    const fromId = (p, r) => (r === 20 ? overlay : r === 9 ? tree : null);
+    assert.equal(filesFrameKey("4:9", { fromId, mainFrame }), "4:9");
+    assert.equal(filesFrameKey("4:20", { fromId, mainFrame }), null);
+  });
+  it("is served as a plain file of the files root, under the files CSP with no inline script (TD-14)", async () => {
+    const dropFile = path.join(rendererDir, "editor/drop.html");
+    const exists = (f) => f === dropFile;
+    assert.deepEqual(resolveAppRequest(DROP_PAGE, { rendererDir, isFile: exists, hasFilesHost: true }), { status: 200, file: dropFile, policy: "files" });
+    assert.equal(resolveAppRequest(DROP_PAGE, { rendererDir, isFile: exists, hasFilesHost: false }).status, 404);
+    const handler = createAppHandler({ net: { fetch: async () => new Response("<html>") }, rendererDir, baasTarget: "http://127.0.0.1:1", rendererPolicy: "", rendererCspHeader: "content-security-policy-report-only", filesApi: async () => assert.fail("the overlay page is not an api call") });
+    const res = await handler(new Request(DROP_PAGE));
+    assert.equal(res.headers.get("content-security-policy"), filesCsp());
+    const scriptSrc = filesCsp().split("; ").find((directive) => directive.startsWith("script-src "));
+    assert.equal(scriptSrc.includes("'unsafe-inline'"), false, scriptSrc);
   });
 });

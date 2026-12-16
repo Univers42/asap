@@ -55,6 +55,11 @@ test("MW9: a permission above 0o777, negative or fractional is refused by the en
   assert.deepEqual([set.readUInt32BE(9 + 5), set.readUInt32BE(9 + 9), set.length], [0x4, 0o755, 9 + 5 + 8]);
   const mkdir = encodeRequest("mkdir", 1, { path: "/d", permissions: 0o755 });
   assert.deepEqual([mkdir[4], mkdir.readUInt32BE(9 + 6), mkdir.readUInt32BE(9 + 10)], [14, 0x4, 0o755]);
+  // R262: only Make private… keeps setgid and sticky, never past 0o7777, and never on a mkdir.
+  const kept = encodeRequest("fsetstat", 1, { handle, permissions: 0o2755, keepSpecial: true });
+  assert.equal(kept.readUInt32BE(9 + 9), 0o2755);
+  for (const permissions of [0o10000, -1, 1.5]) assert.throws(() => encodeRequest("fsetstat", 1, { handle, permissions, keepSpecial: true }), TypeError);
+  assert.throws(() => encodeRequest("mkdir", 1, { path: "/d", permissions: 0o2755, keepSpecial: true }), TypeError);
 });
 test("the write ops and the four extensions lay out the bodies OpenSSH reads", async () => {
   const { encodeRequest, Reader } = await load("sftpWire.mjs");

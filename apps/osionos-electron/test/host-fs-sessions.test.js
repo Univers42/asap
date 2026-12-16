@@ -2,7 +2,6 @@
 // (LF4), a bounded number of files frames hold them (ruling 2026-12-13 disk file tabs), roots reach
 // the page by label only (LF25), the picker is focus-bound and rate-capped across frames (LF11), a
 // removed root stops answering everywhere (LF17), and every queue is capped (LF19, LF21).
-// `windowFocus` answers from main's injected focus state without queueing (FP19).
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
@@ -225,24 +224,17 @@ describe("hostFsSessions (ADR 0098)", { skip: process.platform === "win32" && "W
     assert.equal(sessions.size(), 0);
   });
 
-  it("FP19 answers windowFocus from the injected dep, fails closed by default, never queues, and serves machine sessions", async () => {
-    const id = sessions.hello("1:1");
-    assert.deepEqual(await sessions.call(id, "1:1", { op: "windowFocus" }), { ok: true, focused: false, sinceFocusMs: null });
-    await assert.rejects(sessions.call("f".repeat(32), "1:1", { op: "windowFocus" }), { status: 403 });
-    await assert.rejects(sessions.call(id, "1:2", { op: "windowFocus" }), { status: 403 });
-
+  it("pops main's menu for its own frame's session only, outside the queue, and answers the chosen id", async () => {
+    const asked = [];
     const gate = deferred();
-    let focusState = { focused: true, sinceFocusMs: 42 };
-    let routed = 0;
-    const machines = () => ({ scope: (m) => m === "m1", machineOf: () => null, open: () => {}, close: () => {}, route: async (session) => (session.scope ? (routed += 1, { error: "Unsupported" }) : null) });
-    const custom = open({ ops: { stat: () => gate.promise }, windowFocus: () => focusState, machines });
-    const localId = custom.hello("1:1");
-    const machineId = custom.hello("1:2", "m1");
-    const queued = Array.from({ length: 8 }, () => custom.call(localId, "1:1", { op: "stat", root: ID_A, rel: "" }));
-    assert.deepEqual(await custom.call(localId, "1:1", { op: "windowFocus" }), { ok: true, focused: true, sinceFocusMs: 42 });
-    focusState = { focused: false, sinceFocusMs: 120 };
-    assert.deepEqual(await custom.call(machineId, "1:2", { op: "windowFocus" }), { ok: true, focused: false, sinceFocusMs: 120 });
-    assert.equal(routed, 0);
+    const custom = open({ ops: { stat: () => gate.promise }, menu: async (fields) => { asked.push(fields); return { ok: true, chosen: "rename" }; } });
+    const id = custom.hello("1:1");
+    const fields = { items: [{ id: "rename", disabled: false }], held: null };
+    await assert.rejects(custom.call(id, "1:2", { op: "menu", ...fields }), { status: 403 });
+    const queued = Array.from({ length: 8 }, () => custom.call(id, "1:1", { op: "stat", root: ID_A, rel: "" }));
+    assert.deepEqual(await custom.call(id, "1:1", { op: "menu", ...fields }), { ok: true, chosen: "rename" });
+    assert.deepEqual(asked, [fields]);
+    assert.deepEqual(await sessions.call(sessions.hello("1:3"), "1:3", { op: "menu", ...fields }), { error: "Unsupported" });
     gate.resolve({ kind: "file", size: 1, mtimeMs: 0 });
     await Promise.all(queued);
   });

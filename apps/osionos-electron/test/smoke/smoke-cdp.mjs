@@ -1,6 +1,7 @@
 // CDP plumbing shared by the desktop smokes: find the app's page, talk to it, read what it
 // logged, and sum PSS per process.
 // Caveat: PSS is sampled once per call; a spike between samples is not seen.
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -48,7 +49,27 @@ export function cdp(wsUrl) {
   return { ready, send, events, documentsInFlight: () => documentsInFlight(requests), close: () => ws.close() };
 }
 
+// macOS has no PSS: each process of the test copy SMOKE_MAC_APP names (its .app path) is read with
+// footprint's phys_footprint, the number Activity Monitor shows (mac-files-memory.sh, WB66).
+// Caveat: phys_footprint counts a process's dirty and compressed pages, shared ones included, so a
+// Mac total reads above Linux PSS; compare Mac deltas with Mac deltas, never with a Linux number.
+// A child the copy starts from outside its bundle (none as of 0.6.19) goes uncounted.
+function footprintByProcess(app) {
+  const by = {};
+  const list = execFileSync("ps", ["-A", "-o", "pid=,command="], { encoding: "utf8" }).split("\n");
+  for (const line of list) {
+    const [, pid, command] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
+    if (!pid || !command.includes(app)) continue;
+    let kib = 0;
+    try { kib = Number(/phys_footprint:\s+(\d+) B/.exec(execFileSync("footprint", ["-f", "bytes", "--noCategories", "-p", pid], { encoding: "utf8" }))?.[1] || 0) / 1024; } catch { /* process gone */ }
+    const name = `electron:${/--type=(\S+)/.exec(command)?.[1] ?? "main"}`;
+    by[name] ??= { n: 0, pss: 0 }; by[name].n++; by[name].pss += kib;
+  }
+  return by;
+}
+
 export function pssByProcess() {
+  if (process.platform === "darwin") return footprintByProcess(process.env.SMOKE_MAC_APP || "/.asap-test/new/");
   const by = {};
   for (const pid of readdirSync("/proc").filter((d) => /^\d+$/.test(d))) {
     try {

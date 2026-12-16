@@ -6,6 +6,7 @@
 const { isBrowsableUrl } = require("./desktop-browser-url");
 const { sameToken } = require("./desktop-browser-preview");
 const { historyUrl } = require("./desktop-browsing-history");
+const { isRetryable } = require("./desktop-browser-retry");
 
 // about:srcdoc and data: frames have no origin of their own to reach the owner's network with,
 // and BM1 still filters each request such a frame makes.
@@ -73,12 +74,13 @@ function startedFrom(event, chainUrl) {
   }
 }
 
-function guardNavigation(wc, { chainUrl, advanceChain, isOwnNetwork, load, report }) {
+// mayMove(from, to) is an app's own rule for a move (desktop-app-network.js); the web tab's is BM2.
+function guardNavigation(wc, { chainUrl, advanceChain, isOwnNetwork, load, report, mayMove = (from, to) => moveAllowed(from, to, isOwnNetwork) }) {
   const judge = (event, from) => {
     const committed = wc.getURL();
     const allowed = event.isMainFrame === false
       ? frameAllowed(event, committed)
-      : moveAllowed(from, event.url, isOwnNetwork) || sameToken(committed, event.url);
+      : mayMove(from, event.url) || sameToken(committed, event.url);
     if (allowed) return true;
     event.preventDefault();
     if (event.isMainFrame !== false) report({ title: "", problem: refusal(event.url) });
@@ -92,7 +94,7 @@ function guardNavigation(wc, { chainUrl, advanceChain, isOwnNetwork, load, repor
   // Caveat: a page that strips its referrer (rel=noreferrer) reads as public, so a LAN page's own
   // noreferrer link to its LAN is refused; the owner can still type the address.
   wc.setWindowOpenHandler(({ url, referrer }) => {
-    if (moveAllowed((referrer && referrer.url) || "", url, isOwnNetwork)) load(url);
+    if (mayMove((referrer && referrer.url) || "", url)) load(url);
     return { action: "deny" };
   });
   wc.on("will-navigate", judgeStarted);
@@ -106,13 +108,20 @@ function guardNavigation(wc, { chainUrl, advanceChain, isOwnNetwork, load, repor
   });
 }
 
-function guardKeyboard(wc, { isShown, mainContents, onChord, platform }) {
+function guardKeyboard(wc, { isShown, mainContents, onChord, platform, later = setImmediate }) {
   const focusMain = () => {
     const main = mainContents();
     if (main && !main.isDestroyed()) main.focus();
   };
-  // WHY (spike U1c): a hidden view whose page calls focus() takes the keyboard anyway.
-  wc.on("focus", () => { if (!isShown()) focusMain(); });
+  // WHY (spike U1c): a hidden view whose page calls focus() takes the keyboard anyway. So does
+  // every load of an attached view, and there the keyboard given back inside the event returns to
+  // the view at once (Electron 44.8.0, test/smoke/app-quiet-smoke.cjs): it is given back again one
+  // turn later, unless the owner showed the view meanwhile.
+  wc.on("focus", () => {
+    if (isShown()) return;
+    focusMain();
+    later(() => { if (!isShown() && !wc.isDestroyed() && wc.isFocused()) focusMain(); });
+  });
   wc.on("before-input-event", (event, input) => {
     const chord = chordOf(input, platform);
     if (!chord) return;
@@ -148,7 +157,8 @@ function trackState(wc, { report, onCrash, history = null }) {
   wc.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
     if (!isMainFrame || code === ABORTED || code === BLOCKED_BY_CLIENT) return;
     // The page the tab showed before is gone, so its title must not label the failure.
-    report({ title: "", problem: { kind: isCertificateError(code) ? "certificate" : "failed", detail: String(description) } });
+    const detail = String(description);
+    report({ title: "", problem: isCertificateError(code) ? { kind: "certificate", detail } : { kind: "failed", detail, code, retryable: isRetryable(wc, code) } });
   });
   wc.on("render-process-gone", (_event, details) => {
     report({ problem: { kind: "crashed", detail: String(details && details.reason) } });
@@ -166,6 +176,18 @@ function refusePrompts(wc) {
   wc.on("will-prevent-unload", (event) => event.preventDefault());
 }
 
+// AO12: a dialog asked by a view the owner is not looking at is answered "no" and never drawn; a
+// shown view's dialog stays Electron's own.
+// Caveat: Electron routes a page's dialog through its private "-run-dialog" event (44.8.0). Where a
+// later Electron has no such listener, or more than one, this guard does nothing and a hidden
+// page's dialog draws again: rerun test/smoke/app-quiet-smoke.cjs when Electron moves.
+function silenceHiddenDialogs(wc, isShown) {
+  const drawn = wc.listeners("-run-dialog");
+  if (drawn.length !== 1) return;
+  wc.removeAllListeners("-run-dialog");
+  wc.on("-run-dialog", (info, answer) => (isShown() ? drawn[0].call(wc, info, answer) : answer(false, "")));
+}
+
 /** Every guard on a fresh view's webContents; the hooks are the tab's, so this file holds no state. */
 function guardView(wc, hooks) {
   // BM8: a page learns no LAN address from a WebRTC candidate; only proxied UDP leaves.
@@ -174,6 +196,7 @@ function guardView(wc, hooks) {
   guardKeyboard(wc, hooks);
   trackState(wc, hooks);
   refusePrompts(wc);
+  if (hooks.silentWhenHidden) silenceHiddenDialogs(wc, hooks.isShown);
 }
 
 module.exports = { guardView, moveAllowed, chordOf };

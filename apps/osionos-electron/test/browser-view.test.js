@@ -4,9 +4,10 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { moveAllowed, chordOf } = require("../desktop-browser-view");
+const { guardView, moveAllowed, chordOf } = require("../desktop-browser-view");
+const { RETRYABLE, noteMainFrameRequest } = require("../desktop-browser-retry");
 const { isOwnNetworkHost } = require("../desktop-browser-url");
-const { fakeEvent } = require("./support/fake-browser");
+const { fakeContents, fakeEvent } = require("./support/fake-browser");
 const { guarded } = require("./support/guarded-view");
 
 const navigate = (wc, name, url, isMainFrame = true) => {
@@ -153,6 +154,51 @@ describe("guardView", () => {
     assert.equal(shown.main.focused, false);
   });
 
+  it("gives the keyboard back a second time when a load hands it straight back to the hidden view", () => {
+    const turns = [];
+    let shown = false;
+    const { wc, main } = guarded({ hooks: { isShown: () => shown, later: (run) => turns.push(run) } });
+    const takenBack = () => { main.focused = false; wc.focused = true; };
+    wc.emit("focus");
+    takenBack();
+    turns.shift()();
+    assert.equal(main.focused, true, "the next turn gives it back");
+    wc.emit("focus");
+    main.focused = false;
+    wc.focused = false;
+    turns.shift()();
+    assert.equal(main.focused, false, "a view that no longer holds the keyboard is left alone");
+    wc.emit("focus");
+    takenBack();
+    shown = true;
+    turns.shift()();
+    assert.equal(main.focused, false, "a view the owner showed meanwhile keeps the keyboard");
+  });
+
+  it("answers a hidden view's dialog no without drawing it, where the lane asks for that (AO12)", () => {
+    const drawn = [];
+    const draw = function (info, answer) { drawn.push([this, info, answer]); };
+    const dialogOf = ({ shown, silentWhenHidden, listeners = [draw] }) => {
+      const wc = fakeContents();
+      for (const listener of listeners) wc.on("-run-dialog", listener);
+      guardView(wc, { chainUrl: () => "http://nas.local/", isOwnNetwork: () => false, advanceChain: () => {}, load: () => true, report: () => {}, isShown: () => shown, mainContents: () => null, onChord: () => {}, onCrash: () => {}, platform: "linux", silentWhenHidden });
+      return wc;
+    };
+    const answers = [];
+    const answer = (...said) => answers.push(said);
+    dialogOf({ shown: false, silentWhenHidden: true }).emit("-run-dialog", { dialogType: "confirm" }, answer);
+    assert.deepEqual([answers, drawn.length], [[[false, ""]], 0]);
+    const shown = dialogOf({ shown: true, silentWhenHidden: true });
+    const info = { dialogType: "confirm" };
+    shown.emit("-run-dialog", info, answer);
+    assert.deepEqual(drawn, [[shown, info, answer]], "a shown view's dialog is Electron's own, on its own contents");
+    dialogOf({ shown: false, silentWhenHidden: false }).emit("-run-dialog", info, answer);
+    assert.equal(drawn.length, 2, "the web tab keeps its dialogs (BM7)");
+    const unknown = dialogOf({ shown: false, silentWhenHidden: true, listeners: [draw, draw] });
+    assert.deepEqual(unknown.listeners("-run-dialog"), [draw, draw], "a shape this guard does not know is left as it is");
+    assert.equal(dialogOf({ shown: false, silentWhenHidden: true, listeners: [] }).listenerCount("-run-dialog"), 0);
+  });
+
   it("sends the app's chords to the app and swallows them (BD11)", () => {
     const { wc, main, seen } = guarded();
     const keys = [["KeyL", "address"], ["KeyK", "launcher"], ["KeyW", "close-tab"]];
@@ -186,7 +232,24 @@ describe("guardView", () => {
     wc.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://ads.example/", false);
     assert.equal(seen.patches.some((p) => p.problem), false);
     wc.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://nowhere.example/", true);
-    assert.deepEqual(lastProblem(seen), { kind: "failed", detail: "ERR_NAME_NOT_RESOLVED" });
+    assert.deepEqual(lastProblem(seen), { kind: "failed", detail: "ERR_NAME_NOT_RESOLVED", code: -105, retryable: false });
+  });
+
+  it("says a failed load may be asked again only for a GET that died of the network (WR-10)", () => {
+    const { wc, seen } = guarded();
+    const fail = (method, code) => {
+      noteMainFrameRequest({ resourceType: "mainFrame", webContents: wc, method });
+      wc.emit("did-fail-load", {}, code, `ERR_${code}`, "https://shop.example/pay", true);
+      return lastProblem(seen).retryable;
+    };
+    assert.equal(fail("POST", -101), false, "a POST navigation failing with -101 reports retryable false");
+    for (const code of [-106, -21, -105, -137, -109, -118, -7, -101, -324]) assert.equal(fail("GET", code), true, String(code));
+    for (const code of [-102, -2, -310, -501]) assert.equal(fail("GET", code), false, String(code));
+    // A subframe's request never changes what the top frame is judged by.
+    noteMainFrameRequest({ resourceType: "subFrame", webContents: wc, method: "POST" });
+    wc.emit("did-fail-load", {}, -106, "ERR_INTERNET_DISCONNECTED", "https://shop.example/", true);
+    assert.deepEqual(lastProblem(seen), { kind: "failed", detail: "ERR_INTERNET_DISCONNECTED", code: -106, retryable: true });
+    assert.deepEqual([...RETRYABLE].sort((a, b) => a - b), [-324, -137, -118, -109, -106, -105, -101, -21, -7]);
   });
 
   it("keeps a refused certificate named as one when the load then fails, and drops the last page's title", () => {

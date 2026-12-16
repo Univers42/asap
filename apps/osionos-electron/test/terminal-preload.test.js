@@ -57,4 +57,10 @@ describe("terminal-preload (WB14)", () => {
     await p.exposed.osionosTerminal.readClipboard("ignored");
     assert.deepEqual(p.invoked, [["terminal:clipboard-read"]]);
   });
+  it("popMenu hands main the menu's fields and nothing else", async () => {
+    const p = load("app://terminal");
+    const fields = { items: [], held: null };
+    await p.exposed.osionosTerminal.popMenu(fields, "ignored");
+    assert.deepEqual(p.invoked, [["terminal:menu", fields]]);
+  });
 });

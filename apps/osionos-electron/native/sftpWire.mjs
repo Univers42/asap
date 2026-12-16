@@ -36,9 +36,9 @@ const frame = (type, parts) => {
 
 const NO_ATTRS = u32(0);
 // MW9: setuid, setgid and sticky survive a save on OpenSSH (F5), so a mode is masked by the caller
-// and refused here if it was not.
-const permissions = (mode) => {
-  if (!Number.isInteger(mode) || mode < 0 || mode > 0o777) throw new TypeError(`permissions ${String(mode)}`);
+// and refused here if it was not. Only Make private… keeps them (`keepSpecial`, ruling R262 on asap #262).
+const permissions = (mode, highest = 0o777) => {
+  if (!Number.isInteger(mode) || mode < 0 || mode > highest) throw new TypeError(`permissions ${String(mode)}`);
   return [u32(ATTR.permissions), u32(mode)];
 };
 const openFlags = (mode = "read") => {
@@ -58,7 +58,7 @@ const BODIES = Object.freeze({
   write: [REQUEST.write, ({ handle, offset, data }) => [str(handle), u64(offset), str(data)]],
   lstat: [REQUEST.lstat, ({ path }) => [str(path)]],
   fstat: [REQUEST.fstat, ({ handle }) => [str(handle)]],
-  fsetstat: [REQUEST.fsetstat, ({ handle, permissions: mode }) => [str(handle), ...permissions(mode)]],
+  fsetstat: [REQUEST.fsetstat, ({ handle, permissions: mode, keepSpecial }) => [str(handle), ...permissions(mode, keepSpecial === true ? 0o7777 : 0o777)]],
   opendir: [REQUEST.opendir, ({ path }) => [str(path)]],
   readdir: [REQUEST.readdir, ({ handle }) => [str(handle)]],
   remove: [REQUEST.remove, ({ path }) => [str(path)]],
