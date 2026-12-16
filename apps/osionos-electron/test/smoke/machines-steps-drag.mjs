@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { until } from "./machines-page.mjs";
 import { treeRow } from "./machines-frames.mjs";
 import { YES_SECOND } from "./machines-boxes.mjs";
-import { pointerDrag } from "./machines-tree.mjs";
+import { drawRow, pointerDrag } from "./machines-tree.mjs";
 
 export const MIME = "application/x-asap-drag";
 const NAMES = { cut: "drag-me.txt", copy: "drag-copy.txt" };
@@ -43,6 +43,8 @@ export async function drag(ctx, { from, name, to, onto, alt, whileUp, shot }) {
   box.settle();
   await fr.evaluate(from.frame, RECORDER);
   await fr.evaluate(to.frame, RECORDER);
+  // The trees are virtual lists: a row below the drawn ones is not in the page until the tree scrolls to it.
+  await Promise.all([drawRow(fr, from.frame, treeRow(name)), drawRow(fr, to.frame, treeRow(onto))]);
   const [start, end] = await Promise.all([fr.at(from.frame, from.iframe, `${treeRow(name)}?.querySelector("div")`), fr.at(to.frame, to.iframe, `${treeRow(onto)}?.querySelector("div")`)]);
   if (!start || !end) return { rows: false };
   const retarget = () => fr.at(to.frame, to.iframe, `${treeRow(onto)}?.querySelector("div")`).catch(() => null);
