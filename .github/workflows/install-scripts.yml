@@ -1,0 +1,83 @@
+# The one-line installers (install.sh, install.ps1) run for real on each system they target,
+# against the newest published asap-local release. WHY a workflow: the Windows half can only be
+# proven on Windows, and each leg starts from a machine that never had the app.
+# Not covered: launching the app (the desktop tour does that), Intel Macs and non-apt Linux
+# hosts (the AppImage path runs on Ubuntu instead).
+name: install scripts
+
+on:
+  push:
+    branches: [develop, main]
+    paths:
+      - ".github/workflows/install-scripts.yml"
+      - "install.sh"
+      - "install.ps1"
+  pull_request:
+    paths:
+      - ".github/workflows/install-scripts.yml"
+      - "install.sh"
+      - "install.ps1"
+  workflow_dispatch:
+
+concurrency:
+  group: install-scripts-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Lint install.sh as the dash it runs under
+        if: runner.os == 'Linux'
+        run: shellcheck install.sh && dash -n install.sh
+
+      - name: Linux, the .deb
+        if: runner.os == 'Linux'
+        run: |
+          # WHY: a runner image's package lists are stale, and apt then 404s on a dependency.
+          sudo apt-get update -qq
+          sh install.sh
+          dpkg -s osionos-desktop | grep -E '^(Status: install ok installed|Version: )'
+          command -v osionos
+
+      - name: Linux, the AppImage
+        if: runner.os == 'Linux'
+        run: |
+          ASAP_FORMAT=appimage sh install.sh
+          test -x "$HOME/.local/bin/osionos"
+
+      - name: A release that does not exist installs nothing
+        if: runner.os == 'Linux'
+        run: |
+          if ASAP_VERSION=0.0.1 ASAP_FORMAT=appimage XDG_BIN_HOME="$RUNNER_TEMP/none" sh install.sh; then exit 1; fi
+          test ! -e "$RUNNER_TEMP/none"
+
+      - name: macOS
+        if: runner.os == 'macOS'
+        run: |
+          sh install.sh
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' /Applications/osionos.app/Contents/Info.plist
+          codesign --verify --deep --strict /Applications/osionos.app
+
+      # WHY powershell and not pwsh: Windows ships 5.1, and that is what `irm | iex` runs in.
+      - name: Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -like 'osionos*' }
+          $entry | Format-List DisplayName, DisplayVersion, InstallLocation
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\osionos\osionos.exe")) { throw 'osionos.exe is not in the per-user Programs folder' }
