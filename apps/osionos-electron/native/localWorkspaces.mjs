@@ -21,8 +21,11 @@ const overlaps = (a, b) => within(a, b) || within(b, a);
 const isGone = (w) => w.external === true && (() => { try { return realpathSync.native(w.dir) !== w.dir; } catch { return true; } })();
 
 // confirmTrashFolder({name, count}) => Promise<boolean>: the owner's yes before a page's folder of
-// pages goes to the Trash with it in an attached folder (ADR 0100 LF44).
-export function openRegistry({ configPath, base, ownerId, codec, trash, confirmTrashFolder = async () => false }) {
+// pages goes to the Trash with it in an attached folder (ADR 0100 LF44). `firstBase` is where the
+// workspace made on a first start goes: on macOS the app passes ~/ASAP, because reading or writing
+// ~/Documents raises the system's privacy prompt before the owner did anything, and main blocked
+// on it ("router is not answering", asap #254). A workspace the owner creates still goes to `base`.
+export function openRegistry({ configPath, base, firstBase = base, ownerId, codec, trash, confirmTrashFolder = async () => false }) {
   let config;
   try { config = JSON.parse(readFileSync(configPath, "utf8")); } catch (e) {
     if (e.code !== "ENOENT") throw e;
@@ -63,10 +66,10 @@ export function openRegistry({ configPath, base, ownerId, codec, trash, confirmT
     ownerName: config.ownerName,
     list: () => config.workspaces.map(asWorkspace),
 
-    create({ name, slug } = {}) {
+    create({ name, slug } = {}, under = base) {
       const label = String(name ?? "").trim() || "My workspace";
-      mkdirSync(base, { recursive: true });
-      const dir = join(base, uniqueName(portableName(label), "", readdirSync(base)));
+      mkdirSync(under, { recursive: true });
+      const dir = join(under, uniqueName(portableName(label), "", readdirSync(under)));
       mkdirSync(dir, { recursive: true });
       const w = { id: randomUUID(), name: label, slug: slug || portableName(label).toLowerCase().replace(/\s+/g, "-"), dir, createdAt: new Date().toISOString() };
       config.workspaces.push(w);
@@ -128,6 +131,6 @@ export function openRegistry({ configPath, base, ownerId, codec, trash, confirmT
       return () => { for (const w of watchers.values()) w.close(); watchers.clear(); onPagesChanged = null; };
     },
   };
-  if (config.workspaces.length === 0) registry.create({ name: "My workspace" });
+  if (config.workspaces.length === 0) registry.create({ name: "My workspace" }, firstBase);
   return registry;
 }

@@ -105,7 +105,7 @@ function openAfterWindow({ win, openDatabases, onUnlocked = () => {}, appHealth 
 // startPiecesHost({onMessage, onExit}) => {post, kill} forks pieces-host.js; null serves no connected apps.
 // confirmConnect({app, verified}) => Promise<boolean> is the owner's yes to keep an app's key.
 // composio { confirm, openExternal }: the owner's yes to Composio's disclosure, and the browser for its sign-in pages.
-async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, routerBinary = null, router = null, safeStorage = null, confirmAttach = async () => false, confirmProvider = async () => false, startPiecesHost = null, confirmConnect = async () => false, composio = null, confirmSystem = async () => false, confirmTrashFolder = async () => false, folderDialogs = {}, machine = {}, platform = process.platform }) {
+async function startFilesEdition({ nativeDir, userDataDir, documentsDir, firstWorkspaceDir = null, trash, routerBinary = null, router = null, safeStorage = null, confirmAttach = async () => false, confirmProvider = async () => false, startPiecesHost = null, confirmConnect = async () => false, composio = null, confirmSystem = async () => false, confirmTrashFolder = async () => false, folderDialogs = {}, machine = {}, platform = process.platform }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   const codec = await load(path.join(".generated", "omdCodec.mjs"));
   const { openRegistry } = await load("localWorkspaces.mjs");
@@ -114,7 +114,8 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
   const { guardFolders } = await load("folderLock.mjs");
   const { createAiProvider } = await load("aiProvider.mjs");
   const { createDayCounter } = await load("localAiGuess.mjs");
-  const registry = openRegistry({ configPath: path.join(userDataDir, "files-edition", "workspaces.json"), base: path.join(documentsDir, "ASAP"), codec, trash, confirmTrashFolder });
+  const base = path.join(documentsDir, "ASAP");
+  const registry = openRegistry({ configPath: path.join(userDataDir, "files-edition", "workspaces.json"), base, firstBase: firstWorkspaceDir ?? base, codec, trash, confirmTrashFolder });
   const session = createLocalSession({ ownerId: registry.ownerId, ownerName: registry.ownerName, workspaces: registry.list });
   const { databases, serve, systems, machines, inOneBox, reservedPorts, stop, open } = await startRouter({ load, routerBinary, router, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs, machine, platform });
   let opening = null;
