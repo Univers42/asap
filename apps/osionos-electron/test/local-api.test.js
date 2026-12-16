@@ -255,6 +255,73 @@ describe("local graph (the Second Brain's data, read from the workspace folders)
     assert.deepEqual(shape((await call("GET", "/api/graph/pages?scope=all")).body).nodes, [[nodeId(source), "osionos_pages", "Source"]]);
   });
 
+  it("draws a page's relation and tag properties as the bridge does (EB5)", async () => {
+    const { call, signIn, registry } = rig({ graph: true });
+    await signIn();
+    const workspaceId = registry.list()[0]._id;
+    const make = async (body) => (await call("POST", "/api/pages", { workspaceId, ...body })).body;
+    const spec = await make({ title: "Spec" });
+    const task = await make({ title: "Task", properties: [
+      { key: "tags", label: "Tags", type: "multi_select", value: ["urgent", "design"] },
+      { key: "blocks", label: "Blocks", type: "relation", value: [spec._id] },
+    ] });
+    const graph = (await call("GET", "/api/graph/pages?scope=all")).body;
+    assert.deepEqual(graph.nodes.filter((n) => n.resource === "tags").map((n) => n.pk).sort(), ["design", "urgent"]);
+    assert.deepEqual(graph.edges.map((e) => [e.from, e.to, e.type]).sort(), [
+      [nodeId(task), "osionos:tags:design", "tagged"], [nodeId(task), "osionos:tags:urgent", "tagged"], [nodeId(task), nodeId(spec), "relation"],
+    ].sort());
+  });
+
+  it("keeps a page's first 256 mentions, and none whose id is not a page id's shape (EB1)", async () => {
+    const { linksOf, MAX_LINKS } = await load("pageSummary.mjs");
+    const flood = Array.from({ length: 400 }, (_, i) => `[[page:p-${i}]]`).join(" ");
+    assert.equal(MAX_LINKS, 256);
+    assert.deepEqual([...linksOf([para("a", flood)])], Array.from({ length: 256 }, (_, i) => `p-${i}`));
+    assert.deepEqual([...linksOf([para("a", flood, { children: [para("b", "[[page:late]]")] })])].includes("late"), false);
+    const huge = "x".repeat(129);
+    assert.deepEqual([...linksOf([para("a", `[[page:${huge}]] [[page:a b]] [[page:../etc]] [[page:${"y".repeat(128)}]] [[page:ok_1-2]]`)])], ["y".repeat(128), "ok_1-2"]);
+  });
+
+  it("answers at most the link bound and says it truncated (EB2)", async () => {
+    const { pageGraph } = await load("pageGraph.mjs");
+    const page = (id) => ({ _id: id, title: id, visibility: "private", updatedAt: "2026-01-01T00:00:00.000Z" });
+    const asked = [];
+    const store = (ids, links) => ({ list: () => ids.map(page), links: (limit) => { asked.push(limit); return links.slice(0, limit); } });
+    const stores = [store(["a", "b"], [{ source: "a", target: "b" }, { source: "b", target: "a" }]), store(["c"], [{ source: "c", target: "a" }, { source: "c", target: "b" }])];
+    const whole = pageGraph(stores, codec.pagesToGraph, 4);
+    assert.equal(whole.truncated, undefined);
+    assert.equal(whole.edges.length, 4);
+    asked.length = 0;
+    const cut = pageGraph(stores, codec.pagesToGraph, 3);
+    assert.equal(cut.truncated, true);
+    assert.deepEqual(cut.edges.map((e) => [e.from, e.to]), [["osionos:osionos_pages:a", "osionos:osionos_pages:b"], ["osionos:osionos_pages:b", "osionos:osionos_pages:a"], ["osionos:osionos_pages:c", "osionos:osionos_pages:a"]]);
+    assert.deepEqual(asked, [4, 2]);
+  });
+
+  it("builds an answer once while no page changes, and holds none once it is left alone (EB3)", async () => {
+    const { graphAnswers } = await load("pageGraph.mjs");
+    const page = (id) => ({ _id: id, title: id, visibility: "private", updatedAt: "2026-01-01T00:00:00.000Z" });
+    let built = 0;
+    const counting = (rows, links) => { built += 1; return codec.pagesToGraph(rows, links); };
+    let listed = [page("a")];
+    const store = { list: () => listed, links: () => [] };
+    const answer = graphAnswers(counting, { keepMs: 40 });
+    const first = answer([store]);
+    assert.equal(JSON.parse(first).nodes.length, 1);
+    assert.equal(answer([store]), first);
+    assert.equal(built, 1);
+    listed = [page("a"), page("b")];
+    assert.equal(JSON.parse(answer([store])).nodes.length, 2);
+    assert.equal(built, 2);
+    const others = [page("c")];
+    const other = { list: () => others, links: () => [] };
+    assert.equal(JSON.parse(answer([store, other])).nodes.length, 3);
+    assert.equal(built, 3);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    answer([store, other]);
+    assert.equal(built, 4);
+  });
+
   it("needs the session, refuses an unknown workspace, and is not served without the graph builder", async () => {
     const { call, signIn } = rig({ graph: true });
     assert.equal((await call("GET", "/api/graph/pages?scope=all")).status, 401);

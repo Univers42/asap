@@ -35,15 +35,23 @@ export function todosOf(blocks, depth = 0, out = []) {
   return out;
 }
 
-// The pages a page mentions inline, as the editor writes a mention (`[[page:<id>]]`), once each.
+// The pages a page mentions inline, as the editor writes a mention (`[[page:<id>]]`), once each
+// and the first MAX_LINKS of them: a synced page must not grow main's memory without bound (EB1).
 // Caveat: only a block's `content` string is read, nested blocks included. A mention kept
-// anywhere else (a table cell, a database property) is not seen, so that link is missing from
-// the graph; nothing is ever reported that the page does not hold.
-const PAGE_MENTION = /\[\[page:([^\]]+)\]\]/g;
+// anywhere else (a table cell, a database property), one past a page's first 256, or one whose id
+// is not 1 to 128 letters, digits, `_` or `-` is not seen, so that link is missing from the graph;
+// nothing is ever reported that the page does not hold.
+const PAGE_MENTION = /\[\[page:([A-Za-z0-9_-]{1,128})\]\]/g;
+export const MAX_LINKS = 256;
 export function linksOf(blocks, depth = 0, out = new Set()) {
   if (depth > MAX_DEPTH) return out;
   for (const b of Array.isArray(blocks) ? blocks : []) {
-    if (typeof b?.content === "string") for (const hit of b.content.matchAll(PAGE_MENTION)) out.add(hit[1]);
+    if (typeof b?.content === "string") {
+      for (const hit of b.content.matchAll(PAGE_MENTION)) {
+        if (out.size >= MAX_LINKS) return out;
+        out.add(hit[1]);
+      }
+    }
     linksOf(b?.children, depth + 1, out);
   }
   return out;

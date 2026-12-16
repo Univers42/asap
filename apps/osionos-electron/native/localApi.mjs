@@ -11,12 +11,14 @@ import { composioRoutes } from "./composio.mjs";
 import { readBounded } from "./boundedRead.mjs";
 import { localAppRoutes } from "./localApps.mjs";
 import { liveViewRoutes } from "./liveViews.mjs";
+import { graphAnswers, pageRow } from "./pageGraph.mjs";
 import seal from "../desktop-seal.js";
 
 const { LOCKED_MESSAGE } = seal;
 
 const MAX_BODY = 32 * 1024 * 1024;
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const jsonText = (text) => new Response(text, { status: 200, headers: { "content-type": "application/json" } });
 
 // Counts bytes as they arrive: a body with no content-length is refused at the limit, never
 // buffered whole first.
@@ -33,7 +35,6 @@ async function bodyOf(request, max = MAX_BODY) {
 // without a server exist here: their pages, to-dos and workspaces, and an empty list of the people
 // they are connected with (one owner, nobody else). Any other answers as the bridge's unknown one.
 const ROW_LIMIT = 200;
-const pageRow = (p) => ({ id: p._id, title: p.title ?? "", icon: p.icon ?? null, cover: p.cover ?? null, surface: p.surface ?? null, visibility: p.visibility, database_id: p.databaseId ?? null, parent_page_id: p.parentPageId ?? null, created_at: p.createdAt ?? null, updated_at: p.updatedAt, archived_at: p.archivedAt ?? null });
 const workspaceRow = (w) => ({ workspace_id: w._id, role: w.role, permissions: w.permissions, id: w._id, name: w.name, slug: w.slug, created_at: w.createdAt, updated_at: w.updatedAt });
 const SELF_SOURCES = {
   "my-pages": { columns: ["id", "title", "icon", "cover", "surface", "visibility", "database_id", "parent_page_id", "created_at", "updated_at", "archived_at"], rows: (r) => r.stores().flatMap((s) => s.list().map(pageRow)) },
@@ -61,12 +62,6 @@ function openTasks(stores, due, now = Date.now()) {
     .map((t) => ({ pageId: t.page_id, blockId: t.block_id, workspaceId: t.workspace_id, content: t.content, checked: t.checked, dueAt: t.due_at }));
 }
 
-// The bridge's page graph (GET /api/graph/pages, osionos scripts/bridge-graph.mjs) over the
-// workspace folders: a node per page, its folder as the parent edge, its inline [[page:]]
-// mentions as links. The rows are the bridge's osionos_pages columns the builder reads.
-const graphRow = (p) => ({ ...pageRow(p), owner_id: p.ownerId, workspace_id: p.workspaceId, properties: p.properties });
-const pageGraph = (stores, pagesToGraph) => pagesToGraph(stores.flatMap((s) => s.list().map(graphRow)), stores.flatMap((s) => s.links()));
-
 // "GET /api/pages/:id" → a regex over "GET /api/pages/<one segment>", one capture per parameter.
 const patternOf = (route) => new RegExp(`^${route.replace(/:[^/]+/g, "([^/]+)")}$`);
 
@@ -85,6 +80,7 @@ const patternOf = (route) => new RegExp(`^${route.replace(/:[^/]+/g, "([^/]+)")}
 export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, integrations = null, composio = null, systems = null, machines = null, pagesToGraph = null, platform = process.platform, viewsFile = null, appsFiles = null, rules = null, whenReady = async () => {} }) {
   const withSystems = Boolean(databases && systems);
   const withMachines = Boolean(withSystems && machines && platform !== "win32");
+  const graphOf = pagesToGraph ? graphAnswers(pagesToGraph) : null;
   function storeOf(workspaceId) {
     const store = registry.store(String(workspaceId ?? ""));
     if (!store) throw new ApiError(404, { error: "workspace_not_found" });
@@ -149,13 +145,13 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
       }
       throw new ApiError(404, { error: "not_found" });
     },
-    ...(pagesToGraph ? {
+    ...(graphOf ? {
       "GET /api/graph/pages": (req, url) => {
         const workspaceId = url.searchParams.get("workspaceId");
-        return json(200, pageGraph(workspaceId ? [storeOf(workspaceId)] : registry.stores(), pagesToGraph));
+        return jsonText(graphOf(workspaceId ? [storeOf(workspaceId)] : registry.stores()));
       },
       // The account's graph. The records of attached databases are not in it yet: it answers the pages.
-      "GET /api/graph/data": () => json(200, pageGraph(registry.stores(), pagesToGraph)),
+      "GET /api/graph/data": () => jsonText(graphOf(registry.stores())),
     } : {}),
     ...sealed,
     ...(appsFiles && rules ? localAppRoutes({ ...appsFiles, readBody: bodyOf, rules }) : {}),
