@@ -59,9 +59,9 @@ const BOARD = `(() => {
     framed: [...document.querySelectorAll("iframe")].filter((frame) => !frame.src.startsWith("app://")).length, gallery: Boolean(document.querySelector('[data-testid="whiteboard-gallery"]')) };
 })()`;
 
-// A stretch of canvas nothing covers. In a narrow pane (475 px beside a split editor, which is
-// what the steps before this one leave) the board's style panel covers the canvas's left half,
-// and a drag begun on it draws nothing.
+// A stretch of canvas nothing covers. The board's bars float over its canvas and move with the
+// pane's width (a 475 px pane beside a split editor, which is what the steps before this one
+// leave, gets the phone layout: a dock at the bottom), and a drag begun on a bar draws nothing.
 const BARE_SPAN = `(() => {
   const host = document.querySelector('[data-testid="whiteboard-inprocess"]');
   const box = host?.shadowRoot?.querySelector("canvas")?.getBoundingClientRect();
