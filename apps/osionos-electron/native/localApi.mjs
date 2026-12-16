@@ -75,9 +75,10 @@ const patternOf = (route) => new RegExp(`^${route.replace(/:[^/]+/g, "([^/]+)")}
 // composio: composio.mjs (the owner's Composio key); absent, /api/integrations/composio* is not served.
 // systems: the store desktop-systems.js makes (Systems & data P1); served only beside databases.
 // pagesToGraph: the bridge's graph builder, bundled with the codec; absent, /api/graph/* is not served.
+// boards: localBoards.mjs (the whiteboard, kept in the workspace folders); absent, /api/whiteboard/* is not served.
 // machines: the machine registry (machineRegistry.mjs); h6Machines needs it and stays off on Windows
 // until a Windows-runner test passes against a loopback sshd (ruling machines-ssh MS27).
-export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, integrations = null, composio = null, systems = null, machines = null, pagesToGraph = null, platform = process.platform, viewsFile = null, appsFiles = null, rules = null, whenReady = async () => {} }) {
+export function createLocalApi({ session, registry, databases = null, serve = null, ai = null, integrations = null, composio = null, systems = null, machines = null, pagesToGraph = null, boards = null, platform = process.platform, viewsFile = null, appsFiles = null, rules = null, whenReady = async () => {} }) {
   const withSystems = Boolean(databases && systems);
   const withMachines = Boolean(withSystems && machines && platform !== "win32");
   const graphOf = pagesToGraph ? graphAnswers(pagesToGraph) : null;
@@ -104,7 +105,13 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
       const result = session.refresh((await bodyOf(req)).refreshToken);
       return result.error ? json(401, { code: result.error }) : json(200, result);
     },
-    "POST /api/auth/bridge/logout": (req) => { session.logout(req.headers.get("authorization")); return new Response(null, { status: 204 }); },
+    // The whiteboard tokens end with the session that minted them (ruling embedded-brain-board EB18).
+    "POST /api/auth/bridge/logout": (req) => {
+      const authorization = req.headers.get("authorization");
+      if (session.verify(authorization)) boards?.clear();
+      session.logout(authorization);
+      return new Response(null, { status: 204 });
+    },
     "POST /api/auth/login": () => json(403, { error: "local_owner_only" }),
     "POST /api/auth/register": () => json(403, { error: "local_owner_only" }),
     "GET /api/capabilities": () => json(200, { capabilities: { recs: false, publish: false, mediaSign: false, h6Attach: Boolean(databases), appApprovals: false, aiLocal: Boolean(ai), ...(integrations ? { integrations: true } : {}), ...(composio ? { composio: true } : {}), ...(withSystems ? { h6Systems: true } : {}), ...(withMachines ? { h6Machines: true } : {}) } }),
@@ -153,6 +160,7 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
       // The account's graph. The records of attached databases are not in it yet: it answers the pages.
       "GET /api/graph/data": () => jsonText(graphOf(registry.stores())),
     } : {}),
+    ...(boards ? { "POST /api/whiteboard/token": () => boards.tokenRoute() } : {}),
     ...sealed,
     ...(appsFiles && rules ? localAppRoutes({ ...appsFiles, readBody: bodyOf, rules }) : {}),
     ...(viewsFile ? liveViewRoutes({ file: viewsFile, readBody: bodyOf }) : {}),
@@ -173,7 +181,12 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
 
   async function localApi(request) {
     const url = new URL(request.url);
-    const found = route(request.method, url.pathname.replace(/\/+$/, "") || "/");
+    const pathname = url.pathname.replace(/\/+$/, "") || "/";
+    // The board routes are a table of their own, under the whiteboard token: the app session
+    // opens none of them, and that token opens nothing above (EB18).
+    const board = boards ? await boards.answer(request, url, pathname) : null;
+    if (board) return board;
+    const found = route(request.method, pathname);
     if (!found) return json(404, { error: "not_served" });
     if (found.needsSession && !session.verify(request.headers.get("authorization"))) return json(401, { error: "unauthorized" });
     try {
@@ -191,6 +204,6 @@ export function createLocalApi({ session, registry, databases = null, serve = nu
   }
   // The app holds the same list (osionos src/shared/api/localFilesRoutes.json). A test holds the
   // difference to the two saved-view routes (liveViews.mjs).
-  localApi.routes = [...Object.keys(open), ...Object.keys(signedIn)];
+  localApi.routes = [...Object.keys(open), ...Object.keys(signedIn), ...(boards?.routes ?? [])];
   return localApi;
 }

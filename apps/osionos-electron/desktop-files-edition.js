@@ -116,6 +116,7 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, firstWo
   const { openRegistry } = await load("localWorkspaces.mjs");
   const { createLocalSession } = await load("localSession.mjs");
   const { createLocalApi } = await load("localApi.mjs");
+  const { createLocalBoards } = await load("localBoards.mjs");
   const { guardFolders } = await load("folderLock.mjs");
   const { createAiProvider } = await load("aiProvider.mjs");
   const { createDayCounter } = await load("localAiGuess.mjs");
@@ -154,7 +155,7 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, firstWo
       }
       return health;
     },
-    localApi: createLocalApi({ session, registry, pagesToGraph: codec.pagesToGraph, databases, serve, ai: { provider, guessCounter: createDayCounter({ file: path.join(userDataDir, "files-edition", "ai-guess-day.json") }) }, integrations, composio: composioApi, systems, machines, platform,
+    localApi: createLocalApi({ session, registry, pagesToGraph: codec.pagesToGraph, boards: createLocalBoards({ registry, contract: codec.boardContract }), databases, serve, ai: { provider, guessCounter: createDayCounter({ file: path.join(userDataDir, "files-edition", "ai-guess-day.json") }) }, integrations, composio: composioApi, systems, machines, platform,
       appsFiles: { file: appsFile, installedFile: path.join(userDataDir, "files-edition", "installed-apps.json"), onWritten: (change) => { for (const listener of appWritten) listener(change); } },
       rules: codec,
       viewsFile: path.join(userDataDir, "files-edition", "live-views.json"), whenReady: () => ready }),

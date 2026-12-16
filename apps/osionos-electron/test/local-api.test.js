@@ -11,7 +11,7 @@ const { pathToFileURL } = require("node:url");
 const NATIVE = path.join(__dirname, "..", "native");
 const CODEC = path.join(NATIVE, ".generated", "omdCodec.mjs");
 const load = (name) => import(pathToFileURL(path.join(NATIVE, name)).href);
-let codec, createLocalSession, openRegistry, createLocalApi;
+let codec, createLocalSession, openRegistry, createLocalApi, createLocalBoards;
 
 before(async () => {
   assert.ok(fs.existsSync(CODEC), `missing ${CODEC}: run native/build-codec.mjs first`);
@@ -19,6 +19,7 @@ before(async () => {
   ({ createLocalSession } = await load("localSession.mjs"));
   ({ openRegistry } = await load("localWorkspaces.mjs"));
   ({ createLocalApi } = await load("localApi.mjs"));
+  ({ createLocalBoards } = await load("localBoards.mjs"));
 });
 
 function rig({ graph = false } = {}) {
@@ -342,13 +343,15 @@ describe("the app's route table (F10)", () => {
     // Where a router ships (Linux files edition), /api/databases and /api/systems are served too.
     // The saved-view routes stay unlisted on purpose: listing them would switch on the app's own
     // object-database sync (liveViews.mjs).
-    const routes = createLocalApi({ session, registry, databases: {}, systems: {}, serve: async () => null, ai: { provider: {} }, integrations: {}, composio: {}, viewsFile: "unused", appsFiles: { file: "unused", installedFile: "unused" }, rules: {}, pagesToGraph: () => ({}) }).routes;
+    const routes = createLocalApi({ session, registry, databases: {}, systems: {}, serve: async () => null, ai: { provider: {} }, integrations: {}, composio: {}, viewsFile: "unused", appsFiles: { file: "unused", installedFile: "unused" }, rules: {}, pagesToGraph: () => ({}), boards: createLocalBoards({ registry, contract: codec.boardContract }) }).routes;
     // These ship in the app and here in separate repositories; either order of landing passes.
     const EITHER_ORDER = [
       "GET /api/marketplace/apps", "POST /api/marketplace/apps", "GET /api/marketplace/apps/:id",
       "PATCH /api/marketplace/apps/:id", "DELETE /api/marketplace/apps/:id",
       "GET /api/marketplace/installed", "POST /api/marketplace/installed",
       "GET /api/graph/pages", "GET /api/graph/data",
+      "POST /api/whiteboard/token", "GET /api/whiteboard/v1/boards", "POST /api/whiteboard/v1/boards", "GET /api/whiteboard/v1/boards/:slug", "PUT /api/whiteboard/v1/boards/:slug",
+      "DELETE /api/whiteboard/v1/boards/:slug", "GET /api/whiteboard/v1/boards/:slug/thumbnail", "PUT /api/whiteboard/v1/boards/:slug/thumbnail",
       "POST /api/databases/folder", "GET /api/databases/:id/probe", "GET /api/databases/:id/changes", "POST /api/ai/local/guess", "GET /api/ai/local/guess/settings", "PUT /api/ai/local/guess/settings",
       "GET /api/integrations/pieces", "GET /api/integrations/connections", "POST /api/integrations/connections", "DELETE /api/integrations/connections/:id", "POST /api/integrations/run", "POST /api/integrations/options",
       "GET /api/integrations/composio", "POST /api/integrations/composio", "DELETE /api/integrations/composio", "POST /api/integrations/composio/search", "POST /api/integrations/composio/connect-app", "POST /api/integrations/composio/run"];
