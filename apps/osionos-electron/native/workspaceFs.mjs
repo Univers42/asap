@@ -92,9 +92,10 @@ function fsyncPath(abs, flags) {
 // Durable atomic write (F1): temp file in the same folder, flushed, renamed over the target,
 // then the folder flushed so the rename survives a power cut (POSIX; Windows cannot open a
 // directory). expectHash (F2): the hash the caller read; null means "must not exist yet".
+// mode: the file's mode whatever it was before (ASAP's own lists, asap #265); else an existing file keeps its own.
 // Caveat: the check and the rename are two steps, so an outside write landing in between
 // (microseconds) is overwritten; the watcher's next reconcile still sees the final content.
-export function writePage(abs, text, { expectHash } = {}) {
+export function writePage(abs, text, { expectHash, mode: forced } = {}) {
   const clean = String(text).replace(/\r\n?/g, "\n");
   if (expectHash !== undefined) {
     let current = null;
@@ -109,6 +110,7 @@ export function writePage(abs, text, { expectHash } = {}) {
     accessSync(abs, constants.W_OK);
     mode = statSync(abs).mode & 0o7777;
   } catch (e) { if (e.code !== "ENOENT") throw e; }
+  if (forced !== undefined) mode = forced;
   const tmp = join(dirname(abs), `.${process.pid}.${Date.now()}.asap-tmp`);
   const fd = openSync(tmp, "wx", mode);
   try {

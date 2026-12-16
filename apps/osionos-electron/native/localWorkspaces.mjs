@@ -31,7 +31,7 @@ export function openRegistry({ configPath, base, firstBase = base, ownerId, code
     if (e.code !== "ENOENT") throw e;
     config = { ownerId: ownerId ?? randomUUID(), ownerName: "Owner", workspaces: [] };
   }
-  const save = () => { mkdirSync(join(configPath, ".."), { recursive: true }); writePage(configPath, `${JSON.stringify(config, null, 2)}\n`); };
+  const save = () => { mkdirSync(join(configPath, ".."), { recursive: true }); writePage(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 }); };
   const stores = new Map();
   const watchers = new Map();
   let onPagesChanged = null;

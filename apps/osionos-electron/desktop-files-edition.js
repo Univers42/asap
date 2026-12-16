@@ -13,6 +13,7 @@ const { createDatabases } = require("./desktop-databases");
 const { createSystems } = require("./desktop-systems");
 const { trustsLocalSqlServerCertificate } = require("./desktop-mounts");
 const { sealedFiles } = require("./desktop-seal");
+const { keepDataPrivate } = require("./desktop-data-privacy");
 
 function wantsFilesEdition(env, configFile) {
   if (env.ASAP_LOCAL_STORE) return env.ASAP_LOCAL_STORE === "files";
@@ -107,6 +108,10 @@ function openAfterWindow({ win, openDatabases, onUnlocked = () => {}, appHealth 
 // composio { confirm, openExternal }: the owner's yes to Composio's disclosure, and the browser for its sign-in pages.
 async function startFilesEdition({ nativeDir, userDataDir, documentsDir, firstWorkspaceDir = null, trash, routerBinary = null, router = null, safeStorage = null, confirmAttach = async () => false, confirmProvider = async () => false, startPiecesHost = null, confirmConnect = async () => false, composio = null, confirmSystem = async () => false, confirmTrashFolder = async () => false, folderDialogs = {}, machine = {}, platform = process.platform }) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
+  try {
+    const kept = keepDataPrivate(userDataDir, { platform });
+    if (kept === "repaired" || kept === "not-yours") console.error(`[files] ASAP's data folder: ${kept}`);
+  } catch (error) { console.error("[files] ASAP's data folder:", error.message); }
   const codec = await load(path.join(".generated", "omdCodec.mjs"));
   const { openRegistry } = await load("localWorkspaces.mjs");
   const { createLocalSession } = await load("localSession.mjs");
