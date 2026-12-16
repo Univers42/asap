@@ -1,4 +1,4 @@
-// Apps OS device-side probe-consent store (/mnt/storage/dlesieur/research/rulings/apps-os.md AO19).
+// Apps OS device-side probe-consent store (ruling apps-os AO19).
 // Inject storage so consent decisions stay pure and need no clock, Electron or network access.
 
 function validate(value) {

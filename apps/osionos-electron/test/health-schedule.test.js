@@ -8,13 +8,13 @@ before(async () => {
   ({ createHealthScheduler } = await import("../native/healthSchedule.mjs"));
 });
 
-function fixture(probe, random = () => 0) {
+function fixture(probe, random = () => 0, options = {}) {
   let time = 0;
   let arms = 0;
   const timers = new Map();
   const results = [];
   const scheduler = createHealthScheduler({
-    probe, random, now: () => time,
+    ...options, probe, random, now: () => time,
     onResult: (key, result) => results.push({ key, ...result }),
     setTimer(fn, ms) {
       assert.equal(timers.size, 0);
@@ -172,4 +172,18 @@ test("pause accepts outstanding answers but holds overdue work until resume", as
   resolve(true);
   await s.advance(0);
   assert.equal(s.results.length, 2);
+});
+
+test("keys that share one address are sent to it one per interval, and another address does not wait", async () => {
+  const started = [];
+  const s = fixture(async (key) => { started.push([s.now(), key]); return true; }, () => 0, { addressOf: (key) => key.split("/")[0] });
+  for (const key of ["a/1", "a/2", "a/3", "b/1"]) s.track(key);
+  await s.advance(0);
+  assert.deepEqual(started, [[0, "a/1"], [0, "b/1"]]);
+  await s.advance(180_000);
+  const toA = started.filter(([, key]) => key.startsWith("a/"));
+  // One request to address a per 60 s, whichever of its three keys is due.
+  assert.deepEqual(toA.map(([at]) => at), [0, 60_000, 120_000, 180_000]);
+  assert.deepEqual(new Set(toA.slice(0, 3).map(([, key]) => key)), new Set(["a/1", "a/2", "a/3"]));
+  assert.deepEqual(started.filter(([, key]) => key === "b/1").map(([at]) => at), [0, 60_000, 120_000, 180_000]);
 });

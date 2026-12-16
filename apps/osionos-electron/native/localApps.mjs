@@ -4,9 +4,8 @@
 // with { allowLocal: true }, so this file holds no second copy of it: only the storage, the
 // identifier and the keys a device's own row never takes from a request.
 import { randomUUID } from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import { ApiError } from "./pageFiles.mjs";
+import { readJson, writeJson } from "./jsonStore.mjs";
 
 // Caveat: every request reads and every write rewrites the whole apps file, so this bounds the
 // cost of one call, not what a person may want. Measured 2026-12-16 (Linux, two-address rows):
@@ -18,6 +17,7 @@ const INSTALLED_BODY_MAX = 64 * 1024;
 const TITLE_MAX = 200;
 const KEY_MAX = 100;
 const LOCAL = Object.freeze({ allowLocal: true });
+const STORE = "apps";
 // identifier is this file's to set; published and visibility have no meaning for one owner.
 const NEVER_FROM_A_REQUEST = new Set(["identifier", "published", "visibility"]);
 
@@ -25,45 +25,6 @@ const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x)
 const json = (body, status = 200) => Response.json(body, { status });
 const valueOf = (properties, key) => properties.find((p) => p.key === key)?.value;
 const isProperty = (p) => isObject(p) && typeof p.key === "string" && p.key !== "" && p.key.length <= KEY_MAX;
-
-// A file that exists but cannot be used is moved aside before it reads as empty: one bad row
-// must never let the next write replace every app the owner had.
-function setAside(file) {
-  const kept = `${file}.corrupt-${Date.now()}`;
-  try {
-    fs.renameSync(file, kept);
-  } catch {
-    throw new ApiError(500, { error: "apps_read_failed" });
-  }
-  console.error("[files] apps:", path.basename(file), "was unreadable and is kept as", path.basename(kept));
-}
-
-function read(file, isValid, empty) {
-  let text;
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch (e) {
-    if (e.code === "ENOENT") return empty;
-    throw new ApiError(500, { error: "apps_read_failed" });
-  }
-  try {
-    const data = JSON.parse(text);
-    if (isValid(data)) return data;
-  } catch { /* unparsable: kept aside below, its contents never logged */ }
-  setAside(file);
-  return empty;
-}
-
-function write(file, data) {
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const scratch = `${file}.tmp`;
-    fs.writeFileSync(scratch, JSON.stringify(data), { mode: 0o600 });
-    fs.renameSync(scratch, file);
-  } catch {
-    throw new ApiError(500, { error: "apps_write_failed" });
-  }
-}
 
 const isInstalledMap = (data) => isObject(data)
   && Object.entries(data).every(([id, entry]) => /^[a-zA-Z0-9._:-]{1,200}$/.test(id) && isObject(entry));
@@ -112,12 +73,32 @@ function findApp(rows, id) {
   return row;
 }
 
+// The rows as the health checks read them (desktop-app-health.js): the same file, the same shape rule.
+export const readLocalApps = (file) => readJson(file, { isValid: isRows, empty: [], name: STORE });
+
+// The app's own address readers over one row (the codec's readEndpoints, healthUrl and
+// classOfResolvedAddress), so main never parses an address by a rule of its own. Every row
+// here is the owner's own, hence allowLocal (AO15).
+export function appAddressReader(rules) {
+  return {
+    endpointsOf: (row) => rules.readEndpoints(valueOf(row.properties, "endpoints"), String(valueOf(row.properties, "launchUrl") ?? ""), LOCAL),
+    targetOf: (endpoint) => rules.healthUrl(endpoint) ?? endpoint.url,
+    classOf: (address) => rules.classOfResolvedAddress(address),
+  };
+}
+
 // file, installedFile: where the rows and the installed map are kept. readBody(request, max):
 // the size-capped JSON body reader localApi uses. rules: the codec's normalizeAppAddress,
 // customAppWrite and appAddressChanged. Publishing and workspace paths are deliberately absent.
-export function localAppRoutes({ file, installedFile, readBody, rules, maxApps = DEFAULT_MAX_APPS }) {
-  const apps = () => read(file, isRows, []);
-  const installed = () => read(installedFile, isInstalledMap, {});
+export function localAppRoutes({ file, installedFile, readBody, rules, maxApps = DEFAULT_MAX_APPS, onWritten = null }) {
+  // onWritten({ row, change }): "created", "edited", "address" (an address or health path moved)
+  // or "removed", after the file is written. A listener that throws never fails the request.
+  const tell = (row, change) => {
+    try { onWritten?.({ row, change }); } catch (e) { console.error("[files] apps listener:", e?.message ?? e); }
+  };
+  const apps = () => readLocalApps(file);
+  const installed = () => readJson(installedFile, { isValid: isInstalledMap, empty: {}, name: STORE });
+  const write = (target, data) => writeJson(target, data, { name: STORE });
   // Each handler reads the file after awaiting the body and writes before it yields again, so
   // two requests in flight cannot overwrite each other's row.
   return {
@@ -129,6 +110,7 @@ export function localAppRoutes({ file, installedFile, readBody, rules, maxApps =
       if (rows.length >= maxApps) throw new ApiError(409, { error: "too_many_apps" });
       const row = createApp(rules, body);
       write(file, [...rows, row]);
+      tell(row, "created");
       return json(row, 201);
     },
     "PATCH /api/marketplace/apps/:id": async (req, _url, id) => {
@@ -139,12 +121,14 @@ export function localAppRoutes({ file, installedFile, readBody, rules, maxApps =
       write(file, rows.map((item) => (item === row ? next : item)));
       const response = json(next);
       // The device clears its probe consent on this (AO19): the address the owner agreed to is gone.
-      if (rules.appAddressChanged(row.properties, next.properties)) response.headers.set("x-asap-address-changed", "1");
+      const moved = rules.appAddressChanged(row.properties, next.properties);
+      if (moved) response.headers.set("x-asap-address-changed", "1");
+      tell(next, moved ? "address" : "edited");
       return response;
     },
     "DELETE /api/marketplace/apps/:id": (_req, _url, id) => {
       const rows = apps();
-      findApp(rows, id);
+      const row = findApp(rows, id);
       // Apps first: a failed second write leaves an installed entry for an app that is gone,
       // which the app skips, never an app whose installation vanished.
       write(file, rows.filter((item) => item._id !== id));
@@ -153,6 +137,7 @@ export function localAppRoutes({ file, installedFile, readBody, rules, maxApps =
         delete map[id];
         write(installedFile, map);
       }
+      tell(row, "removed");
       return new Response(null, { status: 204 });
     },
     "GET /api/marketplace/installed": () => json({ installed: installed() }),

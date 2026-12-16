@@ -42,7 +42,7 @@ async function startMachines({ load, file, safeStorage, confirmSystem, dataDir, 
 // The systems store (Systems & data P1) and the machines live beside mounts.json and are served only with it.
 async function startRouter({ load, routerBinary, router = null, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs, machine, platform }) {
   if (!router && (!routerBinary || !existsSync(routerBinary))) {
-    return { databases: null, serve: null, systems: null, machines: null, inOneBox: null, stop: async () => {}, open: async () => ({ locked: false, count: 0 }) };
+    return { databases: null, serve: null, systems: null, machines: null, inOneBox: null, reservedPorts: () => [], stop: async () => {}, open: async () => ({ locked: false, count: 0 }) };
   }
   const { createRouterChild } = await load("routerChild.mjs");
   const { createFacadeCore } = await load("dataFacade.mjs");
@@ -50,7 +50,8 @@ async function startRouter({ load, routerBinary, router = null, userDataDir, saf
   const child = router ?? createRouterChild({ binary: routerBinary, dataDir, acceptsUnverifiedSqlServer: trustsLocalSqlServerCertificate });
   // WHY: Electron does not await will-quit, so the process can exit before stop()'s SIGKILL grace fires.
   if (!router) process.once("exit", child.killNow);
-  const databases = createDatabases({ file: path.join(dataDir, "mounts.json"), safeStorage, router: () => child, reservedPorts: () => [child.port()].filter(Boolean), confirm: confirmAttach, ...folderDialogs });
+  const reservedPorts = () => [child.port()].filter(Boolean);
+  const databases = createDatabases({ file: path.join(dataDir, "mounts.json"), safeStorage, router: () => child, reservedPorts, confirm: confirmAttach, ...folderDialogs });
   const { systems, machines, inOneBox } = await startMachines({ load, file: path.join(dataDir, "systems.json"), safeStorage, confirmSystem, dataDir, machine, platform });
   const open = async () => {
     let attached;
@@ -64,11 +65,13 @@ async function startRouter({ load, routerBinary, router = null, userDataDir, saf
     return { locked: false, count: attached.length };
   };
   const stop = async () => { await Promise.all([machines?.stopAll(), child.stop()]); };
-  return { databases, serve: createFacadeCore({ routerUrl: child.url, key: child.key, mounts: databases.records }), systems, machines, inOneBox, stop, open };
+  return { databases, serve: createFacadeCore({ routerUrl: child.url, key: child.key, mounts: databases.records }), systems, machines, inOneBox, reservedPorts, stop, open };
 }
 
 // Sequence the one keychain read after the window is visible (KA1-KA3), then run launch offers.
-function openAfterWindow({ win, openDatabases, onUnlocked = () => {}, delayMs = 100, fallbackMs = 15_000 }) {
+function openAfterWindow({ win, openDatabases, onUnlocked = () => {}, appHealth = null, delayMs = 100, fallbackMs = 15_000 }) {
+  // The health checks need the window to answer to; a failure there never stops the databases.
+  if (appHealth) Promise.resolve().then(appHealth).catch((e) => console.error("[desktop] app health:", e?.message ?? e));
   let started = false;
   let delayTimer = null;
   let fallbackTimer = null;
@@ -113,7 +116,7 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
   const { createDayCounter } = await load("localAiGuess.mjs");
   const registry = openRegistry({ configPath: path.join(userDataDir, "files-edition", "workspaces.json"), base: path.join(documentsDir, "ASAP"), codec, trash, confirmTrashFolder });
   const session = createLocalSession({ ownerId: registry.ownerId, ownerName: registry.ownerName, workspaces: registry.list });
-  const { databases, serve, systems, machines, inOneBox, stop, open } = await startRouter({ load, routerBinary, router, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs, machine, platform });
+  const { databases, serve, systems, machines, inOneBox, reservedPorts, stop, open } = await startRouter({ load, routerBinary, router, userDataDir, safeStorage, confirmAttach, confirmSystem, folderDialogs, machine, platform });
   let opening = null;
   let resolveReady;
   const ready = new Promise((resolve) => { resolveReady = resolve; });
@@ -126,12 +129,18 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, trash, 
   const piecesHost = startPiecesHost ? createPiecesHost({ startHost: startPiecesHost }) : null;
   const integrations = piecesHost && createIntegrations({ file: path.join(userDataDir, "files-edition", "integrations.json"), files: sealedFiles(safeStorage), host: piecesHost, confirm: confirmConnect });
   const composioApi = composio && (await load("composio.mjs")).createComposio({ file: path.join(userDataDir, "files-edition", "composio.json"), files: sealedFiles(safeStorage), ...composio });
+  // The owner's apps: their file, and the one listener the health checks set once the window exists.
+  const appsFile = path.join(userDataDir, "files-edition", "apps.json");
+  let appWritten = null;
+  const { readLocalApps, appAddressReader } = await load("localApps.mjs");
   return {
+    // electron { session, ipcMain, app, allowed, window }: see desktop-app-health.js. Resolves to null when health is off.
+    startAppHealth: (electron) => require("./desktop-app-health").startAppHealth({
+      ...electron, nativeDir, stateFile: path.join(userDataDir, "files-edition", "app-health.json"), scope: `user:${registry.ownerId}`,
+      apps: { rows: () => readLocalApps(appsFile), ...appAddressReader(codec), ownPorts: reservedPorts, onWritten: (listener) => { appWritten = listener; } },
+    }),
     localApi: createLocalApi({ session, registry, databases, serve, ai: { provider, guessCounter: createDayCounter({ file: path.join(userDataDir, "files-edition", "ai-guess-day.json") }) }, integrations, composio: composioApi, systems, machines, platform,
-      appsFiles: {
-        file: path.join(userDataDir, "files-edition", "apps.json"),
-        installedFile: path.join(userDataDir, "files-edition", "installed-apps.json"),
-      },
+      appsFiles: { file: appsFile, installedFile: path.join(userDataDir, "files-edition", "installed-apps.json"), onWritten: (change) => appWritten?.(change) },
       rules: codec,
       viewsFile: path.join(userDataDir, "files-edition", "live-views.json"), whenReady: () => ready }),
     databases,
