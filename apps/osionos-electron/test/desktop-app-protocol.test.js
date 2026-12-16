@@ -127,4 +127,36 @@ describe("createAppHandler — the Local edition's in-process /api (ADR 0092 F6)
     }
     assert.deepEqual(seen, []);
   });
+
+  // Ruling embedded-brain-board PG1-PG5: one write is not JSON, a board's picture.
+  const PICTURE = "app://osionos/api/whiteboard/v1/boards/b947fq82q3s6/thumbnail";
+  const png = { "content-type": "image/png" };
+  it("lets a board's PNG picture through, from the app only", async () => {
+    seen.length = 0;
+    for (const headers of [png, { ...png, origin: "app://osionos" }, { "content-type": "image/png; q=1" }]) {
+      assert.equal((await call(`${PICTURE}?workspaceId=w`, { method: "PUT", headers, body: "x" })).status, 200);
+    }
+    assert.deepEqual(seen, Array(3).fill("PUT /api/whiteboard/v1/boards/b947fq82q3s6/thumbnail"));
+    seen.length = 0;
+    for (const origin of ["app://terminal", "app://files", "null"]) {
+      assert.equal((await call(PICTURE, { method: "PUT", headers: { ...png, origin }, body: "x" })).status, 403, origin);
+    }
+    assert.deepEqual(seen, []);
+  });
+  it("keeps every other non-JSON write out", async () => {
+    seen.length = 0;
+    const board = "app://osionos/api/whiteboard/v1/boards";
+    const refused = [
+      ["POST", PICTURE, png], ["PATCH", PICTURE, png],
+      ["PUT", `${board}/b947fq82q3s6`, png], ["PUT", "app://osionos/api/pages/x", png],
+      ["PUT", PICTURE, { "content-type": "text/plain" }], ["PUT", PICTURE, { "content-type": "image/png-x" }], ["PUT", PICTURE, {}],
+      ["PUT", `${PICTURE}/x`, png], ["PUT", `${board}/b947fq82q3s6//thumbnail`, png], ["PUT", `${board}//thumbnail`, png],
+      ["PUT", `${board}/b947fq82%71%33s6/thumbnail`, png], ["PUT", `${board}/B947FQ82Q3S6/thumbnail`, png],
+      ["PUT", `${board}/short/thumbnail`, png], ["PUT", `${board}/${"a".repeat(33)}/thumbnail`, png],
+    ];
+    for (const [method, url, headers] of refused) {
+      assert.equal((await call(url, { method, headers, body: "x" })).status, 415, `${method} ${url} ${JSON.stringify(headers)}`);
+    }
+    assert.deepEqual(seen, []);
+  });
 });

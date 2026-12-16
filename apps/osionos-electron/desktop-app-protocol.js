@@ -130,17 +130,25 @@ async function relayToBaas(net, baasTarget, request, url) {
 // The OPTIONS and Origin refusals stay for a runtime that sends them.
 // Caveat: with corsEnabled on the scheme (FULL and LOCAL until Univers42/asap#287), a framed
 // page of another origin sends any request and reads the answer; signed-in routes are then
-// held by the bearer token alone. The DELETE pass below is safe only without that privilege
-// (ruling embedded-brain-board CS2).
+// held by the bearer token alone. The DELETE pass and the picture exception below are safe
+// only without that privilege (ruling embedded-brain-board CS2).
 // A same-origin caller cannot be told apart from the app; that is the app itself.
+// One write is not JSON: a board's picture, a PNG sent with PUT (ruling PG1-PG8). No page of
+// another origin, form, image or beacon can send a PUT in no-cors mode, whatever its content
+// type; and it is looked at only after the origin checks above it.
+// Caveat: the slug pattern is a copy of the board contract's SLUG (the contract is bundled
+// with the codec and loaded after this file); test/local-boards.test.js holds the two
+// to the same slugs, and a contract that widens without it leaves new slugs with no picture.
 const SAFE_METHODS = new Set(["GET", "HEAD"]);
+const BOARD_PICTURE = /^\/api\/whiteboard\/v1\/boards\/[a-z0-9]{8,32}\/thumbnail$/;
+const isBoardPicture = (request, type) => request.method === "PUT" && /^image\/png\s*(;|$)/i.test(type) && BOARD_PICTURE.test(new URL(request.url).pathname);
 function refuseForeignWrite(request) {
   if (SAFE_METHODS.has(request.method)) return null;
   const json = { "content-type": "application/json" };
   const origin = request.headers.get("origin");
   if (request.method === "OPTIONS" || (origin !== null && origin !== "app://osionos")) return new Response('{"error":"forbidden_origin"}', { status: 403, headers: json });
   const type = String(request.headers.get("content-type") || "");
-  if (request.method !== "DELETE" && !/^application\/json\b/i.test(type)) return new Response('{"error":"json_only"}', { status: 415, headers: json });
+  if (request.method !== "DELETE" && !/^application\/json\b/i.test(type) && !isBoardPicture(request, type)) return new Response('{"error":"json_only"}', { status: 415, headers: json });
   return null;
 }
 
@@ -168,4 +176,4 @@ function createAppHandler({ net, rendererDir, baasTarget, rendererPolicy, render
   };
 }
 
-module.exports = { resolveAppRequest, terminalCsp, filesCsp, createAppHandler };
+module.exports = { resolveAppRequest, terminalCsp, filesCsp, createAppHandler, BOARD_PICTURE };

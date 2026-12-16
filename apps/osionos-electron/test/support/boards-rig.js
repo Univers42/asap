@@ -48,7 +48,7 @@ async function boardsRig() {
   const inWs = (rest, w = workspace) => `${rest}${rest.includes("?") ? "&" : "?"}workspaceId=${w._id}`;
   const create = (slug, title = "Plan", w = workspace) => board("POST", inWs("", w), { body: slug ? { title, slug } : { title } });
   const save = (slug, scene, rev, w = workspace, query = "") => board("PUT", inWs(`/${slug}${query}`, w), { body: scene, headers: { "if-match": `"${rev}"` } });
-  return { home, registry, session, clock, send, jwt, mint, bearer, workspace, dirOf, board, inWs, create, save };
+  return { home, registry, session, clock, api, contract: codec.boardContract, send, jwt, mint, bearer, workspace, dirOf, board, inWs, create, save };
 }
 
 module.exports = { boardsRig, sceneOf, PNG, BOARDS, load };

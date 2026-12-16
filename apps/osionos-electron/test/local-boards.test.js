@@ -5,7 +5,8 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { boardsRig, sceneOf, PNG, BOARDS } = require("./support/boards-rig");
+const { boardsRig, sceneOf, PNG, BOARDS, load } = require("./support/boards-rig");
+const { BOARD_PICTURE } = require("../desktop-app-protocol");
 
 const SLUG = "abcd2345efgh";
 
@@ -188,11 +189,52 @@ describe("a board's picture", () => {
     assert.equal((await put(Buffer.from("<svg onload=alert(1)>"))).status, 415);
     assert.equal((await put(PNG, "image/jpeg")).status, 415);
     assert.equal((await put(Buffer.concat([PNG, Buffer.alloc(512 * 1024)]))).status, 413);
+    assert.equal(fs.existsSync(path.join(dirOf(), `${SLUG}.png`)), false, "a refused picture left a file");
     assert.equal((await put(PNG)).status, 204);
     const got = await board("GET", inWs(`/${SLUG}/thumbnail`));
     assert.deepEqual([got.status, got.headers.get("content-type"), got.bytes.equals(PNG)], [200, "image/png", true]);
     assert.ok(fs.existsSync(path.join(dirOf(), `${SLUG}.png`)));
     assert.notEqual((await board("GET", inWs(""))).json.boards[0].thumbnailAt, null);
     assert.equal((await board("PUT", inWs("/zzzzzzzz9999/thumbnail"), { body: PNG, headers: { "content-type": "image/png" } })).status, 404);
+  });
+
+  // Ruling embedded-brain-board PG6: what the write gate now lets reach this route.
+  it("needs the board token, and stops at 512 KiB even when no length is announced", async () => {
+    const { create, board, inWs, dirOf, send, api, bearer, jwt } = await boardsRig();
+    await create(SLUG);
+    const route = inWs(`/${SLUG}/thumbnail`);
+    const png = { "content-type": "image/png" };
+    const full = Buffer.concat([PNG, Buffer.alloc(512 * 1024 - PNG.length)]);
+    for (const token of [undefined, jwt, "asap_wb.nope"]) {
+      assert.equal((await send("PUT", `${BOARDS}${route}`, { body: PNG, headers: png, bearer: token })).status, 401);
+    }
+    assert.equal((await board("PUT", route, { body: Buffer.concat([full, Buffer.alloc(1)]), headers: png })).status, 413);
+    const chunk = Buffer.alloc(64 * 1024, 1);
+    let offered = 0;
+    const unannounced = new ReadableStream({
+      pull(controller) {
+        offered += chunk.length;
+        if (offered > 8 * 1024 * 1024) controller.close(); else controller.enqueue(chunk);
+      },
+    });
+    const streamed = await api(new Request(`app://osionos${BOARDS}${route}`, { method: "PUT", body: unannounced, duplex: "half", headers: { ...png, authorization: `Bearer ${bearer}` } }));
+    assert.equal(streamed.status, 413);
+    assert.ok(offered <= 1024 * 1024, `${offered} bytes of an 8 MiB stream were asked for`);
+    assert.equal(fs.existsSync(path.join(dirOf(), `${SLUG}.png`)), false);
+    assert.equal((await board("PUT", route, { body: full, headers: png })).status, 204);
+  });
+
+  // PG3: the gate in desktop-app-protocol.js keeps its own copy of the slug rule.
+  it("passes the write gate for exactly the slugs the board contract takes", async () => {
+    const { contract } = await boardsRig();
+    const { mintSlug } = await load("localBoards.mjs");
+    const through = (slug) => BOARD_PICTURE.test(`/api/whiteboard/v1/boards/${slug}/thumbnail`);
+    for (let made = 0; made < 1000; made++) {
+      const slug = mintSlug();
+      assert.ok(contract.SLUG.test(slug) && through(slug), slug);
+    }
+    for (const slug of ["b947fq82q3s6", "a".repeat(8), "z9".repeat(16), "a".repeat(7), "a".repeat(33), "ABCDEFGH", "abcd-efgh", "abcd_efgh", "abcdefg%68", "", "abcdefgh/x", "abcdefgh\n"]) {
+      assert.equal(through(slug), contract.SLUG.test(slug), JSON.stringify(slug));
+    }
   });
 });

@@ -44,7 +44,7 @@ function bucketOf({ capacity, refillPerSec }, now) {
   };
 }
 
-function mintSlug() {
+export function mintSlug() {
   let slug = "";
   while (slug.length < SLUG_LENGTH) slug += randomBytes(16).toString("base64url").toLowerCase().replaceAll(/[^a-z0-9]/g, "");
   return slug.slice(0, SLUG_LENGTH);
