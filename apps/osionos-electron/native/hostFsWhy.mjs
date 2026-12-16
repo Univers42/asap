@@ -24,6 +24,10 @@ const LOCAL_WHY = Object.freeze({
   private: "PermissionDenied",
   // #264: a link in the root whose target is outside it.
   "link-outside": "PermissionDenied",
+  // ADR 0117 HL14 HL15: Open in Browser on a file that is not an HTML page by its realpath, or the
+  // owner's Cancel in its confirm.
+  "not-html": "Unsupported",
+  declined: "PermissionDenied",
   // ADR 0113 BF45: a second "Download a copy" while one is running in the same frame.
   busy: "Interrupted",
   // Source Control (ADR 0109 U3, ruling WB24-WB36): a folder that is not its own repository (no

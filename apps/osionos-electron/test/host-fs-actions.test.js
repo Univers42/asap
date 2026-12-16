@@ -163,8 +163,9 @@ describe("the desktop tree opens no path (WB6)", () => {
   // ADR 0111: the web tab's "open in system browser" is the third, and opens only the tab's own
   // http(s) URL after isBrowsableUrl, the same kind of target as main.js's link handlers. The fourth
   // is Composio's sign-in page for an app (ruling integrations IN29), handed to native/composio.mjs,
-  // which opens only https *.composio.dev links (isComposioLink).
-  it("has no shell.openPath, and openExternal only at main.js's two link handlers, Composio's sign-in and the web tab's one", () => {
+  // which opens only https *.composio.dev links (isComposioLink). The fifth is Open in Browser (ADR 0117
+  // HL14): the file URL of a realpath hostFsActions checked as an HTML page in a local root.
+  it("has no shell.openPath, and openExternal only at main.js's two link handlers, Composio's sign-in, the web tab's one and Open in Browser", () => {
     const hits = [];
     for (const file of sources(root)) {
       fs.readFileSync(file, "utf8").split("\n").forEach((line, index) => {
@@ -178,6 +179,9 @@ describe("the desktop tree opens no path (WB6)", () => {
     assert.equal(external.filter((hit) => /composio: \{ confirm: confirmComposio, confirmRun: confirmComposioRun, openExternal: \(u\) => shell\.openExternal\(u\) \}/.test(mainLines[Number(hit.split(":").at(-1)) - 1])).length, 1, hits.join("\n"));
     const webTab = hits.filter((hit) => hit.startsWith("openExternal desktop-browser.js:"));
     assert.equal(webTab.length, 1, hits.join("\n"));
-    assert.deepEqual(hits.filter((hit) => !external.includes(hit) && !webTab.includes(hit)), []);
+    const page = hits.filter((hit) => hit.startsWith("openExternal desktop-host-actions.js:"));
+    const hostLines = fs.readFileSync(path.join(root, "desktop-host-actions.js"), "utf8").split("\n");
+    assert.deepEqual(page.map((hit) => hostLines[Number(hit.split(":").at(-1)) - 1].trim()), ["openInBrowser: (real) => shell.openExternal(pathToFileURL(real).href),"]);
+    assert.deepEqual(hits.filter((hit) => !external.includes(hit) && !webTab.includes(hit) && !page.includes(hit)), []);
   });
 });

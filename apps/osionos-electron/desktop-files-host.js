@@ -67,6 +67,15 @@ const writableBox = ({ label, name, locked = false }) => (locked ? {
   detail: `In “${label}”.\n\nThis adds write permission for you. Other programs you run can change this file too.`,
 });
 
+// ADR 0117 HL15 HL16: on every open. U4 (asap #243, 2026-12-16): Chrome and Firefox refuse a file:// page's
+// fetch, module import and XHR of its siblings. Caveat: Safari is unmeasured, so the box also says the worst case.
+const browserBox = ({ name }) => ({
+  buttons: ["Cancel", "Open in Browser"],
+  message: `Open “${showHidden(name)}” in your browser?`,
+  detail: "The page will run in your browser, outside ASAP's protection, with internet access.\n\n" +
+    "Chrome and Firefox stop a page opened as a file from loading other files with fetch or modules, so parts of it may not work. Other browsers may let it read the other files in its folder.",
+});
+
 const editsBox = ({ label, path: folder }) => ({
   buttons: ["Keep read-only", "Allow edits"],
   message: `Allow edits in “${label}”?`,
@@ -253,6 +262,7 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
     confirmSensitive: (file) => askOver(dialog, live(), sensitiveBox(file)),
     confirmDelete: (entry) => askOver(dialog, live(), deleteBox(entry)),
     confirmTransfer: (box) => askOver(dialog, live(), transferBox(box)),
+    confirmBrowser: (page) => askOver(dialog, live(), browserBox(page)),
     journal,
     trash, host, git: scm && scm.git, tasks,
     isFocused: () => Boolean(live() && live().isFocused()),
@@ -278,4 +288,4 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   };
 }
 
-module.exports = { FRAME_HEADER, wantsLocalFolders, wantsTasks, stampFrame, filesFrameKey, askOver, writableBox, editsBox, machineEditsBox, machinePrivateBox, machineCannotRepairBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, folderPicker, startFilesHost };
+module.exports = { FRAME_HEADER, wantsLocalFolders, wantsTasks, stampFrame, filesFrameKey, askOver, writableBox, editsBox, browserBox, machineEditsBox, machinePrivateBox, machineCannotRepairBox, machineDeleteBox, sensitiveBox, workspaceBox, trashFolderBox, deleteBox, showBox, folderPicker, startFilesHost };

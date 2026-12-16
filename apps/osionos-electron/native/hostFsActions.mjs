@@ -1,5 +1,6 @@
 // The host actions a files frame asks of main (ADR 0109, ruling WB5 WB6 WB10): copy a path, reveal an
-// entry in the OS file manager, open a terminal in a folder, preview a page in the web tab (ADR 0112), and stream a file to a copy the owner places (ADR 0113 BF45).
+// entry in the OS file manager, open a terminal in a folder, preview a page in the web tab (ADR 0112), stream a file to a copy the owner places (ADR 0113 BF45),
+// and open a local HTML page in the default browser (ADR 0117 HL14).
 // The frame names root + rel only (LF25); main resolves the realpath inside the granted root, never
 // under `.git` (LF37), and answers `{ok}` or, for a preview, the minted URL: no path ever travels back.
 // The clipboard, the file manager, the terminal and the preview registry are main's deps.
@@ -14,8 +15,11 @@ import { CHUNK } from "./hostFsDownload.mjs";
 import { openLocal, touchesPrivate } from "./hostFsOpen.mjs";
 import { refusedFor } from "./hostFsWhy.mjs";
 
-export const ACTION_OPS = new Set(["reveal", "copyPath", "openTerminal", "preview", "open"]);
+export const ACTION_OPS = new Set(["reveal", "copyPath", "openTerminal", "preview", "open", "openInBrowser"]);
 const PREVIEWABLE = new Set([".html", ".htm", ".pdf"]);
+const BROWSER_PAGES = new Set([".html", ".htm", ".xhtml"]);
+// HL14: a dot segment is hidden, so the browser never gets a page from .config, .ssh or a dot folder.
+const hidesAny = (rel) => touchesPrivate(rel) || rel.split(/[\\/]/u).some((segment) => segment.startsWith("."));
 
 // A C0 control or DEL in a copied path would paste as a line break or an escape into a shell (WB5).
 const UNSAFE_TEXT = /[\u0000-\u001f\u007f]/;
@@ -42,9 +46,28 @@ async function realInside(rootReal, rel) {
 }
 
 /** `{ reveal, copyPath, openTerminal }` over `rootOf(id) → realpath`; a missing dep answers Unsupported. */
-export function createHostActions({ rootOf, copyText, reveal, openTerminal, preview }) {
+export function createHostActions({ rootOf, copyText, reveal, openTerminal, preview, openInBrowser }) {
   const needs = (dep) => { if (typeof dep !== "function") throw fsFail("Unsupported"); };
+  // HL14: a regular file whose realpath ends in .html, .htm or .xhtml (so a.html linking to a .desktop
+  // launcher is refused), with no private or hidden segment by the name asked or the name resolved.
+  async function browserPage({ root, rel }) {
+    needs(openInBrowser);
+    const rootReal = await rootOf(root);
+    const real = await realInside(rootReal, rel);
+    if (hidesAny(rel) || hidesAny(relOf(rootReal, real))) throw refusedFor("private");
+    const isFile = (await stat(real)).isFile();
+    if (!isFile || !BROWSER_PAGES.has(path.extname(real).toLowerCase())) throw refusedFor("not-html");
+    return { real, name: path.basename(real) };
+  }
   return {
+    browserPage,
+    // HL14: checked again after the owner's yes; a page that now resolves elsewhere is not opened.
+    async openInBrowser({ root, rel }, asked) {
+      const { real } = await browserPage({ root, rel });
+      if (real !== asked) throw fsFail("Conflict");
+      await openInBrowser(real);
+      return {};
+    },
     async copyPath({ root, rel, relative }) {
       needs(copyText);
       const real = await realInside(await rootOf(root), rel);

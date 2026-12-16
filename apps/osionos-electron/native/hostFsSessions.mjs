@@ -20,7 +20,7 @@ import { createModeOps } from "./hostFsModeOps.mjs";
 import { createReadOps } from "./hostFsReads.mjs";
 import { createEditOps } from "./hostFsEdits.mjs";
 import { createTransfers } from "./transferEngine.mjs";
-import { refusalOf } from "./hostFsWhy.mjs";
+import { refusalOf, refusedFor } from "./hostFsWhy.mjs";
 import { ACTION_OPS, createHostActions } from "./hostFsActions.mjs";
 import { createDownloads } from "./hostFsDownload.mjs";
 import { GIT_OPS } from "./hostFsGit.mjs";
@@ -55,6 +55,8 @@ export function createFsSessions({
   confirmTransfer = async () => false, journal = null, monotonic = () => performance.now(), freeBytes = null,
   // ADR 0113 BF45: main's save dialog for "Download a copy", `(name) => path | null`; null: Unsupported.
   chooseSave = null,
+  // ADR 0117 HL15: the Open in Browser confirm, `({ name }) => yes`, Cancel by default.
+  confirmBrowser = async () => false,
   // Source Control (ADR 0109 U3): `({ rootOf, editable, inOneBox, platform }) => ops`; null: Unsupported.
   git = null,
   // Run panel (ADR 0109 U4): `({ rootOf, inOneBox }) => ops`; null: Unsupported.
@@ -214,6 +216,18 @@ export function createFsSessions({
   // Out of scope reads as an unknown root, so a frame cannot learn which ids the other scope holds.
   const inScope = (session, rootId) => (remote?.machineOf(rootId) ?? null) === session.scope;
 
+  // HL14 HL15: the page is checked under the op deadline, asked about outside it (a box outlives
+  // opTimeoutMs, as allowEdits' does), and checked again after the yes before main opens it.
+  async function openInBrowser(session, request) {
+    const asked = await enqueue(session, () => actions.browserPage(request));
+    if (!asked.ok) return asked;
+    const answer = await inOneBox(() => confirmBrowser({ name: asked.name })).catch((error) => ({ failed: error }));
+    if (answer.failed) return refusalOf(answer.failed);
+    if (answer.refused) return { error: "Interrupted" };
+    if (answer.answer !== true) return refusalOf(refusedFor("declined"));
+    return enqueue(session, () => actions.openInBrowser(request, asked.real));
+  }
+
   async function download(session, request) {
     try {
       return await downloads.copy(session, await actions.sourceOf(request));
@@ -240,6 +254,7 @@ export function createFsSessions({
     if (request.op === "delete") return folders.delete(session, request);
     if (request.op === "clip" || request.op === "paste" || request.op === "duplicate") return transfers[request.op](session, request);
     if (request.op === "downloadCopy") return download(session, request);
+    if (request.op === "openInBrowser") return openInBrowser(session, request);
     // Outside the session queue: git has its own deadline and per-root queue (WB32).
     if (GIT_OPS.has(request.op)) return gitOps ? gitOps.call(request) : { error: "Unsupported" };
     if (TASK_OPS.has(request.op)) return taskOps ? taskOps.call(request) : { error: "Unsupported" };
