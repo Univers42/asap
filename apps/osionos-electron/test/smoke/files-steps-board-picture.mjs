@@ -9,7 +9,8 @@
 // The last two must be refused by Chromium inside the sender: every request fails with the
 // CORS error CorsDisabledScheme and gets no response, and the stored picture never holds the
 // sender's bytes. The one request another origin can still send, a no-cors POST with a form's
-// content type, must be answered 415 by the gate.
+// content type, must be answered 403 by the scheme itself, which answers nothing to a page that
+// is not the app's (isForeignInitiator, ruling apps-os AO73), before any route is looked at.
 // Caveat: no page of the web (https) is tried; the loopback page stands for it. A sender that
 // is missing fails the step, and so does a lane in which no request was seen to leave. One
 // exception, named in the verdict as not judged: the terminal view in a run that opens no
@@ -153,9 +154,9 @@ export async function pictureSteps({ c, evaluate, api, say }, slug, token) {
       const { answer, trace } = await run(session, sendOne(`app://osionos${path}?${mark}`, init), mark);
       row(`${OTHER_ORIGIN} ${name}`, answer === "rejected" && refusedInSender(trace), traced(trace));
     }
-    // The one request it can still send: the gate must answer it, and the sender cannot read that.
+    // The one request it can still send: the scheme must refuse it, and the sender cannot read that.
     const form = await run(session, sendOne("app://osionos/api/auth/login?lane=form", { method: "POST", mode: "no-cors", body: "{}" }), "lane=form");
-    rows.push({ pass: form.trace.sent === 1 && form.trace.answered.join() === "415", text: `${OTHER_ORIGIN} no-cors POST: ${traced(form.trace)}, read as ${form.answer}` });
+    rows.push({ pass: form.trace.sent === 1 && form.trace.answered.join() === "403", text: `${OTHER_ORIGIN} no-cors POST: ${traced(form.trace)}, read as ${form.answer}` });
     session.close();
   } else row(`${OTHER_ORIGIN}`, false, listening ? "the app did not frame it" : "port 3002 is taken");
   await evaluate(`document.getElementById("smoke-other-origin")?.remove()`);
