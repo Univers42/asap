@@ -22,9 +22,21 @@ describe("Open in Browser (ADR 0117 HL14 HL15)", { skip: process.platform === "w
   let dir, opened, asked, confirm, focused, api, session;
   const open = async (rel) => (await api.handle(post({ op: "openInBrowser", session, root: ROOT, rel }))).json();
 
-  beforeEach(async () => {
+  // A fresh session whose ops answer Interrupted past `deadline` ms (the default deadline unless a test asks).
+  async function reopen(deadline = 10_000) {
     const { createFsApi } = await import(pathToFileURL(path.join(native, "hostFsApi.mjs")).href);
     const { createFsSessions } = await import(pathToFileURL(path.join(native, "hostFsSessions.mjs")).href);
+    const roots = { list: async () => [], resolve: async (id) => (id === ROOT ? dir : null), remove: async () => true };
+    const host = { openInBrowser: async (real) => { opened.push(real); } };
+    const sessions = createFsSessions({
+      roots, chooseFolder: async () => null, isFocused: () => focused, isLive: () => true, host, opTimeoutMs: deadline,
+      confirmBrowser: async (page) => { asked.push(page); return confirm(page); },
+    });
+    api = createFsApi({ sessions, frameOf: () => "7:3", log: () => {} });
+    session = (await (await api.handle(post({ op: "hello" }))).json()).session;
+  }
+
+  beforeEach(async () => {
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "open-in-browser-")));
     for (const rel of ["site/index.html", "site/b.HTM", "site/c.xhtml", "site/notes.md", "site/evil.desktop", ".config/p.html", "site/.drafts/p.html", ".asap/p.html"]) {
       fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
@@ -37,14 +49,7 @@ describe("Open in Browser (ADR 0117 HL14 HL15)", { skip: process.platform === "w
     asked = [];
     focused = true;
     confirm = async () => true;
-    const roots = { list: async () => [], resolve: async (id) => (id === ROOT ? dir : null), remove: async () => true };
-    const host = { openInBrowser: async (real) => { opened.push(real); } };
-    const sessions = createFsSessions({
-      roots, chooseFolder: async () => null, isFocused: () => focused, isLive: () => true, host, opTimeoutMs: 50,
-      confirmBrowser: async (page) => { asked.push(page); return confirm(page); },
-    });
-    api = createFsApi({ sessions, frameOf: () => "7:3", log: () => {} });
-    session = (await (await api.handle(post({ op: "hello" }))).json()).session;
+    await reopen();
   });
 
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -90,8 +95,11 @@ describe("Open in Browser (ADR 0117 HL14 HL15)", { skip: process.platform === "w
     assert.deepEqual([asked, opened], [[], []]);
   });
 
+  // The checks around the box run under a 400 ms deadline here (a few lstats, even at load average 43 they
+  // finish well inside it); the box answers after 1 s, past it.
   it("waits for the owner past the op deadline, since the box is asked outside the queue", async () => {
-    confirm = () => new Promise((resolve) => { setTimeout(() => resolve(true), 150); });
+    await reopen(400);
+    confirm = () => new Promise((resolve) => { setTimeout(() => resolve(true), 1000); });
     assert.deepEqual(await open("site/index.html"), { ok: true });
     assert.equal(opened.length, 1);
   });
