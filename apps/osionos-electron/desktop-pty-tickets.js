@@ -46,4 +46,4 @@ function createPtyTickets({ now = Date.now } = {}) {
   return { mint, take, size: () => live.size };
 }
 
-module.exports = { createPtyTickets, TICKET_LIFETIME_MS };
+module.exports = { createPtyTickets, isSameDirectory, TICKET_LIFETIME_MS };

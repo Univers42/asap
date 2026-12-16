@@ -267,6 +267,8 @@ async function startFilesHost({ nativeDir, userDataDir, home, appPaths, asapDir,
   sweeper.unref();
   return {
     handle: (request) => api.handle(request),
+    // R240: where a shell no Explorer item asked for starts (desktop-pty.js startDir).
+    firstFolder: () => roots.first(),
     stop: () => {
       clearInterval(sweeper);
       session.webRequest.onBeforeSendHeaders(null);

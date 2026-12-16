@@ -142,7 +142,7 @@ const TERMINAL_VIEW = terminalViewFor(EDITION) && !PROFILE.origin;
 const terminalView = TERMINAL_VIEW ? createTerminalView({ endShells: (id) => ptyBroker.killOwnedBy(id), mainWindow: () => mainWindow, allowed: appTopFrame }) : null;
 const ptyTickets = TERMINAL_VIEW ? createPtyTickets() : null;
 const ptyBroker = PTY_ENABLED || TERMINAL_VIEW ? createPtyBroker({
-  tickets: ptyTickets,
+  tickets: ptyTickets, startDir: TERMINAL_VIEW ? () => (filesHost ? filesHost.firstFolder() : null) : null,
   senderAllowed: TERMINAL_VIEW ? (event, contents) => senderAllowed(event, contents, "terminal") : senderAllowed,
   mainContents: TERMINAL_VIEW ? terminalView.contents : () => mainWindow && mainWindow.webContents,
   startHost: startPtyHost,

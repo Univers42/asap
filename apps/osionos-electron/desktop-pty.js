@@ -3,8 +3,10 @@
 // The shells live in a utilityProcess (pty-host.js); the main process brokers create and kill from
 // the main window's top frame, and each pty's I/O runs on its own port, frame to host (ADR 0039).
 // Nothing from page content chooses the shell, its argv or env. The cwd is home, or a realpath
-// main resolved from a granted root through a ticket (ADR 0109); never page bytes.
+// main resolved from a granted root: through a ticket (ADR 0109), or the first This-computer folder
+// for a shell no Explorer item asked for (R240); never page bytes.
 const path = require("node:path");
+const { isSameDirectory } = require("./desktop-pty-tickets");
 
 const PTY_LIMITS = Object.freeze({
   maxPerWindow: 8,
@@ -172,7 +174,9 @@ function createPtySessions({ spawn, post, env, home, shell, args }) {
 // Runs in the main process. Every call carries the IPC event; a sender that is not the main
 // window's top frame on app://osionos, or a page that does not own the pty, changes nothing.
 // Each pty gets a channel: one end to the host bound to that pty, the other to the creating window.
-function createPtyBroker({ senderAllowed, mainContents, startHost, randomId, createChannel, tickets = null }) {
+// startDir (asap #240, ruling R240): main's own choice of folder for a shell no Explorer item asked for,
+// the first This-computer folder; null, or a folder that fails a ticket's check, keeps home.
+function createPtyBroker({ senderAllowed, mainContents, startHost, randomId, createChannel, tickets = null, startDir = null }) {
   const owners = new Map();
   let host = null;
 
@@ -203,11 +207,16 @@ function createPtyBroker({ senderAllowed, mainContents, startHost, randomId, cre
     return spawnFor(event.sender, cols, rows, resolved.cwd, resolved.input);
   }
 
+  async function startDirOf() {
+    const dir = await Promise.resolve().then(startDir).catch(() => null);
+    return typeof dir === "string" && path.isAbsolute(dir) && (await isSameDirectory(dir)) ? dir : null;
+  }
+
   function create(event, cols, rows, ticket) {
     if (ticket !== undefined) return createWithTicket(event, cols, rows, ticket);
     if (!senderAllowed(event, mainContents())) return null;
     if (!isSize(cols) || !isSize(rows)) return null;
-    return spawnFor(event.sender, cols, rows, null);
+    return startDir ? startDirOf().then((cwd) => spawnFor(event.sender, cols, rows, cwd)) : spawnFor(event.sender, cols, rows, null);
   }
 
   function kill(event, id) {
