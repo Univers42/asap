@@ -22,6 +22,7 @@ import { stepsPerms } from "./files-steps-perms.mjs";
 import { stepsProblems } from "./files-steps-problems.mjs";
 import { stepsScm } from "./files-steps-scm.mjs";
 import { stepsRun } from "./files-steps-run.mjs";
+import { stepsBoard } from "./files-steps-board.mjs";
 import { stepsGraph } from "./files-steps-graph.mjs";
 
 const OUT = process.env.SMOKE_OUT || "/out";
@@ -165,6 +166,7 @@ if (process.platform === "darwin") {
 const region = await evaluate(`getComputedStyle(document.querySelector('[data-testid="app-topbar"]')).getPropertyValue("-webkit-app-region")`);
 verdict(region === "drag", "titlebar-drags", `top bar app-region: ${region}`);
 try { await stepsGraph({ evaluate, api, title: TITLE, say: (name, pass, detail) => verdict(pass, name, detail) }); } catch (error) { verdict(false, "graph-steps", `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
+try { await stepsBoard({ c, evaluate, api, title: TITLE, measurePss: !TOUR, say: (name, pass, detail) => verdict(pass, name, detail) }); } catch (error) { verdict(false, "board-steps", `threw: ${error?.stack?.split("\n").slice(0, 3).join(" ") ?? error}`); }
 const shot = await c.send("Page.captureScreenshot", { format: "png" });
 writeFileSync(`${OUT}/files-screen.png`, Buffer.from(shot.result.data, "base64"));
 const mem = TOUR ? "[mem] not measured on a host tour" : report("files edition, signed in, one page");
