@@ -135,6 +135,9 @@ if (glassSupported) glassMode().then(showGlass);
 
 contextBridge.exposeInMainWorld("osionosDesktop", {
   minimize: () => ipcRenderer.send("win:minimize"),
+  // Said by the top frame just before it opens a window or an outside link: main gives a machine
+  // window, or a private address in the system browser, only to a URL named here (AO69, AO72).
+  willOpen: (url) => ipcRenderer.sendSync("win:will-open", url) === true,
   toggleMaximize: () => ipcRenderer.send("win:toggle-maximize"),
   close: () => ipcRenderer.send("win:close"),
   isMaximized: () => ipcRenderer.invoke("win:is-maximized"),
@@ -149,5 +152,6 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   ...(filesEdition ? { appDrop: appDropApi(), appHealth: appHealthApi() } : {}),
   ...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show"), themeTerminal: (theme) => ipcRenderer.send("terminal:theme", theme) } : {}),
   ...(localFolders ? { localFolders: true } : {}),
+  // Main filters what a widget's frame may reach (ruling apps-os AO60), so the page may frame them.
   ...(webTabAllowed ? { browser: browserApi(), browsingHistory: browsingHistoryApi(), webSuggest: webSuggestApi() } : {}),
 });
