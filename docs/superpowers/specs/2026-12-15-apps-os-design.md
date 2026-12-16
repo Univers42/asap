@@ -307,3 +307,7 @@ Design consequences:
 - Health probes are always off the interaction path (remote TLS + fetch ≈ 70 ms on the Mac).
 - Open measurements (UNKNOWN = FAIL until measured): Linux on a real GPU display; Mac after 60 s hidden
   (the Mac locked mid-run); a heavy SPA instead of the synthetic 5 000-node page.
+
+## Amendment 3 — S1 as built (2026-12-16)
+
+The ruling and what S1 shipped, measured and left open are in `docs/adr/0119-apps-open-as-warm-hidden-views-in-their-own-partitions-with-no-boot-prewarm-and-a-consent-gate-before-a-private-address-is-reached.md` (section "As built"). Two points differ from §5 above: probes go through `session.resolveHost` and `session.fetch` on in-memory sessions, not `dns.lookup` and `net.connect` (AO17), so there is no separate TCP stage; and nothing is probed until the owner opens, adds or re-addresses an app in the current run (AO24), so there is no slow sweep.
