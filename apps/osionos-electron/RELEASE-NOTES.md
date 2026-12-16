@@ -28,7 +28,9 @@ The Second Brain (the graph of your pages and the links between them) and the wh
 drawn by the app itself: nothing else has to run, and neither loads until you open it. A board is
 a file in the workspace folder, under `.whiteboards`, and both views wear the app's theme and
 palette. A shape keeps the colour it was drawn with, so one drawn on the light paper stays dark
-on the dark one. Closing a board gives its page memory back. About 4 event listeners and a few
+on the dark one. An open Second Brain follows your pages: about 2.5 s after you stop editing, or
+after another program writes a page into the folder, it reads the pages and links again, and it
+redraws only when a page or a link was added, removed or renamed. Closing a board gives its page memory back. About 4 event listeners and a few
 KiB per open remain (Univers42/hydrawn#36). After its first use a closed Second Brain keeps about
 50 MiB and a closed whiteboard about 35 MiB (Univers42/asap#290). With 20 000 pages the app uses
 about 740 MiB before any board opens; the first large board you open adds about 60 MiB, and later
@@ -38,6 +40,16 @@ editor, the board uses its phone layout: the tools sit in a dock at the bottom o
 the style controls in a strip above them when a shape or a drawing tool is selected; a wider pane
 gets the top tool bar back. The gallery lists the boards of the workspace you are in, and
 re-reads its list when you come back to it.
+
+**Apps.** Home has an Apps desktop: add a web app by its address (a site, a device on your
+network, a port on this computer) or drop a link on it, and its tile says whether the address
+answers from here. An app opens in a tab of its own with its own logins, and one opened in the
+background keeps running until you show it. An app can also give a widget, a small page of its
+own shown as a tile; only a public https page is shown that way, and anything else is a card
+with **Open as app**. A widget, and a page embedded in one of your pages, is someone else's
+page: it cannot reach this computer or your network, open a window on them, or ask anything of
+the app itself. An embed that points at an address on your own network is shown as a card with
+its link instead of inside the page.
 
 **Install with one command.** It finds the newest release, checks the download against
 `SHA256SUMS.txt` and installs it:

@@ -156,3 +156,28 @@ Not here:
 - WebRTC and WebTransport from a widget: they pass no request hook.
 - A private server that speaks https with a certificate the system trusts for a rebound name.
 - asap#287: the scheme rule narrows what `corsEnabled` exposes to a framed page; the issue closes with its own FULL and LOCAL smoke.
+
+## As built: S5c, a page's embed is held as a widget is (2026-12-16)
+
+Why: the filter above knew a frame by its name, and only a widget's tile carried it. A page's embed block frames any https page the same way (`frame-src https:`), and block JSON is writable by any collaborator and by imported markdown. The smoke itself said so: "a frame that is not a widget keeps its request". Ruling apps-os S5c, AO83 to AO96.
+
+What changed:
+
+- One name, written once in the app (`src/shared/lib/embed/foreignFrame.ts`), on the embed block's frame, the widget's tile and the database kit's embed; a desktop test holds it equal to `WIDGET_FRAME_NAME` (AO83).
+- The database kit had a second embed that framed any URL, unnamed, and an attachment preview that framed a typed link with no sandbox. The kit now frames a known player's own host only, under the name the host app gives it, and nothing where the host gives none; a linked file is never framed; a typed link is http(s) or refused (AO89, AO90).
+- In the desktop app the page holds back, before asking, any embed, player, media file, picture or icon whose host as written is this machine, the owner's network or a tailnet: a card that says so, with no "embed anyway" (AO87, AO88). An edition that does not filter frames (`local`) frames no embed (AO93).
+- An origin on this machine or the owner's network is never remembered by the guard, and never covered past the count (AO92). Before, a page any collaborator writes could name the whiteboard's or the terminal's origin in a nested frame and cut that frame's workers off loopback for the session.
+
+Measured, Electron 44.8.0, Linux under xvfb:
+
+- A frame inserted by script with the name and `loading="lazy"`, below the fold of a hidden window, is created with the name and is marked; it loads once scrolled to.
+- One framed page walking its frames through new names fills the 4096 remembered origins in 5 to 14 s (two page strategies, twice each, load average 29). Past the count a worker of a public page in a frame of the app's own loses private targets; an own-network origin does not.
+- `widget-frames-smoke.cjs`: 28 of 28. With the embed left unnamed, four lines fail (its private get, post and worker reach the server). With own-network origins remembered again, the line "that frame's worker still reaches this machine" fails.
+- The desktop tour's line for a foreign page's no-cors POST to `app://osionos` now reads 403, from the scheme's own rule, where it read 415 from the JSON-only gate behind it.
+
+Gives up: an embed of a private https address (a NAS with a trusted certificate) is a card in the desktop app until a per-origin consent exists, as for a widget (AO60).
+
+Not here:
+
+- A picture, a video or a sound that the page itself loads from a private address outside an embed or a link card: an image block, a cover, a file cell's thumbnail, the kit's media block. The request is a plain GET from the top frame and no frame filter sees it. Filed as asap#295; it needs its own ruling.
+- `nas.lan`, `router.home`, `x.corp` and a public name that resolves private read as public where the page decides; for a named frame the guard still judges the resolved address of every request.

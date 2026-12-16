@@ -2,7 +2,8 @@
 // What a widget's frame may reach from the app's own window (ruling apps-os AO60). A widget is a
 // page of someone else's, framed inside the app's page, so it runs in the app's own session: the
 // one that reaches the router and the local API on loopback. Nothing a widget frame asks for,
-// nor anything asked from inside it, may go to this machine or the owner's network.
+// nor anything asked from inside it, may go to this machine or the owner's network. A page's
+// embed block frames someone else's page the same way and carries the same name (AO83).
 //
 // A widget frame is known by the name its <iframe> carries when it is created, read once. The
 // framed page can rename itself afterwards (window.name), so the name is never read again: the
@@ -15,9 +16,9 @@
 // starts (a service worker answers a frame's load before any request is seen), and a frameless
 // request from one of them is a widget's.
 //
-// Caveat: the mark is set by the app's own page. A frame that page creates without the name (a
-// link block's embed, the terminal, the files view) is not a widget and is not filtered here;
-// but a worker of an origin that is also a widget's is filtered for both, as they share it.
+// Caveat: the mark is set by the app's own page. A frame that page creates without the name (the
+// terminal, the files view, a first-party app) is not a widget and is not filtered here; but a
+// worker of a public origin that is also a widget's is filtered for both, as they share it.
 // Caveat: origins are remembered until the app quits and are not stored. A service worker left by
 // a widget of an earlier run is unknown until a widget frame goes to its origin again; it runs
 // unknown only if something wakes it with no page of its origin open, and a push or a background
@@ -47,16 +48,25 @@ const isGone = (frame) => {
 // likes; past this count every web origin's frameless request is taken for a widget's, so the
 // memory stays bounded and nothing is let through for it.
 // Caveat: both ways it fails closed, at someone else's cost. Past the count, the workers of every
-// framed page lose this machine and the owner's network until the app restarts. And one frame is
-// enough for one origin: a widget that frames a page of an origin makes that origin's workers a
-// widget's, an embed of the same origin included (ruling apps-os AO81).
+// public framed page lose this machine and the owner's network until the app restarts. And one
+// frame is enough for one origin: a widget that frames a page of an origin makes that origin's
+// workers a widget's, an embed of the same origin included (ruling apps-os AO81).
+// An origin on this machine or the owner's network, as written, is never remembered and never
+// covered past the count (AO92): a widget's frame cannot load there (its request is cancelled),
+// so no widget's worker can exist at it, while a page any collaborator writes could otherwise
+// name the whiteboard's or the terminal's origin in a nested frame and cut its workers off.
+// Measured (Electron 44.8, xvfb, 2026-12-16, load average 29): one framed page walking its
+// frames through new names fills the count in 5 to 14 s, so "past the count" is a state any
+// embed can reach at will, not a rare one. What it costs then: a worker of a public page in a
+// frame of the app's own (a first-party app) loses this machine and the owner's network.
 const ORIGIN_LIMIT = 4096;
 const WEB_ORIGIN = /^https?:\/\//;
 
+/** The web origin of `url` and the host to judge it by, or null for anything else. */
 function webOriginOf(url) {
   try {
-    const origin = new URL(url).origin;
-    return WEB_ORIGIN.test(origin) ? origin : null;
+    const { origin } = new URL(url);
+    return WEB_ORIGIN.test(origin) ? { origin, host: networkHostOf(url) } : null;
   } catch {
     return null;
   }
@@ -65,10 +75,12 @@ function webOriginOf(url) {
 /** The frame tree nodes that are widgets, and the origins their frames went to. O(1) to ask about
  *  an origin, the depth of the frame to ask about a frame; forgetting costs one pass over the
  *  widgets alive, each time a frame is created. */
-function createWidgetFrames({ originLimit = ORIGIN_LIMIT } = {}) {
+function createWidgetFrames({ originLimit = ORIGIN_LIMIT, isOwnHost = () => false } = {}) {
   const marked = new Map();
   const origins = new Set();
   let overflowed = false;
+  // An origin whose host cannot be read is not known to be the owner's: it stays coverable.
+  const onOwnNetwork = (host) => host !== null && isOwnHost(host);
 
   /** frame-created: remember a direct child of the top frame that was born with the widget name. */
   function note(frame, mainFrame) {
@@ -90,15 +102,16 @@ function createWidgetFrames({ originLimit = ORIGIN_LIMIT } = {}) {
   function noteMove(frame, url, mainFrame) {
     let owned = false;
     try { owned = inWidget(frame, mainFrame); } catch { /* gone: nothing will load in it */ }
-    const origin = owned ? webOriginOf(url) : null;
-    if (origin === null || origins.has(origin)) return;
+    const target = owned ? webOriginOf(url) : null;
+    if (target === null || origins.has(target.origin) || onOwnNetwork(target.host)) return;
     if (origins.size >= originLimit) overflowed = true;
-    else origins.add(origin);
+    else origins.add(target.origin);
   }
 
   /** A request with no frame: a worker's, known by the origin that issued it. An opaque origin
    *  ("null") is nobody the app's own page could be, so it is taken for a widget's. */
-  const ownsOrigin = (origin) => typeof origin === "string" && (origin === "null" || origins.has(origin) || (overflowed && WEB_ORIGIN.test(origin)));
+  const ownsOrigin = (origin) => typeof origin === "string"
+    && (origin === "null" || origins.has(origin) || (overflowed && WEB_ORIGIN.test(origin) && !onOwnNetwork(networkHostOf(origin))));
 
   /** True when the request comes from a widget frame, from any frame inside one, or from a worker
    *  of an origin a widget went to. A frame already gone is judged by the origin that asked. */
@@ -119,7 +132,7 @@ function createWidgetFrames({ originLimit = ORIGIN_LIMIT } = {}) {
  * Electron keeps one listener per hook and session: nothing else may register on this session.
  */
 function guardWidgetFrames({ contents, network }) {
-  const frames = createWidgetFrames();
+  const frames = createWidgetFrames({ isOwnHost: network.isOwnNetwork });
   // The session outlives its window, and so do these hooks: a worker of a framed page still asks
   // after the window is closed, when reading the window throws. Then there is no top frame, and
   // the request is judged by the origin that issued it (measured: an exception here stops the
