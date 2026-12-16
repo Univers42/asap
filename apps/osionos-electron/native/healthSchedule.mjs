@@ -1,17 +1,24 @@
-// Apps OS device-side health scheduler (/mnt/storage/dlesieur/research/rulings/apps-os.md AO21).
+// Apps OS device-side health scheduler (ruling apps-os AO21).
 // Inject every time source, randomness and probes to keep scheduling pure and testable
 // without Electron or network access.
 
-// Caveat: two slow endpoints can delay checks for the entire queue.
-const MAX_ACTIVE = 2;
-// Caveat: a brief outage between checks may go unnoticed.
-const MIN_INTERVAL_MS = 60_000;
-// Caveat: slow but reachable endpoints can appear unavailable.
-const PROBE_TIMEOUT_MS = 5_000;
-// Caveat: recovery can go unnoticed for nearly fifteen minutes.
-const MAX_DELAY_MS = 900_000;
-// Caveat: transient failures spread over three checks can still mark an app down.
-const DOWN_AFTER = 3;
+// The ruled limits, in one table a caller may override (a test, or a later re-rule).
+export const HEALTH_LIMITS = Object.freeze({
+  // Caveat: two slow endpoints can delay checks for the entire queue.
+  maxActive: 2,
+  // Caveat: a brief outage between checks may go unnoticed.
+  minIntervalMs: 60_000,
+  // Caveat: slow but reachable endpoints can appear unavailable.
+  probeTimeoutMs: 5_000,
+  // Caveat: recovery can go unnoticed for nearly fifteen minutes.
+  maxDelayMs: 900_000,
+  // Caveat: transient failures spread over three checks can still mark an app down.
+  downAfter: 3,
+});
+
+// Earliest due first; among keys due together, the one checked longest ago, so keys that wait
+// on one shared address take turns instead of starving one another.
+const before = (a, b) => a.due < b.due || (a.due === b.due && a.served < b.served);
 
 function createQueue() {
   const heap = [];
@@ -25,7 +32,7 @@ function createQueue() {
   function rise(i) {
     while (i > 0) {
       const parent = Math.floor((i - 1) / 2);
-      if (heap[parent].due <= heap[i].due) break;
+      if (!before(heap[i], heap[parent])) break;
       swap(i, parent);
       i = parent;
     }
@@ -34,8 +41,8 @@ function createQueue() {
   function sink(i) {
     while (2 * i + 1 < heap.length) {
       let child = 2 * i + 1;
-      if (heap[child + 1]?.due < heap[child].due) child++;
-      if (heap[i].due <= heap[child].due) break;
+      if (heap[child + 1] && before(heap[child + 1], heap[child])) child++;
+      if (!before(heap[child], heap[i])) break;
       swap(i, child);
       i = child;
     }
@@ -48,7 +55,8 @@ function createQueue() {
     heap.pop();
     node.index = -1;
     if (i === heap.length) return;
-    if (heap[i].due < heap[Math.floor((i - 1) / 2)]?.due) rise(i);
+    const parent = heap[Math.floor((i - 1) / 2)];
+    if (parent && before(heap[i], parent)) rise(i);
     else sink(i);
   }
 
@@ -61,24 +69,27 @@ function createQueue() {
   return { push, remove, first: () => heap[0] };
 }
 
-function delay(failures, random) {
-  if (!failures) return MIN_INTERVAL_MS;
-  const ceiling = Math.min(MAX_DELAY_MS, MIN_INTERVAL_MS * 2 ** failures);
-  return Math.max(MIN_INTERVAL_MS, random() * ceiling);
+function delay(failures, random, { minIntervalMs, maxDelayMs }) {
+  if (!failures) return minIntervalMs;
+  const ceiling = Math.min(maxDelayMs, minIntervalMs * 2 ** failures);
+  return Math.max(minIntervalMs, random() * ceiling);
 }
 
 class Scheduler {
   queue = createQueue();
   tracked = new Map();
   active = new Set();
+  // By address, so several keys that share one address share its interval (AO21).
   // Caveat: recent starts survive untracking until the next track or dispatch prunes them.
   cooldown = new Map();
   paused = false;
   dispatching = false;
   armed = Infinity;
 
-  constructor({ probe, onResult, now, setTimer, clearTimer, random }) {
-    Object.assign(this, { probe, onResult, now, setTimer, clearTimer, random });
+  // addressOf(key): what a key's check is sent to. Keys with one address are checked one per
+  // interval between them. Caveat: N apps on one address are each checked every N intervals.
+  constructor({ probe, onResult, addressOf = (key) => key, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, random = Math.random, limits = {} }) {
+    Object.assign(this, { probe, onResult, addressOf, now, setTimer, clearTimer, random, limits: { ...HEALTH_LIMITS, ...limits } });
   }
 
   prune(time) {
@@ -91,7 +102,7 @@ class Scheduler {
   arm() {
     if (this.dispatching) return;
     let next = Infinity;
-    if (!this.paused && this.active.size < MAX_ACTIVE) next = this.queue.first()?.due ?? Infinity;
+    if (!this.paused && this.active.size < this.limits.maxActive) next = this.queue.first()?.due ?? Infinity;
     for (const job of this.active) next = Math.min(next, job.deadline);
     if (next === this.armed) return;
     if (this.armed !== Infinity) this.clearTimer(this.timer);
@@ -107,8 +118,8 @@ class Scheduler {
       const time = this.now();
       node.failures = success ? 0 : node.failures + 1;
       if (success) node.state = "up";
-      else if (node.failures >= DOWN_AFTER) node.state = "down";
-      node.due = time + delay(node.failures, this.random);
+      else if (node.failures >= this.limits.downAfter) node.state = "down";
+      node.due = time + delay(node.failures, this.random, this.limits);
       this.queue.push(node);
       this.onResult(node.key, {
         state: node.state, latencyMs: time - start, failures: node.failures, detail,
@@ -136,16 +147,25 @@ class Scheduler {
       job.controller.abort();
       this.finish(job, false);
     }
-    while (!this.paused && this.active.size < MAX_ACTIVE) {
+    while (!this.paused && this.active.size < this.limits.maxActive) {
       const node = this.queue.first();
       const start = this.now();
       if (!node || node.due > start) break;
       this.queue.remove(node);
       this.prune(start);
+      const address = this.addressOf(node.key);
+      const free = this.cooldown.get(address);
+      if (free > start) {
+        // Another key was just sent to this address: this one waits for the address, not in line.
+        node.due = free;
+        this.queue.push(node);
+        continue;
+      }
       // Map.set preserves insertion order, but prune stops at the first live cooldown.
-      this.cooldown.delete(node.key);
-      this.cooldown.set(node.key, start + MIN_INTERVAL_MS);
-      const job = { node, start, deadline: start + PROBE_TIMEOUT_MS, controller: new AbortController() };
+      this.cooldown.delete(address);
+      this.cooldown.set(address, start + this.limits.minIntervalMs);
+      node.served = start;
+      const job = { node, start, deadline: start + this.limits.probeTimeoutMs, controller: new AbortController() };
       this.active.add(job);
       void this.run(job);
     }
@@ -157,7 +177,7 @@ class Scheduler {
     if (this.tracked.has(key)) return;
     const time = this.now();
     this.prune(time);
-    const node = { key, due: this.cooldown.get(key) ?? time, state: "unknown", failures: 0 };
+    const node = { key, due: this.cooldown.get(this.addressOf(key)) ?? time, served: -1, state: "unknown", failures: 0 };
     this.tracked.set(key, node);
     this.queue.push(node);
     this.arm();
