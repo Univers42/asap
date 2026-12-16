@@ -1,19 +1,22 @@
 // ADR 0118 retired the arm gate: on the installed app, keys typed into a local file land and
 // save with no arm press — after a press, after the page moves focus into the frame, under a
-// cover, after an app switch away and back, and the page keeps the focus it takes from the file.
+// cover, after an app switch away and back, and after the launcher closes with Escape (T7).
+// The page keeps the focus it takes from the file.
+// T7 guards asap #284: the page, not the frame, hands typing back.
 // Run beside a started ASAP Local with an editable grant, on a closed, disposable text file
 // containing "a".
 //   node disk-type-smoke.mjs <debug port> <top-level file name> <absolute path> [--away "<shell cmd>" --back "<shell cmd>"]
 // On 0.6.75 (gate still in) T2, T3 and the old T5 (stolen-focus-then-back) fail and T1, T4 pass
 // (Linux Xvfb, 2026-12-15), so those rows catch the gate; T6 passed there too and proves nothing
 // alone. 0.6.81 had a give-back that failed the new T5 14/20; 0.6.80 0/20.
+// T7 fails on 0.6.82 (Linux Xvfb, 2026-12-16): the launcher closed and the letter never landed.
 // Caveat: a saved row waits 4 s for the autosave debounce, so a slow host can give a noisy but
 // safe FAIL. A person using the window can skew results either way.
 import { execSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { clickRow, connect, evaluate, markOwner, ownerIframe, press, showThisComputer, type, until, verdicts } from "./disk-cdp.mjs";
+import { call, clickRow, connect, evaluate, markOwner, ownerIframe, press, showThisComputer, type, until, verdicts } from "./disk-cdp.mjs";
 
 const [port, name, file, ...options] = process.argv.slice(2);
 const [awayFlag, away, backFlag, back] = options;
@@ -143,6 +146,29 @@ async function pageKeepsFocus() {
   verdict.say(label, pass, detail);
 }
 
+async function key(target, name, code, keyCode) {
+  for (const phase of ["keyDown", "keyUp"]) {
+    await call(target, "Input.dispatchKeyEvent", { type: phase, key: name, code, windowsVirtualKeyCode: keyCode });
+  }
+}
+
+async function launcherReturnsTyping() {
+  await arm();
+  const trigger = `document.querySelector('[aria-haspopup="dialog"][aria-keyshortcuts="Control+K Meta+K"]')`;
+  const point = await evaluate(page, `(() => {
+    const r = ${trigger}?.getBoundingClientRect();
+    return r && { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  })()`);
+  if (!point) throw new Error("launcher_trigger_missing");
+  await press(page, point.x, point.y);
+  const inert = `${trigger}?.hasAttribute("inert")`;
+  if (!await until(() => evaluate(page, inert))) throw new Error("launcher_not_open");
+  await key(page, "Escape", "Escape", 27);
+  // A missing trigger cannot confirm that the launcher closed.
+  if (!await until(() => evaluate(page, `${inert} === false`))) throw new Error("launcher_not_closed");
+  await type(page, "f");
+}
+
 // Monaco renders spaces as nonbreaking spaces and only mounts the visible lines.
 // Caveat: wrapped lines or expanded tabs in a large fixture can make this check fail.
 async function restore() {
@@ -221,6 +247,8 @@ async function smoke() {
     verdicts().skip(awayRow, "no --away/--back");
   }
   await pageKeepsFocus();
+  await reset();
+  await row("T7 launcher-returns-typing", launcherReturnsTyping, "f");
   await reset();
   // The gate's click prompt was the visible sign of its read-only lock; its return means a gate came back.
   const message = "Click in the file to edit it.";
