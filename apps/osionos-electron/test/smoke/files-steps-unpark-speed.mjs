@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { until } from "./machines-page.mjs";
 import { TS_FILES } from "./files-problems-fixture.mjs";
 import { activeTab, aliveIn, chip, openFile, problemRow, sleep } from "./files-problems-probe.mjs";
+import { turnTsProblemsOn } from "./files-steps-problems.mjs";
 
 export const LONG_TS = "wb-long.ts";
 const LINES = 2000;
@@ -66,6 +67,7 @@ async function unparkOnce(ctx, frame, token) {
 }
 
 export async function stepsUnparkSpeed(ctx) {
+  await turnTsProblemsOn(ctx);
   const { p, say, info } = ctx;
   const first = await openFile(ctx, TS_FILES[0]);
   const long = await openFile(ctx, LONG_TS);

@@ -14,6 +14,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { until } from "./machines-page.mjs";
+import { FILES_PAGE, treeRow } from "./machines-frames.mjs";
 import { DISK_ROOT } from "./files-disk-fixture.mjs";
 import { BROKEN_JSON, BROKEN_LINE, BROKEN_TS, FIXED_TEXT, JSON_FILES, TS_FILES } from "./files-problems-fixture.mjs";
 import { activeTab, aliveIn, aliveInPanes, chip, collected, languageWorkers, openFile, paneFrames, problemRow, pss, settle, sleep, startedIn, watchWorkers, workers } from "./files-problems-probe.mjs";
@@ -37,10 +38,51 @@ const OTHER_LANGUAGE_WORKER = /(json|css|html)\.worker/;
 const workUrl = /^(app:\/\/files\/|blob:app:\/\/files\/)/;
 const fileUrl = /^(app:\/\/files\/|blob:|data:)/;
 
+// osionos commit fbd1dc356 turns "Check TypeScript and JavaScript" off by default; turn it on in
+// ui-storage before opening .ts tabs so the problems and memory checks measure TS workers.
+export async function turnTsProblemsOn(ctx) {
+  const { p, c, fr } = ctx;
+  const already = await p.evaluate(`(() => {
+    const raw = localStorage.getItem("ui-storage");
+    const data = raw ? JSON.parse(raw) : {};
+    if (data.state?.tsProblems === true) return true;
+    localStorage.setItem("ui-storage", JSON.stringify({ ...data, state: { ...(data.state ?? {}), tsProblems: true } }));
+    return false;
+  })()`);
+  if (already) return;
+  if (c?.documentsInFlight) {
+    // Caveat: only loads seen after Network.enable count; a load already in flight at attach is not waited on.
+    for (let i = 0; i < 30 && c.documentsInFlight().length; i++) await sleep(500);
+  }
+  await p.send("Page.reload", { ignoreCache: true });
+  // Caveat: fixed 10 s wait after reload mirrors files-smoke.mjs; a slower host may still be mounting frames.
+  await sleep(10_000);
+  await p.evaluate(`(() => {
+    const section = document.querySelector('section[aria-label="This computer"]');
+    const frame = section?.querySelector("iframe");
+    if (!section || !frame || frame.getBoundingClientRect().height > 0) return;
+    [...section.querySelectorAll("button")].find((n) => n.textContent.trim() === "This computer")?.click();
+  })()`);
+  ctx.tree = await fr.find((u) => u.startsWith(FILES_PAGE) && !u.includes("?machine="), `Boolean(${treeRow(TS_FILES[0])})`, 20_000);
+}
+
+async function tsOffByDefault(ctx) {
+  const { p, say } = ctx;
+  const broken = await openFile(ctx, BROKEN_TS);
+  // Caveat: fixed 3 s wait for Monaco to settle; a slower host could report diagnostics after 3 s.
+  await sleep(3000);
+  const zero = broken.pane && await p.evaluate(`Boolean(${chip(0)})`);
+  const status = await p.evaluate(`[...document.querySelectorAll('button[aria-label$=" problems"]')].map((b) => b.getAttribute("aria-label"))`);
+  say("wb73-ts-off-by-default", zero === true, `${BROKEN_TS} ${broken.pane ? "opened" : "never opened"}, status bar ${JSON.stringify(status)}`);
+  const title = await p.evaluate(`[...document.querySelectorAll("[data-tab-id]")].map((t) => t.getAttribute("title")).find((t) => t?.includes(${JSON.stringify(BROKEN_TS)})) ?? null`);
+  if (title) await p.press(`document.querySelector(${JSON.stringify(`button[aria-label="Close ${title}"]`)})`);
+}
+
 // Caveat: B0 and B1 drift with the host (another smoke, page cache, xvfb) by tens of MiB between
 // runs (734-772 tree only on one host, 2026-12-14); only the deltas inside one run are gated, and
 // develop's B0 is compared to this unit's by alternating runs (WB60), not by this absolute line.
 export async function treeAndOneTs(ctx) {
+  await turnTsProblemsOn(ctx);
   const { fr, say, info } = ctx;
   await watchWorkers(await fr.live());
   const before = languageWorkers(fr);
@@ -183,6 +225,9 @@ function wb22(ctx) {
 
 export async function stepsProblems(ctx) {
   if (!ctx.tree) return ctx.say("wb-problems-steps", false, "no tree frame of this computer");
+  await tsOffByDefault(ctx);
+  await turnTsProblemsOn(ctx);
+  if (!ctx.tree) return ctx.say("wb-problems-steps", false, "no tree frame of this computer after reload");
   await treeAndOneTs(ctx);
   await countAndReveal(ctx);
   await tenTabs(ctx);
