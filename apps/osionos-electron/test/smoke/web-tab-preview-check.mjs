@@ -52,7 +52,9 @@ async function probeHtml(ctx, target, port, seen) {
   const view = cdp(target.webSocketDebuggerUrl);
   await view.ready;
   try {
-    await waitFor(() => evaluator(view)(`document.readyState === "complete"`), 10000);
+    // The page's own element, not readyState alone: the target can still hold a blank document that is
+    // already "complete" (release run 49812278842, Linux: getElementById("p") was null).
+    await waitFor(() => evaluator(view)(`document.readyState === "complete" && Boolean(document.getElementById("p"))`), 10000);
     const got = await evaluator(view)(`(async () => {
       const settle = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r("no answer in 5 s"), 5000))]);
       let storage; try { localStorage.length; storage = "readable"; } catch (e) { storage = e.name; }
