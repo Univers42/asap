@@ -56,7 +56,12 @@ function filesFrameKey(key, { fromId, mainFrame }) {
 // The owner's answer to a box over `win`, drawn as every other box is (askOwner); no window, no box.
 const askOver = async (dialog, win, box) => (win ? askOwner(dialog, [win], box) : false);
 
-const writableBox = ({ label, name }) => ({
+// R260: a Finder-locked file says Locked, as Finder's Get Info does, and what unlocking it allows.
+const writableBox = ({ label, name, locked = false }) => (locked ? {
+  buttons: ["Cancel", "Unlock"],
+  message: `“${name}” is locked. Unlock it?`,
+  detail: `In “${label}”.\n\nThis turns off Locked, as unticking it in Finder's Get Info does, so you can save the file. Other programs you run can change it too.`,
+} : {
   buttons: ["Cancel", "Make writable"],
   message: `Make “${name}” writable?`,
   detail: `In “${label}”.\n\nThis adds write permission for you. Other programs you run can change this file too.`,

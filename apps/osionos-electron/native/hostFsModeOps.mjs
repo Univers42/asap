@@ -7,6 +7,7 @@ import { resolveEntry } from "./.generated/hostfs/fs-confine.mjs";
 import { fsFail } from "./.generated/hostfs/fs-errors.mjs";
 import { stat } from "./.generated/hostfs/fs-ops.mjs";
 import { GateRefusal } from "./hostFsLimits.mjs";
+import { finderLocks } from "./finderLock.mjs";
 import { changeOwnerWrite, liftCause, lockable, supported } from "./hostFsMode.mjs";
 import { saveLanding, touchesGit } from "./hostFsWrites.mjs";
 import { refusalOf } from "./hostFsWhy.mjs";
@@ -39,7 +40,7 @@ async function servedReal(roots, root) {
   return served.real;
 }
 
-function createInspection({ roots, editable, spaces, platform, uid, isReadOnly }) {
+function createInspection({ roots, editable, spaces, platform, uid, isReadOnly, locks }) {
   return async function inspect({ root, rel }, lift, before, needEdits = true) {
     const real = needEdits ? await editable(root) : await servedReal(roots, root);
     if (touchesGit(rel)) throw fsFail("ReadOnly");
@@ -53,8 +54,9 @@ function createInspection({ roots, editable, spaces, platform, uid, isReadOnly }
     const landing = await saveLanding(real, rel);
     if (entry !== landing || spaces.refusesSave(root, rel, landing)) throw fsFail("ReadOnly");
     const allowed = lift ? liftCause : lockable;
-    if (!await allowed({ platform, uid, entry, rel, expect, isReadOnly })) throw fsFail("PermissionDenied");
-    return { entry, expect, landing, canonical: path.relative(real, entry) };
+    const cause = await allowed({ platform, uid, entry, rel, expect, isReadOnly, locks });
+    if (!cause) throw fsFail("PermissionDenied");
+    return { entry, expect, landing, canonical: path.relative(real, entry), locked: cause === "locked" };
   };
 }
 
@@ -67,21 +69,21 @@ function createApproval({ roots, inOneBox, sensitiveRefusal, confirmWritable }) 
     if (!lift) return null;
     const folder = await roots.describe(root);
     if (!folder) return { error: "PermissionDenied" };
-    const asked = await inOneBox(() => confirmWritable({ label: folder.label, name: before.canonical }));
+    const asked = await inOneBox(() => confirmWritable({ label: folder.label, name: before.canonical, ...(before.locked ? { locked: true } : {}) }));
     if (asked.refused) return { error: "Interrupted" };
     return asked.answer === true ? null : { ok: true, changed: false };
   };
 }
 
-function createQueue({ reserve, inspect, enqueue, inTurnFile, isReadOnly }) {
+function createQueue({ reserve, inspect, enqueue, inTurnFile, isReadOnly, locks }) {
   return async function queue(session, request, before, lift) {
     const finish = lift ? null : reserve(session);
     // Session timeouts can answer before the change finishes. Keep the reservation until it settles.
     const apply = async () => {
       let changed = false;
       try {
-        const { entry, expect } = await inspect(request, lift, before);
-        const result = await changeOwnerWrite(entry, { lift, expect, verify: () => isReadOnly(entry, false) });
+        const { entry, expect, locked } = await inspect(request, lift, before);
+        const result = await changeOwnerWrite(entry, { lift, expect, locked, locks, verify: () => isReadOnly(entry, false) });
         changed = true;
         return result;
       } finally {
@@ -98,10 +100,10 @@ function createQueue({ reserve, inspect, enqueue, inTurnFile, isReadOnly }) {
 }
 
 export function createModeOps(deps) {
-  const { platform = process.platform, uid = process.getuid?.(), now = Date.now, isReadOnly = checkReadOnly } = deps;
-  const inspect = createInspection({ ...deps, platform, uid, isReadOnly });
+  const { platform = process.platform, uid = process.getuid?.(), now = Date.now, isReadOnly = checkReadOnly, locks = finderLocks } = deps;
+  const inspect = createInspection({ ...deps, platform, uid, isReadOnly, locks });
   const approval = createApproval(deps);
-  const queue = createQueue({ ...deps, reserve: lockBudget(now), inspect, isReadOnly });
+  const queue = createQueue({ ...deps, reserve: lockBudget(now), inspect, isReadOnly, locks });
 
   async function unlockable(session, request) {
     if (session.scope !== null) return { error: "Unsupported" };
