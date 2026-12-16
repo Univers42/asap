@@ -57,18 +57,18 @@ export function createTransfers(deps) {
     if (cut && (await roots.claimedDirs()).some((dir) => isInside(entry, dir))) throw fsFail("PermissionDenied");
     const pages = isWorkspaceRoot(to.root) || (cut && isWorkspaceRoot(from.root));
     if (pages && pageIn(entry, walk)) throw refusedFor("page");
-    return { entry, identity, destReal, destDir, name, walk };
+    return { entry, identity, destReal, destDir, name, walk, sourceDir: relOf(real, path.dirname(entry)) };
   }
 
   async function boxOf(session, { from, to, cut }, ends) {
-    const { destReal, destDir, name, walk } = ends;
+    const { destReal, destDir, name, walk, sourceDir } = ends;
     const target = relOf(destReal, path.join(destDir, name));
     const refused = await deps.sensitiveRefusal(session, to.root, target, { folder: walk.folder });
     if (refused) throw fsFail(refused);
     const [source, dest] = await Promise.all([roots.describe(from.root), roots.describe(to.root)]);
     if (!source || !dest) throw fsFail("PermissionDenied");
     const box = {
-      mode: cut ? "cut" : "copy", from: source.label, to: dest.label, name, folder: walk.folder,
+      mode: cut ? "cut" : "copy", from: source.label, to: dest.label, fromDir: sourceDir, toDir: relOf(destReal, destDir), name, folder: walk.folder,
       count: walk.items.length, bytes: walk.bytes, skipped: walk.skipped,
     };
     return box;

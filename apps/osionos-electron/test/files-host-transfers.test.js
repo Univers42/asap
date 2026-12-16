@@ -48,17 +48,20 @@ it("MW23 a duplicate asks in main's own box naming the source, then lands under 
   assert.equal(fs.readFileSync(path.join(folder, "a copy.md"), "utf8"), "abc");
   const [box] = boxes.filter((b) => b.buttons.includes("Copy"));
   assert.deepEqual([box.defaultId, box.cancelId], [0, 0]);
-  assert.equal(box.message, `Copy “a.md” from “${label}” to “${label}”?`);
+  assert.equal(box.message, `Copy “a.md” within “${label}”?`);
   assert.ok(fs.existsSync(path.join(dir, "data", "files-edition", "transfers.journal")));
 });
 
-it("MW15 Cancel on the paste box leaves both folders as they were", WRITES, async (t) => {
+it("MW15 Cancel on the paste box leaves both folders as they were; the box names the target folder", WRITES, async (t) => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "files-host-transfers-")));
   defer(t, () => fs.rmSync(dir, { recursive: true, force: true }));
-  const { call, session, root, folder } = await host(t, { answer: 0, dir });
+  const { call, session, root, label, folder, boxes } = await host(t, { answer: 0, dir });
   assert.equal((await call({ op: "clip", session, root, rel: "a.md", mode: "copy" })).ok, true);
   assert.deepEqual(await call({ op: "paste", session, root, toDir: "drafts" }), { ok: true, pasted: false });
   assert.deepEqual(fs.readdirSync(path.join(folder, "drafts")), []);
+  // asap #238: the box names the folder the paste goes into, not the root alone.
+  const [box] = boxes.filter((b) => b.buttons.includes("Copy"));
+  assert.equal(box.message, `Copy “a.md” from “${label}” to “${label}/drafts”?`);
 });
 
 // No transfer writes a temp on Windows, and recovery owns a temp by POSIX uid, which Windows lacks.
