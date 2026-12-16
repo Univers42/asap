@@ -102,6 +102,48 @@ test("past the limit of remembered origins every web origin's worker is a widget
   assert.ok(ORIGIN_LIMIT >= 1024);
 });
 
+// AO92: a page any collaborator writes is framed with the mark, so what it names in a nested
+// frame must not be able to cut the whiteboard's or the terminal's own workers off loopback.
+test("an origin on this machine or the owner's network is never remembered, and never covered past the limit", () => {
+  const main = frameOf(null);
+  const isOwnHost = (host) => ["localhost", "127.0.0.1", "[::1]", "192.168.1.20", "nas.lan"].includes(host);
+  const frames = createWidgetFrames({ originLimit: 2, isOwnHost });
+  const embed = frameOf(main, WIDGET_FRAME_NAME);
+  frames.note(embed, main);
+  const nested = frameOf(embed);
+  for (const own of ["http://localhost:3002/", "http://127.0.0.1:4877/x", "https://[::1]:8443/", "https://192.168.1.20:8123/", "https://nas.lan/"]) frames.noteMove(nested, own, main);
+  assert.equal(frames.originCount(), 0);
+  for (const origin of ["http://localhost:3002", "http://127.0.0.1:4877", "https://[::1]:8443", "https://192.168.1.20:8123", "https://nas.lan"]) {
+    assert.equal(frames.owns({ initiatorOrigin: origin }, main), false, origin);
+  }
+  for (const n of [1, 2, 3]) frames.noteMove(nested, `https://o${n}.example/`, main);
+  assert.equal(frames.originCount(), 2);
+  assert.equal(frames.owns({ initiatorOrigin: "https://anything.example" }, main), true);
+  for (const origin of ["http://localhost:3002", "http://127.0.0.1:4877", "https://[::1]:8443", "https://nas.lan"]) {
+    assert.equal(frames.owns({ initiatorOrigin: origin }, main), false, `${origin} after the overflow`);
+  }
+  // The frame itself is still a widget's whatever it asks for: only the frameless judgement changed.
+  assert.equal(frames.owns({ frame: nested, initiatorOrigin: "http://localhost:3002" }, main), true);
+});
+
+// AO83: the page's embed blocks, its widget tiles and the database kit's embeds are all born with
+// one name, written once in the app; a value that drifts from this guard's leaves them unfiltered.
+test("the name the app's page gives a frame of someone else's page is the name this guard reads", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const app = path.join(__dirname, "..", "..", "osionos", "app", "src");
+  const named = /export const FOREIGN_FRAME_NAME = "([^"]+)";/.exec(fs.readFileSync(path.join(app, "shared", "lib", "embed", "foreignFrame.ts"), "utf8"));
+  assert.equal(named && named[1], WIDGET_FRAME_NAME);
+  for (const file of [["shared", "ui", "embed", "WebEmbedFrame.tsx"], ["widgets", "apps-desktop", "ui", "WidgetTile.tsx"]]) {
+    assert.match(fs.readFileSync(path.join(app, ...file), "utf8"), /<iframe\s+name=\{FOREIGN_FRAME_NAME\}/, file.join("/"));
+  }
+});
+
+test("the guard judges an origin by the own-network judge it was given", () => {
+  const source = require("node:fs").readFileSync(require.resolve("../desktop-widget-frames"), "utf8");
+  assert.match(source, /createWidgetFrames\(\{ isOwnHost: network\.isOwnNetwork \}\)/);
+});
+
 /** A window's contents and session as the guard uses them, with the hooks it registered. */
 function fakeWindow() {
   const hooks = {};
