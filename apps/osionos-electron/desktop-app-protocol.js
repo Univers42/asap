@@ -118,13 +118,21 @@ async function relayToBaas(net, baasTarget, request, url) {
 // narrower than the app's, and frame-ancestors has no effect in Report-Only.
 // localApi(request): the files-only Local edition's API (groot ADR 0092), answered in-process on
 // the app's own origin: there is no port for another process or a browser tab to reach.
-// Measured in Electron 44 (files smoke, 2026-12-09): a same-origin fetch reaches this handler
-// with no Origin and no Sec-Fetch-* header, so "Origin must be app://osionos" refused the app
-// itself. What holds instead: a write must be JSON, which makes any cross-origin write (e.g. from
-// app://terminal) a CORS request with a preflight; the preflight carries that foreign Origin and
-// is refused here with no Access-Control-Allow-* header, so the browser never sends the write.
-// Caveat: a same-origin caller cannot be told apart from the app; that is the app itself, and
-// signed-in routes still need its bearer token.
+// Measured in Electron 44.8 (files smokes of 2026-12-09 and 2026-12-16): no request reaches
+// this handler with an Origin, Sec-Fetch-* or Referer header, the app's own included, and no
+// preflight is ever sent to it. So the app cannot be told from another origin here. What keeps
+// another origin's page out is the scheme itself: FILES does not mark it CORS-enabled
+// (appSchemePrivileges, desktop-guards.js), so Chromium refuses every cross-origin request in
+// CORS mode inside the page that asks (CorsDisabledScheme). That is every PUT, PATCH and
+// DELETE, every write with a JSON body, and every read of an answer. What still arrives from
+// another origin is a no-cors request: a GET, or a POST with a form's content type, its answer
+// unreadable to the sender. The JSON-only rule below is what stops that POST.
+// The OPTIONS and Origin refusals stay for a runtime that sends them.
+// Caveat: with corsEnabled on the scheme (FULL and LOCAL until Univers42/asap#287), a framed
+// page of another origin sends any request and reads the answer; signed-in routes are then
+// held by the bearer token alone. The DELETE pass below is safe only without that privilege
+// (ruling embedded-brain-board CS2).
+// A same-origin caller cannot be told apart from the app; that is the app itself.
 const SAFE_METHODS = new Set(["GET", "HEAD"]);
 function refuseForeignWrite(request) {
   if (SAFE_METHODS.has(request.method)) return null;
