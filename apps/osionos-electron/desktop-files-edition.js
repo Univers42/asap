@@ -70,9 +70,9 @@ async function startRouter({ load, routerBinary, router = null, userDataDir, saf
 }
 
 // Sequence the one keychain read after the window is visible (KA1-KA3), then run launch offers.
-function openAfterWindow({ win, openDatabases, onUnlocked = () => {}, appHealth = null, delayMs = 100, fallbackMs = 15_000 }) {
-  // The health checks need the window to answer to; a failure there never stops the databases.
-  if (appHealth) Promise.resolve().then(appHealth).catch((e) => console.error("[desktop] app health:", e?.message ?? e));
+function openAfterWindow({ win, openDatabases, onUnlocked = () => {}, apps = null, delayMs = 100, fallbackMs = 15_000 }) {
+  // The apps' channels need the window to answer to; a failure there never stops the databases.
+  if (apps) Promise.resolve().then(apps).catch((e) => console.error("[desktop] apps:", e?.message ?? e));
   let started = false;
   let delayTimer = null;
   let fallbackTimer = null;
@@ -140,11 +140,15 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, firstWo
   let appWritten = null;
   const { readLocalApps, appAddressReader } = await load("localApps.mjs");
   return {
-    // electron { session, ipcMain, app, allowed, window }: see desktop-app-health.js. Resolves to null when health is off.
-    startAppHealth: (electron) => require("./desktop-app-health").startAppHealth({
-      ...electron, nativeDir, stateFile: path.join(userDataDir, "files-edition", "app-health.json"), scope: `user:${registry.ownerId}`,
-      apps: { rows: () => readLocalApps(appsFile), ...appAddressReader(codec), ownPorts: reservedPorts, onWritten: (listener) => { appWritten = listener; } },
-    }),
+    // electron { session, ipcMain, app, allowed, window }: the dropped-shortcut reader, then the health
+    // checks (desktop-app-drop.js, desktop-app-health.js). Resolves to null when health is off.
+    startApps: (electron) => {
+      require("./desktop-app-drop").registerAppDrop({ ipcMain: electron.ipcMain, allowed: electron.allowed, nativeDir, parse: codec.parseDroppedFile });
+      return require("./desktop-app-health").startAppHealth({
+        ...electron, nativeDir, stateFile: path.join(userDataDir, "files-edition", "app-health.json"), scope: `user:${registry.ownerId}`,
+        apps: { rows: () => readLocalApps(appsFile), ...appAddressReader(codec), ownPorts: reservedPorts, onWritten: (listener) => { appWritten = listener; } },
+      });
+    },
     localApi: createLocalApi({ session, registry, databases, serve, ai: { provider, guessCounter: createDayCounter({ file: path.join(userDataDir, "files-edition", "ai-guess-day.json") }) }, integrations, composio: composioApi, systems, machines, platform,
       appsFiles: { file: appsFile, installedFile: path.join(userDataDir, "files-edition", "installed-apps.json"), onWritten: (change) => appWritten?.(change) },
       rules: codec,
