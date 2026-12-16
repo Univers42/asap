@@ -2,11 +2,14 @@
 // ADR 0112 HL8: a live preview tab of a folder on this computer reloads when a file under the
 // token's root changes on disk; a single-file token (PDF, image) reloads only for its own file.
 // Every reload goes through the HL6 pace, refreshes the token as its own tab (HL4) and puts the
-// scroll back when the page came back at the same address (HL10). Machine pages are not watched.
+// scroll back when the page came back at the same address (HL10). A machine page has no watcher
+// (the SFTP lane stays single): it reloads on the app's own save of a file under its folder on that
+// machine (asap #242), so a save by another program there is not followed.
 // Caveat: fs.watch drops events past Linux's inotify watch limit, on network shares and on some
 // FUSE mounts; there the page does not follow saves and the toolbar's reload still works. An HTML
 // file opened at the top of a big tree ($HOME) watches that whole tree.
 const { watch: fsWatch } = require("node:fs");
+const { posix } = require("node:path");
 const { tokenOf } = require("./desktop-browser-preview.js");
 const { createReloadGate } = require("./desktop-preview-reload.js");
 const { captureScroll, restoreScroll } = require("./desktop-preview-scroll.js");
@@ -62,7 +65,7 @@ function createPreviewLive({ previews, contentsOf, timers = globalThis, now = Da
     if (!state) return;
     followed.delete(tabId);
     if (state.timer) timers.clearTimeout(state.timer);
-    state.watcher.close();
+    state.watcher?.close();
     gate.drop(state.token);
   }
 
@@ -70,6 +73,8 @@ function createPreviewLive({ previews, contentsOf, timers = globalThis, now = Da
     forget(tab.id);
     const token = tokenOf(url);
     const entry = token ? previews.entryOf(token) : null;
+    const scope = entry?.source?.scope;
+    if (entry && !entry.folder && scope) followed.set(tab.id, { token, timer: null, watcher: null, scope, tab });
     if (!entry || !entry.folder) return;
     const state = { token, timer: null, watcher: null };
     const onChange = (_event, name) => {
@@ -86,7 +91,18 @@ function createPreviewLive({ previews, contentsOf, timers = globalThis, now = Da
     followed.set(tab.id, state);
   }
 
-  return { follow, forget, reload };
+  // A save main landed on `machine` at the absolute posix `path` (remoteEdits onSaved).
+  function saved({ machine, path }) {
+    for (const state of followed.values()) {
+      const { scope } = state;
+      if (!scope || scope.machine !== machine || typeof path !== "string") continue;
+      const rel = posix.relative(scope.folder, path);
+      if (!rel || rel.startsWith("..") || posix.isAbsolute(rel) || !isWatchedChange(rel, null)) continue;
+      state.timer ??= timers.setTimeout(() => { state.timer = null; reload(state.tab); }, SETTLE_MS);
+    }
+  }
+
+  return { follow, forget, reload, saved };
 }
 
 module.exports = { createPreviewLive, isWatchedChange };

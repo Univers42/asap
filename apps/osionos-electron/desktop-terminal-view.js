@@ -25,6 +25,11 @@ const MIN_SIZE = { width: 120, height: 60 };
 // that click opens nothing; the owner clicks again.
 const OPEN_WAIT_MS = 30_000;
 
+// #249: the Run box hands focus back to the window a moment after it closes, and at load 25 one task
+// in eight asked before it came, so TO3 refused it. A start after the box waits this long for it.
+// Caveat: a focus slower than this still refuses the task ("could not start"); the owner runs it again.
+const FOCUS_BACK_MS = 2000;
+
 const toViewBounds = (rect, zoom, content) => viewBounds(rect, zoom, content, MIN_SIZE);
 
 // The owner's chord between the page and the shell; the renderer binds the same key to the dock.
@@ -151,6 +156,17 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
     return true;
   }
 
+  // Settles once the main window has focus, or after FOCUS_BACK_MS; open() still checks it (TO3).
+  function focusBack() {
+    const win = mainWindow();
+    if (!live(win) || win.isFocused()) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => { clearTimeout(timer); win.removeListener("focus", done); resolve(); };
+      const timer = setTimeout(done, FOCUS_BACK_MS);
+      win.once("focus", done);
+    });
+  }
+
   // VS Code's terminal menu Paste (ADR 0109 WB3) reads through main, never the page's own
   // navigator.clipboard, so it is held with the keys (TP7): a page that moved the view under the
   // owner's pointer gets no paste from the menu item that landed there either. The guard is
@@ -174,6 +190,7 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
 
   return {
     open,
+    focusBack,
     readClipboard,
     popMenu,
     contents: () => (view && !view.webContents.isDestroyed() ? view.webContents : null),
@@ -201,4 +218,4 @@ function createTerminalView({ endShells, mainWindow, allowed, now = Date.now, Vi
   };
 }
 
-module.exports = { createTerminalView, toViewBounds, KEY_HOLD_MS };
+module.exports = { createTerminalView, toViewBounds, KEY_HOLD_MS, FOCUS_BACK_MS };

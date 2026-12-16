@@ -5,7 +5,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { toViewBounds, KEY_HOLD_MS } = require("../desktop-terminal-view");
+const { toViewBounds, KEY_HOLD_MS, FOCUS_BACK_MS } = require("../desktop-terminal-view");
 const { contents, event, key, CHORD, keyIsDropped, setup } = require("./support/terminal-view-fakes");
 const { OPAQUE_BACKGROUND } = require("../desktop-window-glass");
 
@@ -135,6 +135,25 @@ describe("the files edition's terminal view", () => {
     assert.equal(s.view().webContents.focusCalls, 0, "a sub-frame");
     s.terminal.showFromApp(event(s.app));
     assert.equal(s.view().webContents.focusCalls, 1);
+  });
+
+  it("#249: focusBack settles at once when focused, on the focus event, or after FOCUS_BACK_MS, and leaves no listener", async (t) => {
+    await setup().terminal.focusBack();
+    const late = setup({ focused: false });
+    let settled = false;
+    const waiting = late.terminal.focusBack().then(() => { settled = true; });
+    await Promise.resolve();
+    assert.equal(settled, false, "waits while the Run box still has focus");
+    late.win.focused = true;
+    late.win.emit("focus");
+    await waiting;
+    assert.equal(late.win.listens("focus"), false);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const never = setup({ focused: false });
+    const gaveUp = never.terminal.focusBack();
+    t.mock.timers.tick(FOCUS_BACK_MS);
+    await gaveUp;
+    assert.equal(never.win.listens("focus"), false);
   });
 
   it("TP6b: Ctrl+` in the main window focuses the shown view; in the view it hands focus back", () => {

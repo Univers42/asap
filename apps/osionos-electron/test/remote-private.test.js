@@ -106,7 +106,6 @@ test("MC16 first blocker stays in main and prevents the entire repair", async ()
     ["root", "/", { mode: 0o777, uid: 42 }], ["root", "/notes/a", { uid: 0 }],
     ["other", "/notes/a/b", { uid: 43 }], ["other", "/notes/a", { kind: "link" }],
     ["still-shared", "/notes/a", { mode: 0o1777 }], ["admin", "/notes/a", {}],
-    ["special", "/notes/a", { mode: 0o2775 }],
   ]) {
     const { nodes, client, repair, boxes, changes } = await setup();
     Object.assign(nodes[at], patch);
@@ -208,6 +207,24 @@ test("MC18 OpenSSH 777 becomes 755 through READ and FSETSTAT alone", { skip }, a
   assert.equal(mode(dir), 0o755);
   assert.deepEqual(requests.map((req) => req.type), [1, 7, 7, 3, 8, 10, 4, 7]);
   assert.equal(requests.find((req) => req.op === "open").rest.readUInt32BE(), 1);
+});
+
+test("R262 OpenSSH narrows a setgid 2775 folder to 2755 and a sticky 1777 one to 1755, keeping the bits", { skip }, async (t) => {
+  const { dir, client } = await server(t);
+  const { applyPrivate } = await import("../native/remotePrivate.mjs");
+  for (const [before, after] of [[0o2775, 0o2755], [0o1777, 0o1755]]) {
+    fs.chmodSync(dir, before);
+    const node = await client.inspect(dir);
+    assert.equal(node.mode, before);
+    assert.deepEqual(await applyPrivate(client, [{ path: dir, node, after }]), { changed: 1, of: 1, stopped: null });
+    assert.equal(mode(dir), after);
+  }
+});
+
+test("R262 the plan narrows a setgid folder instead of refusing it", async () => {
+  const { planPrivate } = await import("../native/remotePrivate.mjs");
+  const nodes = [{ kind: "dir", uid: 0, gid: 0, mode: 0o755 }, { kind: "dir", uid: 42, gid: 17, mode: 0o2775 }];
+  assert.deepEqual(planPrivate(nodes, ["/", "/team"], { uid: 42 }), { folders: [{ path: "/team", node: nodes[1], after: 0o2755 }] });
 });
 
 test("MC18 a link swap before OPEN fails FSTAT and leaves both folders alone", { skip }, async (t) => {
@@ -333,7 +350,7 @@ test("review MC17: both boxes write out control and bidi characters of a machine
   const box = machinePrivateBox({ label: "Notes", machine: "Box", group: "group 17", folders: [{ path, before: "rwxrwxrwx", after: "rwxr-xr-x" }] });
   const [line] = box.detail.split("\n");
   assert.equal(line, "/notes/x\\u{a}fake line\\u{202e}evil  rwxrwxrwx → rwxr-xr-x");
-  const told = machineCannotRepairBox({ machine: "Box", path, repair: "special" });
+  const told = machineCannotRepairBox({ machine: "Box", path, repair: "other" });
   assert.ok(!/[\n\u202e]/u.test(told.message));
-  assert.match(told.detail, /setuid, setgid or sticky/);
+  assert.match(told.detail, /not a folder owned by your account/);
 });

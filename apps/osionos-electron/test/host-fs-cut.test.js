@@ -112,7 +112,8 @@ describe("Cut and paste across This computer roots (MW29-MW32)", { skip: process
   it("inside one root a cut is a move with no box, and into its own folder it does nothing", async () => {
     await cut("x.txt");
     assert.deepEqual(await paste("", ID_A), { ok: true, pasted: false });
-    assert.deepEqual(await paste("dir", ID_A), { ok: true, pasted: true, rel: "dir/x.txt", kept: [] });
+    // `from` lets the frame's open tabs follow the moved file (asap #239).
+    assert.deepEqual(await paste("dir", ID_A), { ok: true, pasted: true, rel: "dir/x.txt", from: "x.txt", kept: [] });
     assert.equal(rig.read(ID_A, "dir/x.txt"), "hello");
     assert.deepEqual(rig.boxes, []);
   });

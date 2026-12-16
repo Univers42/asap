@@ -77,6 +77,20 @@ const DOCK_TAB = `document.querySelector('[data-dock-tab][aria-selected="true"]'
 // and the box still up, which the notice verdicts then report as "notice null".
 const RUN_KEYS = ["Tab", "Tab", "Return"];
 
+// A press sent within about a second of the Run panel showing can reach no frame at all: measured on
+// installed 0.6.86, the frame saw no pointerdown and sent no runTask, while the same press 2 s later
+// ran. The pointer rests on Run until the frame reports it hovered, as a person's pointer does.
+// Caveat: hover proves the frame takes pointer input, not that the button is still there for the press.
+async function hoverReady(ctx, frame) {
+  const spot = await ctx.fr.at(frame, IFRAME, RUN);
+  if (!spot) return false;
+  // Moved again on every poll: a move the frame missed is not replayed when it becomes ready.
+  return until(async () => {
+    await ctx.p.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: spot.x, y: spot.y });
+    return ctx.fr.evaluate(frame, `Boolean(${RUN}?.matches(":hover"))`);
+  }, Boolean, 5000);
+}
+
 // One press and one Run answer; the notice main's answer left in the view (a press clears the last one).
 async function runOnce(ctx, frame) {
   await ctx.box.pace();
@@ -86,6 +100,7 @@ async function runOnce(ctx, frame) {
     await ctx.fr.press(frame, IFRAME, `${RUN}?.closest("li")?.querySelector("span")`);
     await until(() => ctx.fr.evaluate(frame, `${RUN}?.disabled`), (d) => d === false, 5000);
   }
+  await hoverReady(ctx, frame);
   await ctx.fr.press(frame, IFRAME, RUN);
   const boxName = await ctx.box.answer(RUN_KEYS);
   const notice = await until(() => ctx.fr.evaluate(frame, NOTICE), Boolean, 10_000);

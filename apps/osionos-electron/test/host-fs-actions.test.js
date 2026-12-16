@@ -111,7 +111,7 @@ describe("host actions (ADR 0109 WB4 WB5 WB6)", { skip: process.platform === "wi
     for (const op of OPS) {
       assert.deepEqual((await ask({ ...op, session, root: ID_A, rel: ".GIT" })).body, { error: "PermissionDenied", why: "git" });
       assert.deepEqual((await ask({ ...op, session, root: ID_A, rel: "g" })).body, { error: "PermissionDenied", why: "git" });
-      assert.deepEqual((await ask({ ...op, session, root: ID_A, rel: "out" })).body, { error: "PermissionDenied" });
+      assert.deepEqual((await ask({ ...op, session, root: ID_A, rel: "out" })).body, { error: "PermissionDenied", why: "link-outside" });
     }
     assert.deepEqual([clip, revealed, opened], ["before", [], []]);
   });
@@ -163,8 +163,10 @@ describe("the desktop tree opens no path (WB6)", () => {
   // ADR 0111: the web tab's "open in system browser" is the third, and opens only the tab's own
   // http(s) URL after isBrowsableUrl, the same kind of target as main.js's link handlers. The fourth
   // is Composio's sign-in page for an app (ruling integrations IN29), handed to native/composio.mjs,
-  // which opens only https *.composio.dev links (isComposioLink).
-  it("has no shell.openPath, and openExternal only at main.js's two link handlers, Composio's sign-in and the web tab's one", () => {
+  // which opens only https *.composio.dev links (isComposioLink). The fifth is Open in Browser (ADR 0117
+  // HL14): the file URL of a realpath hostFsActions checked as an HTML page in a local root. The sixth is a
+  // live server's own http://127.0.0.1 address (ADR 0122), refused unless it has that exact shape.
+  it("has no shell.openPath, and openExternal only at main.js's two link handlers, Composio's sign-in, the web tab's one and Open in Browser", () => {
     const hits = [];
     for (const file of sources(root)) {
       fs.readFileSync(file, "utf8").split("\n").forEach((line, index) => {
@@ -178,6 +180,12 @@ describe("the desktop tree opens no path (WB6)", () => {
     assert.equal(external.filter((hit) => /composio: \{ confirm: confirmComposio, confirmRun: confirmComposioRun, openExternal: \(u\) => shell\.openExternal\(u\) \}/.test(mainLines[Number(hit.split(":").at(-1)) - 1])).length, 1, hits.join("\n"));
     const webTab = hits.filter((hit) => hit.startsWith("openExternal desktop-browser.js:"));
     assert.equal(webTab.length, 1, hits.join("\n"));
-    assert.deepEqual(hits.filter((hit) => !external.includes(hit) && !webTab.includes(hit)), []);
+    const page = hits.filter((hit) => hit.startsWith("openExternal desktop-host-actions.js:"));
+    const hostLines = fs.readFileSync(path.join(root, "desktop-host-actions.js"), "utf8").split("\n");
+    assert.deepEqual(page.map((hit) => hostLines[Number(hit.split(":").at(-1)) - 1].trim()), [
+      "openInBrowser: (real) => shell.openExternal(pathToFileURL(real).href),",
+      "openServed: (url) => (SERVED_URL.test(url) ? shell.openExternal(url) : Promise.reject(new Error(\"not a live server address\"))),",
+    ]);
+    assert.deepEqual(hits.filter((hit) => !external.includes(hit) && !webTab.includes(hit) && !page.includes(hit)), []);
   });
 });

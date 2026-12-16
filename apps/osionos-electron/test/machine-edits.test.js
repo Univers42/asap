@@ -9,6 +9,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { sftpServerSkipReason, reply } = require("./support/fake-sftp-server.js");
 const { CREATE, world, assertNoLeak, asPosixRename } = require("./support/machine-edits-world.js");
+const { MACHINE } = require("./support/machine-fs-world.js");
 
 const load = (name) => import(pathToFileURL(path.join(__dirname, "..", "native", name)).href);
 const skip = sftpServerSkipReason() ?? false;
@@ -143,4 +144,13 @@ test("MS23: every write answer and every why names no remote path, user or host,
   assert.deepEqual(whys, ["git", "name", "shared-path"]);
   for (const why of whys) assert.ok(Object.hasOwn(MACHINE_WHY, why));
   assertNoLeak(at);
+});
+
+test("#242: a landed save tells the live previews its machine and path; a refused one tells nothing", { skip }, async (t) => {
+  const told = [];
+  const at = await world(t, { host: { previewSaved: (saved) => told.push(saved) } });
+  await at.ask({ op: "allowEdits" });
+  assert.deepEqual(await at.save("a.md", "hi"), { ok: true, saved: 2 });
+  assert.deepEqual(await at.save("a.md", "again"), { error: "AlreadyExists" });
+  assert.deepEqual(told, [{ machine: MACHINE, path: path.posix.join(at.notes, "a.md") }]);
 });

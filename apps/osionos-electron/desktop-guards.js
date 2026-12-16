@@ -100,9 +100,15 @@ const FILES_PAGE = "app://files/index.html";
 const MACHINE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isFilesPage = (url) => url === FILES_PAGE || (typeof url === "string" && url.startsWith(`${FILES_PAGE}?machine=`) && MACHINE_ID.test(url.slice(FILES_PAGE.length + 9)));
 
-// filesFrame: main serves app://files (files edition, folders on), so the app may frame its one page, as the tree and as each file pane.
+// The drop overlay (tree-row-to-page-body ruling, TD-13): a static page of the files origin the app
+// lays over a page while a tree row is dragged, so the browser has a same-process drop target. Exact,
+// and deliberately NOT a files page: isFilesPage stays false for it, so filesFrameKey gives it no key
+// and it can run no api/fs op.
+const DROP_PAGE = "app://files/drop.html";
+
+// filesFrame: main serves app://files (files edition, folders on), so the app may frame its one page, as the tree and as each file pane, and the drop overlay.
 function isAllowedSubframeUrl(url, { filesFrame = false } = {}) {
-  if (isFilesPage(url)) return filesFrame;
+  if (isFilesPage(url) || url === DROP_PAGE) return filesFrame;
   // WHY: subframes may only embed remote http(s) pages; frame-src narrows further.
   // about:blank is the initial document of every iframe. data:application/pdf is the
   // attachment preview (FilePreviewModal frames the stored data: URL); it opens in the
@@ -233,6 +239,7 @@ module.exports = {
   isAppPageUrl,
   isAllowedSubframeUrl,
   FILES_PAGE,
+  DROP_PAGE,
   isFilesPage,
   MACHINE_ID,
   senderAllowed,

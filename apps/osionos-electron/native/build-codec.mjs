@@ -23,6 +23,7 @@ await build({
       'export { rendersTheSame } from "@/features/page-file/model/bodyFidelity";',
       'export { normalizeAppAddress, customAppWrite, appAddressChanged } from "../scripts/bridge-custom-app-rules.mjs";',
       'export { readEndpoints, healthUrl, classOfResolvedAddress } from "@/features/marketplace/model/appEndpoints";',
+      'export { parseDroppedFile } from "@/features/marketplace/model/droppedApp";',
     ].join("\n"),
     resolveDir: appSrc, loader: "ts",
   },

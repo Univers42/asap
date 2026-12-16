@@ -39,8 +39,9 @@ export function createAppHealth({ scope, rows, endpointsOf, targetOf, probe, cre
       if (!target) return;
       // The scheduler gives no detail when it aborted a check that ran out of time.
       const detail = answer || { ok: false, outcome: "timeout" };
-      // Hysteresis (up after one answer, down after three misses) is the scheduler's; a changed
-      // or refused address is a fact about the address, shown at once.
+      // Hysteresis is the scheduler's (up after one answer; down at the first miss of an address
+      // never seen answering, after three misses of one that was); a changed or refused address
+      // is a fact about the address, shown at once.
       const shown = detail.ok || detail.outcome === "address_changed" || detail.outcome === "refused_address" ? detail.outcome : state;
       publish(key, { appId: target.appId, endpointId: target.endpoint.id, origin: target.endpoint.origin, state: shown === "unknown" ? "checking" : shown, failures, ...detail });
     },
@@ -112,6 +113,12 @@ export function createAppHealth({ scope, rows, endpointsOf, targetOf, probe, cre
       sync();
     },
     list: () => [...states.values()],
+    // The class a NAMED address of this app first resolved to, for the app's views (AO33): the
+    // same pin the checks compare with, so a view and a check cannot disagree on an address.
+    pinsOf: (appId) => ({
+      get: (endpoint) => pins.get(keyOf(scope, appId, endpoint.id)),
+      set: (endpoint, word) => pins.set(keyOf(scope, appId, endpoint.id), word),
+    }),
     pause: () => scheduler.pause(),
     resume: () => scheduler.resume(),
     size: () => targets.size,

@@ -27,7 +27,7 @@ function fakeWatch() {
 
 function fakeUi() {
   const built = [];
-  return { built, ui: { Menu: { buildFromTemplate: (template) => { built.push(template); return { popup: () => {} }; } }, clipboard: {}, dialog: {} } };
+  return { built, ui: { Menu: { buildFromTemplate: (template) => { built.push(template); return { once: () => {}, popup: () => {} }; } }, clipboard: {}, dialog: {} } };
 }
 
 // A reload that finishes at once, so the pace's one-in-flight lets the next start.

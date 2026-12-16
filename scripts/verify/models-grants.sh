@@ -62,6 +62,11 @@
 #   scripts/verify/models-grants/chat-autopost-checks.sql: ai_autopost is boolean NOT NULL
 #   DEFAULT false, a NULL is refused (23502), service_role may set it, anon and
 #   authenticated may not (42501)
+#   aa1 the per-scope app approvals (osionos-workspace-app-approvals-migration.sql), in
+#   scripts/verify/models-grants/app-approvals-checks.sql: the primary key, the scope-kind,
+#   state, decider and digest CHECKs (23514), one row per app and scope (23505), service_role
+#   writes, anon and authenticated may not read (42501), and the app's page cascades ·
+#   aa_rollback its rollback twice leaves no table, the migration then restores it
 #
 #   The account plane (models/osionos-account-foundation-migration.sql, ADR 0028),
 #   in scripts/verify/models-grants/account-checks.sql, piped after checks.sql into
@@ -631,7 +636,7 @@ run_checks() {
 	# A checks.sql error is echoed, then read back anyway: a missing row is a FAIL.
 	# checks.sql and account-checks.sql go into ONE psql: one stream, so the two
 	# isolation rows stay last, and one transaction for the k5/k6 GUCs.
-	if ! cat "${FIX}/checks.sql" "${FIX}/chat-autopost-checks.sql" "${FIX}/account-checks.sql" |
+	if ! cat "${FIX}/checks.sql" "${FIX}/chat-autopost-checks.sql" "${FIX}/app-approvals-checks.sql" "${FIX}/account-checks.sql" |
 		psql_rows >"${WORK}/checks-$1.out" 2>"${WORK}/checks-$1.err"; then
 		note "the check files did not run to completion"
 		sed 's/^/  | /' "${WORK}/checks-$1.err" >&2
@@ -703,6 +708,7 @@ run_checks() {
 	check_count "$1" ta2 thread_answers_context
 	check_count "$1" ta3 thread_answers_acl
 	check_count "$1" ap1 chat_ai_autopost
+	check_count "$1" aa1 app_approvals
 	check_count "$1" k1 account_role_reach
 	check_count "$1" k2 account_plane_rls
 	check_count "$1" k3 account_plane_expected
@@ -798,6 +804,7 @@ run_checks() {
 	p4_activity_maintain_concurrent "$1"
 	p4_activity_maintain_lock_timeout "$1"
 	p4_activity_registry_reapply "$1"
+	aa_rollback "$1"
 	# Before check_standalone: it drops the account tables, which the races need.
 	run_races "$1"
 	probe "$1" K1 authenticated "SELECT count(*) FROM public.osionos_sessions"
@@ -1063,6 +1070,24 @@ p4_activity_maintain_lock_timeout() {
 		pass "$1" "p4_activity_maintain_lock_timeout" "gave up after ${ac_dt}s with ok = f while the table was locked"
 	else
 		fail "$1" "p4_activity_maintain_lock_timeout" "result=[${ac_got}] after ${ac_dt}s (want f in under 5s); $(head -1 "${WORK}/ac-lt-$1.err")"
+	fi
+}
+
+# aa_rollback <scenario> — the app approvals rollback, run twice, leaves no table and no error;
+# the migration then puts back a table with the same key, RLS forced and service_role alone on
+# it (apps-os AO47). aa1 has already proved the shape; check_idempotent replays it after this.
+aa_rollback() {
+	aa_bad=0
+	for _ in 1 2; do
+		apply "${MODELS_DIR}/rollback/osionos-workspace-app-approvals-rollback.sql" || aa_bad=1
+	done
+	aa_gone="$(printf "SELECT coalesce(to_regclass('public.osionos_app_approvals')::text, 'gone');\n" | psql_rows)"
+	apply "${MODELS_DIR}/osionos-workspace-app-approvals-migration.sql" || aa_bad=1
+	aa_back="$(printf "SELECT c.relrowsecurity::text || c.relforcerowsecurity::text || (SELECT count(*) FROM pg_policies WHERE tablename = 'osionos_app_approvals') || coalesce((SELECT string_agg(DISTINCT grantee, ',' ORDER BY grantee) FROM information_schema.role_table_grants WHERE table_name = 'osionos_app_approvals' AND grantee NOT IN ('postgres')), 'none') FROM pg_class c WHERE c.oid = to_regclass('public.osionos_app_approvals');\n" | psql_rows)"
+	if [ "${aa_bad}" = 0 ] && [ "${aa_gone}" = gone ] && [ "${aa_back}" = "truetrue1service_role" ]; then
+		pass "$1" "aa_rollback" "the rollback twice left no table; the migration restored it for service_role alone"
+	else
+		fail "$1" "aa_rollback" "apply_failed=${aa_bad} after_rollback=${aa_gone} after_reapply=${aa_back}"
 	fi
 }
 

@@ -34,11 +34,11 @@ describe("web tab wiring", () => {
     assert.equal((main.match(/createBrowserTabs|registerBrowserIpc|webTabFor/g) || []).length, 0);
   });
 
-  it("LP6/LP8: main registers asap-preview standard and secure only, and hands the files ops the web tab's mint and reserve", () => {
+  it("LP6/LP8: main registers asap-preview standard and secure only, and hands the files ops the web tab's mint, reserve and machine-save hook (#242)", () => {
     const main = source("main.js");
     assert.match(main, /\{ scheme: "asap-preview", privileges: \{ standard: true, secure: true \} \}/);
     assert.equal((main.match(/asap-preview/g) || []).length, 1);
-    assert.match(main, /hostActionsFor\(\{[^\n]*, preview: webTab && webTab\.mintPreview, previewBuffer: webTab && webTab\.reservePreview, previewSource: webTab && webTab\.mintPreviewSource \}\)/);
+    assert.match(main, /hostActionsFor\(\{[^\n]*, preview: webTab && webTab\.mintPreview, previewBuffer: webTab && webTab\.reservePreview, previewSource: webTab && webTab\.mintPreviewSource, previewSaved: webTab && webTab\.machineSaved \}\)/);
   });
 
   // HL1: a regex over the line passes `corsEnabled: false` and misses a key added on another line;
@@ -50,6 +50,16 @@ describe("web tab wiring", () => {
     const preview = schemes.filter((entry) => entry.scheme === "asap-preview");
     assert.equal(preview.length, 1);
     assert.deepEqual({ ...preview[0].privileges }, { standard: true, secure: true });
+  });
+
+  it("FR2 (asap #245): asap-font is exactly { standard, secure, corsEnabled }, the preview's only CORS scheme", () => {
+    const list = source("main.js").match(/registerSchemesAsPrivileged\((\[[\s\S]*?\])\);/);
+    const schemes = vm.runInNewContext(`(${list[1]})`);
+    const fonts = schemes.filter((entry) => entry.scheme === "asap-font");
+    assert.equal(fonts.length, 1);
+    assert.deepEqual({ ...fonts[0].privileges }, { standard: true, secure: true, corsEnabled: true });
+    const cors = [...schemes.filter((entry) => entry.privileges.corsEnabled).map((entry) => entry.scheme)];
+    assert.deepEqual(cors, ["app", "asap-font"]);
   });
 
   it("C12: main answers the browser channels only behind the app's top frame check", () => {

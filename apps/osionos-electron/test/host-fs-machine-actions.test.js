@@ -12,17 +12,18 @@ describe("host actions on a machine root (ADR 0109 WB8)", { skip: process.platfo
       copyText: (text) => copied.push(text),
       reveal: (real) => called.push(["reveal", real]),
       openTerminal: async (real) => { called.push(["openTerminal", real]); return true; },
+      openInBrowser: async (real) => called.push(["openInBrowser", real]),
     };
     const built = await setup(t, { host });
     return { ...built, copied, called };
   }
 
-  it("refuses reveal, an absolute copy and a terminal from the machine's session, and a local one cannot name the root (MW71)", async (t) => {
+  it("refuses reveal, an absolute copy, a terminal and Open in Browser (ADR 0117 HL14) from the machine's session, and a local one cannot name the root (MW71)", async (t) => {
     const machine = await world(t);
     const scoped = await machine.hello(MACHINE);
     const root = await addNotes(machine, scoped);
     const local = await machine.hello();
-    for (const body of [{ op: "reveal", rel: "a.md" }, { op: "openTerminal", rel: "" }, { op: "copyPath", rel: "a.md", relative: false }]) {
+    for (const body of [{ op: "reveal", rel: "a.md" }, { op: "openTerminal", rel: "" }, { op: "copyPath", rel: "a.md", relative: false }, { op: "openInBrowser", rel: "a.md" }]) {
       assert.deepEqual(await machine.answer({ ...body, session: scoped, root }), { status: 200, body: { error: "Unsupported", why: "machine" } }, body.op);
       assert.deepEqual((await machine.answer({ ...body, session: local, root })).body, { error: "NotFound" }, `${body.op} from local`);
     }

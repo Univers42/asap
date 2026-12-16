@@ -63,7 +63,8 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
 
   it("accepts only a single literal file and no page approval for permission changes", async () => {
     const session = await hello();
-    for (const op of ["unlockable", "makeFileWritable", "makeFileReadOnly"]) {
+    const ops = ["unlockable", "makeFileWritable", "makeFileReadOnly", "chainCheck", "dismissChain"];
+    for (const op of ops) {
       const call = { session, op, root: ID_A, rel: "a.md" };
       assert.equal((await api.handle(post(call))).status, 200);
       for (const extra of [{ yes: true }, { recursive: true }, { mode: 420 }, { root: [] },
@@ -73,7 +74,7 @@ describe("hostFsApi (ADR 0098 LF3 LF4)", { skip: process.platform === "win32" &&
       // Main never expands a glob: `[`, `*` and `{` are part of a real file's name.
       assert.equal((await api.handle(post({ ...call, rel: "notes [draft] *{1}.md" }))).status, 200);
     }
-    assert.deepEqual(performed, ["unlockable", "unlockable", "makeFileWritable", "makeFileWritable", "makeFileReadOnly", "makeFileReadOnly"]);
+    assert.deepEqual(performed, ops.flatMap((op) => [op, op]));
   });
 
   it("mints a session for the files frame and serves an op with it", async () => {

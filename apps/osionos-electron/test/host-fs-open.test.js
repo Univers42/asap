@@ -78,6 +78,17 @@ describe("the open op (ADR 0113)", { skip: process.platform === "win32" && "Wind
     assert.deepEqual(minted, []);
   });
 
+  it("names a link whose target is outside the root, and leaves a broken link NotFound (#264)", async () => {
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-fs-open-out-")));
+    fs.writeFileSync(path.join(outside, "away.pdf"), PDF);
+    fs.symlinkSync(path.join(outside, "away.pdf"), path.join(dir, "away.pdf"));
+    fs.symlinkSync(path.join(dir, "gone-target.pdf"), path.join(dir, "broken.pdf"));
+    assert.deepEqual(await open("away.pdf"), { error: "PermissionDenied", why: "link-outside" });
+    assert.equal((await open("broken.pdf")).error, "NotFound");
+    assert.deepEqual(minted, []);
+    fs.rmSync(outside, { recursive: true });
+  });
+
   it("refuses a folder, a FIFO without blocking, a missing file and an unknown root", async () => {
     fs.mkdirSync(path.join(dir, "folder.html"));
     assert.deepEqual(await open("folder.html"), { error: "Unsupported", why: "not-previewable" });

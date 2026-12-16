@@ -24,7 +24,7 @@ function world(name = "page.html", { single = false } = {}) {
   const clip = [];
   const reloads = [];
   const shown = [];
-  const Menu = { buildFromTemplate: (template) => ({ template, popup: (options) => shown.push({ template, options }) }) };
+  const Menu = { buildFromTemplate: (template) => ({ template, once: () => {}, popup: (options) => shown.push({ template, options }) }) };
   const dialog = { showSaveDialog: async (_w, options) => ({ canceled: false, filePath: path.join(dir, `saved-${options.defaultPath}`) }) };
   const menu = createPreviewMenu({
     previews, ui: { Menu, dialog, clipboard: { writeText: (text) => clip.push(text) } },

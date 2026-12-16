@@ -2,7 +2,8 @@
 // save with no arm press — after a press, after the page moves focus into the frame, under a
 // cover, after an app switch away and back, and after the launcher closes with Escape (T7).
 // The page keeps the focus it takes from the file.
-// T7 guards asap #284: the page, not the frame, hands typing back.
+// T7 and T8 (a menubar menu closed with Escape) guard asap #284: the page, not the frame, hands
+// typing back.
 // Run beside a started ASAP Local with an editable grant, on a closed, disposable text file
 // containing "a".
 //   node disk-type-smoke.mjs <debug port> <top-level file name> <absolute path> [--away "<shell cmd>" --back "<shell cmd>"]
@@ -169,6 +170,23 @@ async function launcherReturnsTyping() {
   await type(page, "f");
 }
 
+// The menubar opened by a real press from the file, closed with Escape: typing goes back to the file.
+async function menuEscapeReturnsTyping() {
+  await arm();
+  const trigger = `[...document.querySelectorAll("[data-menu-trigger]")].find((b) => b.textContent.trim() === "Edit")`;
+  const point = await evaluate(page, `(() => {
+    const r = ${trigger}?.getBoundingClientRect();
+    return r && { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  })()`);
+  if (!point) throw new Error("menu_trigger_missing");
+  await press(page, point.x, point.y);
+  const expanded = `${trigger}?.getAttribute("aria-expanded") === "true"`;
+  if (!await until(() => evaluate(page, expanded))) throw new Error("menu_not_open");
+  await key(page, "Escape", "Escape", 27);
+  if (!await until(() => evaluate(page, `!(${expanded})`))) throw new Error("menu_not_closed");
+  await type(page, "g");
+}
+
 // Monaco renders spaces as nonbreaking spaces and only mounts the visible lines.
 // Caveat: wrapped lines or expanded tabs in a large fixture can make this check fail.
 async function restore() {
@@ -249,6 +267,8 @@ async function smoke() {
   await pageKeepsFocus();
   await reset();
   await row("T7 launcher-returns-typing", launcherReturnsTyping, "f");
+  await reset();
+  await row("T8 menu-escape-returns-typing", menuEscapeReturnsTyping, "g");
   await reset();
   // The gate's click prompt was the visible sign of its read-only lock; its return means a gate came back.
   const message = "Click in the file to edit it.";

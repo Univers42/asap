@@ -7,6 +7,7 @@ import { isFsRel, readFsRequest } from "./.generated/hostfs/fs-wire.mjs";
 import { GateRefusal } from "./hostFsSessions.mjs";
 import { GIT_OPS, isGitCall } from "./hostFsGit.mjs";
 import { TASK_OPS, isTaskCall } from "./hostFsTasks.mjs";
+import { SERVE_OPS, isServeCall } from "./hostFsServe.mjs";
 import { FILES_ORIGIN } from "./hostRoots.mjs";
 import { readMenuFields } from "./hostMenu.mjs";
 import guards from "../desktop-guards.js";
@@ -66,7 +67,7 @@ function readCall(message) {
   if (typeof session !== "string" || !SESSION.test(session)) return null;
   if (op === "chooseRoot") return keysAre(fields, []) ? { op, session, fields } : null;
   if (op === "allowEdits" || op === "makeReadOnly" || op === "asWorkspace") return keysAre(fields, ["root"]) && isRoot(fields.root) ? { op, session, fields } : null;
-  if (op === "makePrivate" || op === "unlockable" || op === "makeFileWritable" || op === "makeFileReadOnly") {
+  if (["makePrivate", "chainCheck", "dismissChain", "unlockable", "makeFileWritable", "makeFileReadOnly"].includes(op)) {
     // One literal file: main never expands a glob, so `[` in a name is just a name (FC15).
     return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && fields.rel !== "" && isFsRel(fields.rel) ? { op, session, fields } : null;
   }
@@ -88,7 +89,7 @@ function readCall(message) {
   }
   if (op === "paste") return keysAre(fields, ["root", "toDir"]) && isRoot(fields.root) && isFsRel(fields.toDir) ? { op, session, fields } : null;
   // ADR 0109: the host actions name an entry, never a path; copyPath says which of its two texts.
-  if (op === "reveal" || op === "openTerminal" || op === "preview" || op === "open" || op === "downloadCopy") return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && isFsRel(fields.rel) ? { op, session, fields } : null;
+  if (op === "reveal" || op === "openTerminal" || op === "preview" || op === "open" || op === "downloadCopy" || op === "openInBrowser") return keysAre(fields, ["root", "rel"]) && isRoot(fields.root) && isFsRel(fields.rel) ? { op, session, fields } : null;
   if (op === "copyPath") {
     const shaped = keysAre(fields, ["root", "rel", "relative"]) && isRoot(fields.root) && isFsRel(fields.rel) && typeof fields.relative === "boolean";
     return shaped ? { op, session, fields } : null;
@@ -97,6 +98,8 @@ function readCall(message) {
   if (GIT_OPS.has(op)) return isRoot(fields.root) && isGitCall(op, fields) ? { op, session, fields } : null;
   // ADR 0109 U4 WB44: a run names a task by index and list hash, never by its command text.
   if (TASK_OPS.has(op)) return isRoot(fields.root) && isTaskCall(op, fields) ? { op, session, fields } : null;
+  // ADR 0122: a live server is named by root and id, never by path or URL.
+  if (SERVE_OPS.has(op)) return isRoot(fields.root) && isServeCall(op, fields) ? { op, session, fields } : null;
   if (op === "events") return keysAre(fields, ["after"]) && isCursor(fields.after) ? { op, session, fields } : null;
   const checked = readFsRequest(JSON.stringify({ id: 1, op, ...fields }));
   if (!checked) return null;

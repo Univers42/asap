@@ -124,3 +124,19 @@ it("an answer that comes back after its address moved is not pinned to the new o
   await late;
   assert.equal(world.pins.size, 0);
 });
+
+it("hands an app's views the pins the checks compare with (AO33)", async () => {
+  const { createAppHealth } = await import("../native/appHealth.mjs");
+  const pins = new Map();
+  const health = createAppHealth({
+    scope: "user:u1", rows: () => [], endpointsOf: () => [], targetOf: () => null, probe: async () => ({ ok: false }), consent: {},
+    createScheduler: () => ({ track() {}, untrack() {}, pause() {}, resume() {} }),
+    pins: { get: (key) => pins.get(key), set: (key, value) => pins.set(key, value), deleteApp() {} },
+  });
+  const forApp = health.pinsOf("a");
+  assert.equal(forApp.get({ id: "primary" }), undefined);
+  forApp.set({ id: "primary" }, "lan");
+  assert.deepEqual([...pins], [[JSON.stringify(["user:u1", "a", "primary"]), "lan"]]);
+  assert.equal(forApp.get({ id: "primary" }), "lan");
+  assert.equal(health.pinsOf("b").get({ id: "primary" }), undefined);
+});

@@ -45,7 +45,7 @@ const BAAS_TARGET = baasTargetOf(process.env.OSIONOS_BAAS_URL, bakedBaasUrl());
 // standard + secure apply to every host, so app://terminal (ADR 0039) is its own secure origin.
 protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }, { scheme: "asap-preview", privileges: { standard: true, secure: true } },
-]);
+  { scheme: "asap-font", privileges: { standard: true, secure: true, corsEnabled: true } }]);
 
 // Chromium GPU: rasterize on the GPU even if the driver is on the blocklist
 // (helps AMD/Mesa on Linux). Safe no-ops elsewhere.
@@ -142,7 +142,7 @@ const TERMINAL_VIEW = terminalViewFor(EDITION) && !PROFILE.origin;
 const terminalView = TERMINAL_VIEW ? createTerminalView({ endShells: (id) => ptyBroker.killOwnedBy(id), mainWindow: () => mainWindow, allowed: appTopFrame }) : null;
 const ptyTickets = TERMINAL_VIEW ? createPtyTickets() : null;
 const ptyBroker = PTY_ENABLED || TERMINAL_VIEW ? createPtyBroker({
-  tickets: ptyTickets,
+  tickets: ptyTickets, startDir: TERMINAL_VIEW ? () => (filesHost ? filesHost.firstFolder() : null) : null,
   senderAllowed: TERMINAL_VIEW ? (event, contents) => senderAllowed(event, contents, "terminal") : senderAllowed,
   mainContents: TERMINAL_VIEW ? terminalView.contents : () => mainWindow && mainWindow.webContents,
   startHost: startPtyHost,
@@ -244,7 +244,7 @@ app.whenReady().then(async () => {
   }
   if (IS_FILES) {
     try {
-      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider, startPiecesHost: require("./desktop-pieces").piecesHostStarter(utilityProcess, app.getPath("userData")), confirmConnect, composio: { confirm: confirmComposio, confirmRun: confirmComposioRun, openExternal: (u) => shell.openExternal(u) }, confirmSystem, confirmTrashFolder: (q) => askOver(dialog, mainWindow && !mainWindow.isDestroyed() ? mainWindow : null, trashFolderBox(q)), folderDialogs: require("./desktop-folder-dialogs").folderDialogs({ dialog, window: () => mainWindow, inOneBox: (show) => filesEdition.inOneBox(show) }), machine: { confirmRoutes, confirmKey, isFocused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) } });
+      filesEdition = await startFilesEdition({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), documentsDir: app.getPath("documents"), firstWorkspaceDir: require("./desktop-documents-dir").firstWorkspaceDir(process.platform, app.getPath("documents"), documentsPath), trash: (p) => shell.trashItem(p), routerBinary: routerBinary(), safeStorage, confirmAttach, confirmProvider, startPiecesHost: require("./desktop-pieces").piecesHostStarter(utilityProcess, app.getPath("userData")), confirmConnect, composio: { confirm: confirmComposio, confirmRun: confirmComposioRun, openExternal: (u) => shell.openExternal(u) }, confirmSystem, confirmTrashFolder: (q) => askOver(dialog, mainWindow && !mainWindow.isDestroyed() ? mainWindow : null, trashFolderBox(q)), folderDialogs: require("./desktop-folder-dialogs").folderDialogs({ dialog, window: () => mainWindow, inOneBox: (show) => filesEdition.inOneBox(show) }), machine: { confirmRoutes, confirmKey, isFocused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) } });
     } catch (e) { dialog.showErrorBox("ASAP could not open its workspace folders", e && e.message ? e.message : String(e)); app.exit(1); return; }
     if (filesEdition.machines) watchMachines({ machines: filesEdition.machines, powerMonitor, app });
     filesEdition.watchPages((change) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("asap:pages-changed", change); });
@@ -257,7 +257,7 @@ app.whenReady().then(async () => {
     // Keep Finder’s Desktop shortcut available when ASAP loses focus.
     if (filesEdition.databases) shortcuts.set("CommandOrControl+Shift+D", () => openMounts());
     // A host that fails to start leaves app://files a 404; the workspace itself still opens.
-    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, workspaces: filesEdition.workspaces, registry: filesEdition.machines, systems: filesEdition.systems, inOneBox: filesEdition.inOneBox, trash: (p) => shell.trashItem(p), safeStorage, gitFlags: wantsGit(process.env, path.join(__dirname, "desktop-config.json"), process.platform), tasksOn: wantsTasks(process.env, path.join(__dirname, "desktop-config.json"), process.platform), host: hostActionsFor({ clipboard, shell, terminalView, tickets: ptyTickets, hasRoom: (contents) => !ptyBroker || ptyBroker.hasRoom(contents), windowId: () => mainWindow && mainWindow.id, preview: webTab && webTab.mintPreview, previewBuffer: webTab && webTab.reservePreview, previewSource: webTab && webTab.mintPreviewSource }), session: session.defaultSession, webFrameMain, dialog, Menu, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
+    if (LOCAL_FOLDERS) filesHost = await startFilesHost({ nativeDir: path.join(__dirname, "native"), userDataDir: app.getPath("userData"), home: app.getPath("home"), appPaths: [__dirname, process.resourcesPath].filter(Boolean), asapDir: path.join(app.getPath("documents"), "ASAP"), workspaceDirs: filesEdition.workspaceFolders, workspaces: filesEdition.workspaces, registry: filesEdition.machines, systems: filesEdition.systems, inOneBox: filesEdition.inOneBox, trash: (p) => shell.trashItem(p), safeStorage, gitFlags: wantsGit(process.env, path.join(__dirname, "desktop-config.json"), process.platform), tasksOn: wantsTasks(process.env, path.join(__dirname, "desktop-config.json"), process.platform), host: hostActionsFor({ clipboard, shell, terminalView, tickets: ptyTickets, hasRoom: (contents) => !ptyBroker || ptyBroker.hasRoom(contents), windowId: () => mainWindow && mainWindow.id, preview: webTab && webTab.mintPreview, previewBuffer: webTab && webTab.reservePreview, previewSource: webTab && webTab.mintPreviewSource, previewSaved: webTab && webTab.machineSaved }), session: session.defaultSession, webFrameMain, dialog, Menu, window: () => mainWindow }).catch((e) => { console.error("[files] this computer:", e.message); return null; });
   }
   protocol.handle("app", createAppHandler({ net, rendererDir, baasTarget: BAAS_TARGET, rendererPolicy, rendererCspHeader: cspHeaderName(EDITION), localApi: filesEdition && filesEdition.localApi, filesApi: filesHost && filesHost.handle, terminalTopLevel: TERMINAL_VIEW }));
   // A grobase elsewhere (the tailnet data center) leaves nothing on this machine to boot.
@@ -272,7 +272,7 @@ app.whenReady().then(async () => {
     console.error("[desktop] tailnet proxy exception not applied; every request uses the system proxy:", e && e.message ? e.message : e);
   }
   createWindow();
-  if (filesEdition) require("./desktop-files-edition").openAfterWindow({ win: mainWindow, openDatabases: filesEdition.openDatabases, onUnlocked: () => { if (filesEdition.databases) require("./desktop-engine-offer").launchOffers({ win: mainWindow, dialog, documentsDir: app.getPath("documents"), userDataDir: app.getPath("userData"), databases: filesEdition.databases, inOneBox: filesEdition.inOneBox, openAttach: openMounts }); }, appHealth: () => filesEdition.startAppHealth({ session, ipcMain, app, allowed: appTopFrame, window: () => mainWindow }) });
+  if (filesEdition) require("./desktop-files-edition").openAfterWindow({ win: mainWindow, openDatabases: filesEdition.openDatabases, onUnlocked: () => { if (filesEdition.databases) require("./desktop-engine-offer").launchOffers({ win: mainWindow, dialog, documentsDir: app.getPath("documents"), userDataDir: app.getPath("userData"), databases: filesEdition.databases, inOneBox: filesEdition.inOneBox, openAttach: openMounts }); }, apps: () => filesEdition.startApps({ session, ipcMain, app, allowed: appTopFrame, window: () => mainWindow, webTab }) });
   // Test copies driven over CDP cannot press the databases shortcut.
   if (process.env.ASAP_OPEN_DATABASES === "1" && filesEdition?.databases) {
     mainWindow.once("show", () => openMounts());

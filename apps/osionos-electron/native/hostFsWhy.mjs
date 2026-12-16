@@ -22,6 +22,12 @@ const LOCAL_WHY = Object.freeze({
   "no-web-tab": "Unsupported",
   // ADR 0113 BF12: main's own bookkeeping or the engine logins, refused by name before any mint.
   private: "PermissionDenied",
+  // #264: a link in the root whose target is outside it.
+  "link-outside": "PermissionDenied",
+  // ADR 0117 HL14 HL15: Open in Browser on a file that is not an HTML page by its realpath, or the
+  // owner's Cancel in its confirm.
+  "not-html": "Unsupported",
+  declined: "PermissionDenied",
   // ADR 0113 BF45: a second "Download a copy" while one is running in the same frame.
   busy: "Interrupted",
   // Source Control (ADR 0109 U3, ruling WB24-WB36): a folder that is not its own repository (no
@@ -34,10 +40,17 @@ const LOCAL_WHY = Object.freeze({
   "git-identity": "PermissionDenied",
   "read-only": "ReadOnly",
   "git-off": "Unsupported",
+  // Ruling scm-row-menus SR5: a discard of a path a filter driver (Git LFS) covers.
+  "git-filter": "Unsupported",
+  // SR3: the file went to the Trash, then git did not restore it.
+  "restore-failed": "Io",
   // Run panel (ADR 0109 U4, WB37 WB41): the list changed since it was shown, Windows, a side turned off.
   "task-changed": "Unsupported",
   platform: "Unsupported",
   "tasks-off": "Unsupported",
+  // Live server (ADR 0122, HL28 HL30): a folder too broad to serve, a fifth server while four run.
+  broad: "PermissionDenied",
+  limit: "NoSpace",
 });
 
 /** The refusal for `why`, with the code the contract pairs it with; an unknown why is a bug here. */

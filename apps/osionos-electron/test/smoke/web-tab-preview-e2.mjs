@@ -26,13 +26,25 @@ function save(dir, n) {
   renameSync(temp, join(dir, E2_FILE));
 }
 
-async function reloadMs(read, dir, n) {
+// asap #256: one reload's phases in ms from the save's start: the write done, the reload starting
+// (Page.frameStartedLoading), the old document gone (its mark cleared) and the new marker shown, so
+// a miss says which phase was slow. Caveat: each phase but the write is polled every 25 ms, and the
+// load start is read from the CDP event stream, which can trail the evaluate answer by one poll
+// (measured: [0,192,154,192], load start after the old page went, on 0.6.88 2026-12-16).
+async function reloadPhases(view, read, dir, n) {
+  await read(`window.__e2 = ${n}`).catch(() => null);
+  const seen = view.events.length;
   const start = Date.now();
   save(dir, n);
+  const phases = { write: Date.now() - start, start: null, commit: null, marker: null };
   for (const end = start + 3000; Date.now() < end; await sleep(25)) {
-    if (await read(`document.getElementById("m")?.textContent === "save ${n}"`).catch(() => false)) return Date.now() - start;
+    const at = Date.now() - start;
+    if (phases.start === null && view.events.slice(seen).some((e) => e.method === "Page.frameStartedLoading")) phases.start = at;
+    const state = await read(`[window.__e2 === ${n}, document.getElementById("m")?.textContent === "save ${n}"]`).catch(() => null);
+    if (phases.commit === null && Array.isArray(state) && !state[0]) phases.commit = at;
+    if (state?.[1]) { phases.marker = at; break; }
   }
-  return null;
+  return phases;
 }
 
 /** Opens `url` as a live preview in `tab`, saves 10 times, and says both verdicts. */
@@ -42,6 +54,7 @@ export async function checkLiveReload(ctx, tab, url, dir) {
   if (answer?.ok !== true || !target) throw new Error(`the live page did not open: ${JSON.stringify(answer)}`);
   const view = cdp(target.webSocketDebuggerUrl);
   await view.ready;
+  await view.send("Page.enable");
   try {
     const read = evaluator(view);
     await waitFor(() => read(`document.readyState === "complete"`), 10000);
@@ -49,19 +62,21 @@ export async function checkLiveReload(ctx, tab, url, dir) {
     // missed scrollTo into a scroll-keep failure; `before` says what each reload started from.
     const start = await waitFor(() => read(`(window.scrollTo(0, ${SCROLL_Y}), Math.round(scrollY) === ${SCROLL_Y})`).catch(() => false), 5000);
     const box = await read("[innerWidth, innerHeight, document.documentElement.scrollHeight, document.visibilityState].join(' ')").catch((e) => e.message);
-    const times = [];
+    const phases = [];
     const scrolls = [];
     const before = [];
     for (let n = 1; n <= SAVES; n += 1) {
       before.push(await read("Math.round(scrollY)").catch(() => null));
-      times.push(await reloadMs(read, dir, n));
+      phases.push(await reloadPhases(view, read, dir, n));
       scrolls.push(await waitFor(async () => {
         const y = await read("Math.round(scrollY)").catch(() => null);
         return y === SCROLL_Y ? y : null;
       }, BOUND_MS) ?? await read("Math.round(scrollY)").catch(() => null));
       await sleep(1000);
     }
-    ctx.say(times.every((ms) => ms !== null && ms < BOUND_MS), E2_CHECKS[0], `reload ms per save ${JSON.stringify(times)}`);
+    const times = phases.map((phase) => phase.marker);
+    const steps = phases.map(({ write, start: began, commit, marker }) => [write, began, commit, marker]);
+    ctx.say(times.every((ms) => ms !== null && ms < BOUND_MS), E2_CHECKS[0], `reload ms per save ${JSON.stringify(times)}, [write, load start, old page gone, marker] ${JSON.stringify(steps)}`);
     ctx.say(scrolls.every((y) => y === SCROLL_Y), E2_CHECKS[1], `scrollY after each reload ${JSON.stringify(scrolls)}, before ${JSON.stringify(before)}, want ${SCROLL_Y}, view ${box}${start ? "" : " (the first scroll never read back)"}`);
   } finally { view.close(); }
 }

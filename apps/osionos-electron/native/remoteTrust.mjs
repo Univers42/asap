@@ -17,9 +17,9 @@ import { tempName } from "./remoteNames.mjs";
 // The machine half of WRITES-CONTRACT's closed why set, each with the one code it travels with, so
 // the frame words a refusal from a name and main never sends free text (mirrors W1's hostFsWhy).
 // Why "Make private…" cannot repair a way (ADR 0116 B, MC16 MC23): its own closed set, carried only
-// with "cannot-repair". "special" is a folder with setgid or sticky set: deliberate sharing, and the
-// wire's permissions field never carries those bits, so it is left as it is.
-export const REPAIRS = Object.freeze(["admin", "root", "other", "still-shared", "server", "special"]);
+// with "cannot-repair". A setgid or sticky folder is narrowed with its bits kept (ruling R262), so the
+// earlier "special" is gone; the frame still words it for an older main.
+export const REPAIRS = Object.freeze(["admin", "root", "other", "still-shared", "server"]);
 
 export const MACHINE_WHY = Object.freeze({
   os: "PermissionDenied", git: "PermissionDenied", "too-large": "TooLarge", "shared-path": "PermissionDenied", "not-yours": "ReadOnly",

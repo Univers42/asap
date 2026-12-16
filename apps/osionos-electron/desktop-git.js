@@ -9,6 +9,7 @@
 // read by WB28 shapes a run.
 const path = require("node:path");
 const { mkdirSync, writeFileSync, readFileSync } = require("node:fs");
+const { showHidden } = require("./desktop-mounts");
 
 const FIRST_LINE_SHOWN = 120;
 const CANARY_GREEN = new Set(["linux", "darwin"]);
@@ -46,8 +47,15 @@ const commitBox = ({ firstLine, author }) => {
   };
 };
 
+// Ruling scm-row-menus SR7: Cancel first, and where the owner's current bytes go.
+const discardBox = ({ name, untracked }) => ({
+  buttons: ["Cancel", untracked ? "Move to Trash" : "Discard Changes"],
+  message: untracked ? `Move “${showHidden(name)}” to the Trash?` : `Discard the changes in “${showHidden(name)}”?`,
+  detail: untracked ? "Git does not track this file. It goes to the Trash." : "Its current version goes to the Trash, and the file goes back to its last staged or committed state.",
+});
+
 /** `{ git, stop }`: the `git` deps factory hostFsSessions takes, and the kill main calls on quit. */
-async function gitSide({ load, userDataDir, home, flags, confirmCommit, platform = process.platform, log = () => {} }) {
+async function gitSide({ load, userDataDir, home, flags, confirmCommit, confirmDiscard, platform = process.platform, log = () => {} }) {
   const { createGitBinary } = await load("gitBinary.mjs");
   const { createGitRunner } = await load("gitRunner.mjs");
   const { createGitOps } = await load("hostFsGit.mjs");
@@ -61,9 +69,9 @@ async function gitSide({ load, userDataDir, home, flags, confirmCommit, platform
     globalFile, home, platform, log,
   });
   return {
-    git: (deps) => createGitOps({ ...deps, platform, runner, confirmCommit, canRead: () => flags.read, canWrite: () => flags.write }),
+    git: (deps) => createGitOps({ ...deps, platform, runner, confirmCommit, confirmDiscard, canRead: () => flags.read, canWrite: () => flags.write }),
     stop: () => runner.stop(),
   };
 }
 
-module.exports = { configOf, flagOf, wantsGit, commitBox, gitSide };
+module.exports = { configOf, flagOf, wantsGit, commitBox, discardBox, gitSide };

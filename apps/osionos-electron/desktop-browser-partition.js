@@ -3,7 +3,7 @@
 // before its first request. electron's session module is passed in; this file never loads electron.
 
 const { applyProxyBypass } = require("./desktop-proxy");
-const { PREVIEW_SCHEME, sameToken } = require("./desktop-browser-preview");
+const { PREVIEW_SCHEME, FONT_SCHEME, sameToken, fontUrlOf, previewUrlOf } = require("./desktop-browser-preview");
 
 const PARTITION = "persist:osionos-browser";
 const NETWORK_SCHEMES = new Set(["http:", "https:", "ws:", "wss:"]);
@@ -86,6 +86,20 @@ function previewRequestCancels(details, preview) {
   return !sameToken(askerUrls(details)[1], details.url);
 }
 
+// asap #245 FR4/FR5: asap-preview is not CORS-enabled (HL1), so a page's font load is redirected to
+// asap-font, the one scheme that is; any other load of asap-font (xhr, a CSS or JSON module, a frame)
+// is cancelled, so script reads none of its bytes (measured, Electron 44.8.0). The handler sees no
+// Sec-Fetch-Dest, so Chromium's resourceType here is the only signal that tells the two apart.
+function previewAnswer(details, preview) {
+  const url = String(details.url);
+  if (url.startsWith(`${FONT_SCHEME}:`)) {
+    const isPagesFont = Boolean(preview) && details.resourceType === "font" && sameToken(askerUrls(details)[1], previewUrlOf(url));
+    return { cancel: !isPagesFont };
+  }
+  if (previewRequestCancels(details, preview)) return { cancel: true };
+  return details.resourceType === "font" ? { redirectURL: fontUrlOf(url) } : { cancel: false };
+}
+
 function refuseEverything(ses, onReport) {
   ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   ses.setPermissionCheckHandler(() => false);
@@ -97,24 +111,29 @@ function refuseEverything(ses, onReport) {
   });
 }
 
-/** The hardened partition, once its proxy rule is in place. Rejects when the proxy step fails. */
-async function openPartition({ session, network, onReport, preview = null }) {
-  const ses = session.fromPartition(PARTITION);
+/** The hardened partition, once its proxy rule is in place. Rejects when the proxy step fails.
+ *  `name` and `filters` are an app's (ruling apps-os AO32): its own partition, and its own
+ *  { cancels(details): Promise<boolean>, withholds(details): boolean } in place of the web tab's
+ *  own-network pair. Everything else is the same hardening, and an app gets no preview. */
+async function openPartition({ session, network, onReport, preview = null, name = PARTITION, filters = null }) {
+  const ses = session.fromPartition(name);
   refuseEverything(ses, onReport);
   // LP7: the scheme answers in this partition alone; a retry after a failed proxy step reuses it.
   if (preview && !ses.protocol.isProtocolHandled(PREVIEW_SCHEME)) ses.protocol.handle(PREVIEW_SCHEME, preview.serve);
-  const cancels = privateRequestFilter(network, onReport);
+  if (preview && !ses.protocol.isProtocolHandled(FONT_SCHEME)) ses.protocol.handle(FONT_SCHEME, preview.serveFont);
+  const cancels = filters ? filters.cancels : privateRequestFilter(network, onReport);
   // An unexpected throw cancels: both filters fail closed.
   ses.webRequest.onBeforeRequest((details, callback) => {
-    if (String(details.url).startsWith(`${PREVIEW_SCHEME}:`)) {
-      let cancel = true;
-      try { cancel = previewRequestCancels(details, preview); } catch { /* fail closed */ }
-      callback({ cancel });
+    const url = String(details.url);
+    if (url.startsWith(`${PREVIEW_SCHEME}:`) || url.startsWith(`${FONT_SCHEME}:`)) {
+      let decision = { cancel: true };
+      try { decision = previewAnswer(details, preview); } catch { /* fail closed */ }
+      callback(decision);
       return;
     }
     cancels(details).then((cancel) => callback({ cancel }), () => callback({ cancel: true }));
   });
-  const withholds = privateResponseFilter(network, onReport);
+  const withholds = filters ? filters.withholds : privateResponseFilter(network, onReport);
   ses.webRequest.onHeadersReceived((details, callback) => {
     let cancel = true;
     try { cancel = withholds(details); } catch { /* fail closed: cancel stays true */ }
@@ -124,4 +143,4 @@ async function openPartition({ session, network, onReport, preview = null }) {
   return ses;
 }
 
-module.exports = { openPartition, PARTITION };
+module.exports = { openPartition, PARTITION, networkHostOf, askerUrls, PRIVATE_ADDRESS, NAME_NOT_RESOLVED };

@@ -10,6 +10,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { EventEmitter } = require("node:events");
 const { openProbeSession, openDeviceState, startAppHealth, PARTITIONS } = require("../desktop-app-health");
+const { assertOwnerOnly } = require("./owner-only");
 
 const NATIVE = path.join(__dirname, "..", "native");
 
@@ -181,7 +182,7 @@ it("consent and pins of the device survive a restart, and removing an app remove
     second.pins.deleteApp("user:o", "a");
     const third = open();
     assert.deepEqual([third.pins.get(key("a", "primary")), third.pins.get(key("a", "e1")), third.pins.get(key("a2", "primary"))], [undefined, undefined, "public"]);
-    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assertOwnerOnly(file);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

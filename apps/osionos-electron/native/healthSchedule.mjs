@@ -12,7 +12,9 @@ export const HEALTH_LIMITS = Object.freeze({
   probeTimeoutMs: 5_000,
   // Caveat: recovery can go unnoticed for nearly fifteen minutes.
   maxDelayMs: 900_000,
-  // Caveat: transient failures spread over three checks can still mark an app down.
+  // Caveat: transient failures spread over three checks can still mark an app down, and one
+  // failed first check (at start, or on a network that is not up yet) marks it down until the
+  // next check answers.
   downAfter: 3,
 });
 
@@ -117,8 +119,10 @@ class Scheduler {
     if (this.tracked.get(node.key) === node) {
       const time = this.now();
       node.failures = success ? 0 : node.failures + 1;
+      // downAfter keeps an app that was answering from flapping on one missed check. An address
+      // never seen answering has nothing to keep: its first miss is the answer.
       if (success) node.state = "up";
-      else if (node.failures >= this.limits.downAfter) node.state = "down";
+      else if (node.state === "unknown" || node.failures >= this.limits.downAfter) node.state = "down";
       node.due = time + delay(node.failures, this.random, this.limits);
       this.queue.push(node);
       this.onResult(node.key, {

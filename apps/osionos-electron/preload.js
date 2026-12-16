@@ -2,7 +2,7 @@
 // the app's own top bar can drive the window (frameless, or with the system's buttons on macOS).
 // contextIsolation is on, so nothing else from Node leaks into the page.
 // C12: the main process accepts win:* only from the main window's top frame at app://osionos/.
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 // The local terminal (devil verdict 2026-10-31, C2/C5): only the FULL edition's main window is
 // started with --osionos-pty, and a child window inheriting this preload (the machine window,
@@ -56,6 +56,10 @@ function onPagesChanged(listener) {
 
 // The health of the owner's apps as this device sees it (Apps OS S1): the page reads the last
 // results and is told of each change; check(appId) is the owner opening or re-checking one app.
+// A shortcut dropped on a list of apps: main gets the file's path and answers with the address
+// and the name it holds, or a refusal (ruling apps-os AO41). The page never sees the path.
+const appDropApi = () => ({ read: (file) => ipcRenderer.invoke("apps:read-shortcut", webUtils.getPathForFile(file)) });
+
 const appHealthApi = () => ({
   list: () => ipcRenderer.invoke("apps:health-list"),
   check: (appId) => ipcRenderer.send("apps:health-check", appId),
@@ -82,6 +86,9 @@ const browserApi = () => ({
   search: (tabId, template, query) => ipcRenderer.invoke("browser:search", tabId, template, query),
   openPreview: (tabId, url, options) => ipcRenderer.invoke("browser:preview", tabId, url, { live: options?.live === true }),
   refreshPreview: (tabId) => ipcRenderer.invoke("browser:preview-refresh", tabId),
+  // An app of the owner's, by its id: main reads the address from the app's record (ruling apps-os
+  // AO35). Only the files edition keeps apps, so only it answers the channel.
+  ...(filesEdition ? { openApp: (tabId, appId) => ipcRenderer.invoke("apps:open", tabId, appId), onSnapshot: relayTo("browser:snapshot") } : {}),
   place: (tabId, rect) => ipcRenderer.send("browser:place", tabId, rect),
   act: (tabId, action) => ipcRenderer.send("browser:act", tabId, action),
   close: (tabId) => ipcRenderer.send("browser:close", tabId),
@@ -139,7 +146,7 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   ...(location.origin === "app://osionos" ? { windowGlass } : {}),
   ...(ptyAllowed ? { pty: localPtyApi() } : {}),
   // Places the terminal view over the panel, or asks main to show it; main decides (ADR 0097). No shell API comes with it.
-  ...(filesEdition ? { appHealth: appHealthApi() } : {}),
+  ...(filesEdition ? { appDrop: appDropApi(), appHealth: appHealthApi() } : {}),
   ...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show"), themeTerminal: (theme) => ipcRenderer.send("terminal:theme", theme) } : {}),
   ...(localFolders ? { localFolders: true } : {}),
   ...(webTabAllowed ? { browser: browserApi(), browsingHistory: browsingHistoryApi(), webSuggest: webSuggestApi() } : {}),

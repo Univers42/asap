@@ -59,7 +59,8 @@
 
 ## Consequences
 
-- Web fonts fall back in sandboxed local HTML, and the release notes say so.
+- Web fonts fall back in sandboxed local HTML, and the release notes say so. Amended by ADR 0121:
+  the page's own fonts load through asap-font://, a font-only scheme that script cannot read.
 - The refresh contract changes ADR 0112.
 - The server adds a listener in main. The confirm says that pages can read and
   send out every file in the folder. Each start clears the origin's storage,

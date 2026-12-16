@@ -142,6 +142,20 @@ it("requires the owner and leaves publishing and workspace paths unserved (AO13,
   }
 });
 
+it("serves no workspace approval route: this edition is one person's own space (AO57)", async (t) => {
+  const { call } = await setup(t);
+  const workspace = "11111111-2222-4333-8444-555555555555";
+  const app = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+  const share = `workspaces/${workspace}/apps`;
+  for (const [method, route, body] of [
+    ["GET", share], ["POST", share, { appId: app }], ["GET", `${share}/${app}`], ["GET", `${share}/${app}/launch`],
+    ["POST", `${share}/${app}/decision`, { decision: "approve" }], ["DELETE", `${share}/${app}`],
+  ]) {
+    const response = await call(method, route, body);
+    assert.deepEqual([response.status, await response.json()], [404, { error: "not_served" }], `${method} ${route}`);
+  }
+});
+
 it("serves no marketplace route without the address rules", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "local-apps-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

@@ -6,7 +6,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { resolveAppRequest, filesCsp, createAppHandler } = require("../desktop-app-protocol");
-const { isAllowedSubframeUrl, rendererCsp } = require("../desktop-guards");
+const { isAllowedSubframeUrl, rendererCsp, isFilesPage, DROP_PAGE } = require("../desktop-guards");
 const { FRAME_HEADER, stampFrame, filesFrameKey, wantsLocalFolders, askOver, editsBox, machineEditsBox, sensitiveBox, workspaceBox, trashFolderBox, showBox, machineDeleteBox, folderPicker } = require("../desktop-files-host");
 
 const rendererDir = "/opt/osionos/renderer";
@@ -283,5 +283,39 @@ describe("the boxes of a folder opened as a workspace are main's own (ADR 0100 L
     assert.equal(await askOver(dialogAnswering(1, seen), null, workspaceBox({ label: "a", path: "/a" })), false);
     assert.equal(await askOver(dialogAnswering(1, seen), null, trashFolderBox({ name: "a", count: 1 })), false);
     assert.deepEqual(seen, []);
+  });
+});
+
+// The drop overlay (tree-row-to-page-body ruling, TD-13): the app lays this static files-origin page
+// over a page body while a tree row is dragged, so the browser has a drop target in the tree's own
+// process. It may be framed; it is not a files page, so main never names a frame key for it.
+describe("the drop overlay page is framed and holds no fs key (TD-13)", () => {
+  it("is exactly app://files/drop.html, allowed as a subframe only when the files host is on", () => {
+    assert.equal(DROP_PAGE, "app://files/drop.html");
+    assert.equal(isAllowedSubframeUrl(DROP_PAGE, { filesFrame: true }), true);
+    assert.equal(isAllowedSubframeUrl(DROP_PAGE), false);
+  });
+  for (const url of ["app://files/drop.html?machine=11111111-1111-4111-8111-111111111111", "app://files/drop.html?x=1", "app://files/drop.html#x", "app://files/Drop.html", "app://files/drop.js", "app://files/./drop.html", "app://files/drop.html/", "app://osionos/drop.html", "app://terminal/drop.html"]) {
+    it(`refuses ${url}`, () => assert.equal(isAllowedSubframeUrl(url, { filesFrame: true }), false));
+  }
+  it("is not a files page, so a frame showing it gets no key and can run no api/fs op", () => {
+    assert.equal(isFilesPage(DROP_PAGE), false);
+    const mainFrame = { name: "top" };
+    const overlay = { processId: 4, routingId: 20, origin: "app://files", url: DROP_PAGE, parent: mainFrame };
+    const tree = { ...overlay, routingId: 9, url: "app://files/index.html" };
+    const fromId = (p, r) => (r === 20 ? overlay : r === 9 ? tree : null);
+    assert.equal(filesFrameKey("4:9", { fromId, mainFrame }), "4:9");
+    assert.equal(filesFrameKey("4:20", { fromId, mainFrame }), null);
+  });
+  it("is served as a plain file of the files root, under the files CSP with no inline script (TD-14)", async () => {
+    const dropFile = path.join(rendererDir, "editor/drop.html");
+    const exists = (f) => f === dropFile;
+    assert.deepEqual(resolveAppRequest(DROP_PAGE, { rendererDir, isFile: exists, hasFilesHost: true }), { status: 200, file: dropFile, policy: "files" });
+    assert.equal(resolveAppRequest(DROP_PAGE, { rendererDir, isFile: exists, hasFilesHost: false }).status, 404);
+    const handler = createAppHandler({ net: { fetch: async () => new Response("<html>") }, rendererDir, baasTarget: "http://127.0.0.1:1", rendererPolicy: "", rendererCspHeader: "content-security-policy-report-only", filesApi: async () => assert.fail("the overlay page is not an api call") });
+    const res = await handler(new Request(DROP_PAGE));
+    assert.equal(res.headers.get("content-security-policy"), filesCsp());
+    const scriptSrc = filesCsp().split("; ").find((directive) => directive.startsWith("script-src "));
+    assert.equal(scriptSrc.includes("'unsafe-inline'"), false, scriptSrc);
   });
 });
