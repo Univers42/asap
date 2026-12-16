@@ -74,18 +74,30 @@ const PROBES = `(async () => {
   };
 })()`;
 
+// Why an evaluation gave no value (asap #296, seen once on Linux as a bare "undefined"): CDP's own error
+// (the context went away, as when the view navigates or is replaced), the exception the probes threw,
+// or a result that was not a value.
+export function noValueWhy(answer) {
+  const thrown = answer?.result?.exceptionDetails;
+  if (answer?.error) return `CDP error: ${answer.error.message}`;
+  if (thrown) return `threw: ${thrown.exception?.description ?? thrown.text}`;
+  return `no value: ${JSON.stringify(answer?.result?.result ?? null)}`;
+}
+
 /** Probes the E1 page open in `target`; three verdicts through ctx.say. */
 export async function probeE1(ctx, target) {
   const view = cdp(target.webSocketDebuggerUrl);
   await view.ready;
   try {
     await waitFor(() => evaluator(view)(`document.readyState === "complete"`), 10000);
-    const got = await evaluator(view)(PROBES);
+    const answer = await view.send("Runtime.evaluate", { awaitPromise: true, returnByValue: true, expression: PROBES });
+    const got = answer.result?.result?.value;
+    const why = got ? "" : `${noValueWhy(answer)}; view now at ${await evaluator(view)("location.href").catch((e) => e.message)}`;
     const cors = Object.values(got?.cors ?? {});
-    ctx.say(cors.length === 10 && cors.every((answer) => answer === "rejected"), "web-tab-preview-e1-cors-loads-empty", JSON.stringify(got?.cors));
+    ctx.say(cors.length === 10 && cors.every((reply) => reply === "rejected"), "web-tab-preview-e1-cors-loads-empty", JSON.stringify(got?.cors) ?? why);
     const classic = got?.classic;
-    ctx.say(classic?.script === true && classic.color === "rgb(4, 5, 6)" && classic.image === 1, "web-tab-preview-e1-classic-loads", JSON.stringify(classic));
+    ctx.say(classic?.script === true && classic.color === "rgb(4, 5, 6)" && classic.image === 1, "web-tab-preview-e1-classic-loads", JSON.stringify(classic) ?? why);
     const font = got?.font;
-    ctx.say(font?.status === "loaded" && font.width !== font.fallbackWidth && font.fake === "error", "web-tab-preview-e1-font-loads", JSON.stringify(font));
+    ctx.say(font?.status === "loaded" && font.width !== font.fallbackWidth && font.fake === "error", "web-tab-preview-e1-font-loads", JSON.stringify(font) ?? why);
   } finally { view.close(); }
 }
