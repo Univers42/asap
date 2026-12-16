@@ -1,5 +1,6 @@
 ASAP Local is the files edition of ASAP: your workspace is a folder of `.omd` files in
-`Documents/ASAP`, with no server and no account. Nothing listens on the network. It includes a
+`Documents/ASAP`, with no server and no account. Nothing listens on the network unless you start a
+Live Server, which answers only this computer. It includes a
 terminal that runs your own shell in the bottom panel: open the panel's Terminal tab, or press
 Ctrl+\` while the panel shows it. Opened from the menu or the tab, it ignores the keyboard for one
 second.
@@ -97,5 +98,15 @@ page runs as if opened from disk, with no access to your other files or to ASAP.
 sheets, classic scripts, images and the fonts it names with `@font-face` load. A file named like a
 font that is not one does not load. Module scripts, workers and `fetch` of its local files do not
 load.
+
+A page that needs them can run in your own browser instead: choose **Start Live Server** from a
+folder's menu. ASAP asks first every time, then serves that folder at a `http://127.0.0.1` address
+only this computer can reach and opens it in your default browser. Pages there can read every file
+in the folder except hidden ones and SSH or TLS key files, and can send what they read to the
+internet, so serve a project's own folder: your home folder, Documents, Downloads and Desktop are
+refused. The Run panel shows each server's address and its requests, with Open and Stop. A server
+stops when you press Stop, when its folder leaves the Explorer, after 15 minutes without a
+request, and when ASAP quits; four run at most. It does not reload the page when you save, and it
+is not on Windows or on a machine's folders yet.
 
 Not in this release: Intel Macs, sharing, signing in to an online workspace, and AI.
