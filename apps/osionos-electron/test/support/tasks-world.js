@@ -19,7 +19,7 @@ async function tasksWorld(t, options = {}) {
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const dir = path.join(scratch, "proj");
   fs.mkdirSync(dir);
-  const world = { dir, boxes: [], started: [], clock: 0, focused: options.focused ?? true };
+  const world = { dir, boxes: [], started: [], afterBox: [], clock: 0, focused: options.focused ?? true };
   world.write = (rel, text) => fs.writeFileSync(path.join(dir, rel), text);
   world.write("package.json", JSON.stringify({ scripts: options.scripts ?? SCRIPTS }));
   const roots = {
@@ -34,7 +34,7 @@ async function tasksWorld(t, options = {}) {
     tasks: (deps) => createTaskOps({
       ...deps, platform: options.platform ?? "linux", enabled: () => options.enabled ?? true,
       confirmRun: async (box) => { world.boxes.push(box); return options.answer ?? { run: true, remember: false }; },
-      startTask: async (root, line) => { world.started.push({ root, line }); return options.started ?? "opened"; },
+      startTask: async (root, line, afterBox) => { world.started.push({ root, line }); world.afterBox.push(afterBox); return options.started ?? "opened"; },
     }),
   });
   const api = createFsApi({ sessions, frameOf: () => "7:3", log: () => {} });

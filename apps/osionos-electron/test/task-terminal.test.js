@@ -112,12 +112,17 @@ describe("the pty host types the line once (WB42)", () => {
 describe("hostActions.startTask opens a new terminal tab in the root (WB40 WB43)", () => {
   const world = ({ room = true, opens = true, view = true } = {}) => {
     const minted = [];
-    const terminalView = view ? { contents: () => ({ id: 8 }), open: (mint) => { mint(8); return opens; } } : null;
+    const order = [];
+    const terminalView = view ? {
+      contents: () => ({ id: 8 }),
+      open: (mint) => { order.push("open"); mint(8); return opens; },
+      focusBack: async () => { order.push("focusBack"); },
+    } : null;
     const host = hostActionsFor({
       terminalView, windowId: () => 3, hasRoom: () => room,
       tickets: { mint: (entry) => { minted.push(entry); return "t1"; } },
     });
-    return { host, minted };
+    return { host, minted, order };
   };
   it("mints a ticket with the dir and the exact line, and answers opened", async () => {
     const w = world();
@@ -130,5 +135,13 @@ describe("hostActions.startTask opens a new terminal tab in the root (WB40 WB43)
     assert.deepEqual(full.minted, []);
     assert.equal(await world({ opens: false }).host.startTask("/srv/proj", LINE), "refused");
     assert.equal(await world({ view: false }).host.startTask("/srv/proj", LINE), "refused");
+  });
+  it("waits for the window's focus before opening only after the Run box (#249)", async () => {
+    const boxed = world();
+    assert.equal(await boxed.host.startTask("/srv/proj", LINE, true), "opened");
+    assert.deepEqual(boxed.order, ["focusBack", "open"]);
+    const remembered = world();
+    assert.equal(await remembered.host.startTask("/srv/proj", LINE), "opened");
+    assert.deepEqual(remembered.order, ["open"]);
   });
 });

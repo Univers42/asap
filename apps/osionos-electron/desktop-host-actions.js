@@ -7,6 +7,7 @@
 
 // startTask (WB40 WB43) opens a new tab whose ticket carries the confirmed line: "full" when the
 // view already holds maxPerWindow shells, "refused" when there is no view or it would not open.
+// afterBox: the owner just answered the Run box, whose focus comes back late under load (#249).
 function hostActionsFor({ clipboard, shell, terminalView, tickets, windowId, preview, previewBuffer, previewSource, hasRoom = () => true }) {
   return {
     copyText: (text) => clipboard.writeText(text),
@@ -15,8 +16,9 @@ function hostActionsFor({ clipboard, shell, terminalView, tickets, windowId, pre
       if (!terminalView || !tickets) return false;
       return terminalView.open((viewId) => tickets.mint({ windowId: windowId(), viewId, cwdReal: dir }));
     },
-    startTask: async (dir, line) => {
+    startTask: async (dir, line, afterBox = false) => {
       if (!terminalView || !tickets) return "refused";
+      if (afterBox && terminalView.focusBack) await terminalView.focusBack();
       if (!hasRoom(terminalView.contents ? terminalView.contents() : null)) return "full";
       const opened = await terminalView.open((viewId) => tickets.mint({ windowId: windowId(), viewId, cwdReal: dir, input: line }));
       return opened ? "opened" : "refused";

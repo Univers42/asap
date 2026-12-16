@@ -94,7 +94,7 @@ function entryOf(read, id, listHash) {
 /**
  * deps: rootOf, inOneBox, platform, enabled, confirmRun, startTask.
  * `enabled()` is main's flag, read per call. `confirmRun(box)` answers `{ run, remember }`;
- * `startTask(rootReal, line)` answers "opened", "full" or "refused".
+ * `startTask(rootReal, line, afterBox)` answers "opened", "full" or "refused"; afterBox says a box was asked.
  */
 export function createTaskOps({ rootOf, inOneBox, platform, enabled, confirmRun, startTask }) {
   const remembered = new Set();
@@ -111,13 +111,18 @@ export function createTaskOps({ rootOf, inOneBox, platform, enabled, confirmRun,
     const entry = entryOf(first, id, listHash);
     const key = approvalKey(root, first, entry);
     const box = { folder: root, command: entry.line.trim(), bodies: entry.bodies, note: RUNNER_NOTE };
-    const asked = await inOneBox(async () => (remembered.has(key) ? { run: true, remember: true } : await confirmRun(box)));
+    let boxed = false;
+    const asked = await inOneBox(async () => {
+      if (remembered.has(key)) return { run: true, remember: true };
+      boxed = true;
+      return confirmRun(box);
+    });
     if (asked.refused) throw refusedFor("busy");
     if (!asked.answer?.run) return { ok: true, ran: false };
     if (asked.answer.remember) remembered.add(key);
     // The files may have changed while the box was open: what runs is what this read hashed.
     const spawned = entryOf(await readSources(root), id, listHash);
-    const started = await startTask(root, spawned.line);
+    const started = await startTask(root, spawned.line, boxed);
     if (started === "full") throw refusedFor("terminal-full");
     if (started !== "opened") throw refusedFor("ticket");
     return { ok: true, ran: true };

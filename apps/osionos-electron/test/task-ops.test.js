@@ -72,6 +72,8 @@ describe("Run panel ops (ADR 0109 U4)", { skip }, () => {
     await run();
     assert.equal(world.boxes.length, 2);
     assert.equal(world.started.length, 3);
+    // #249: only a start that followed a box waits for the window's focus to come back.
+    assert.deepEqual(world.afterBox, [true, false, true]);
   });
 
   it("a no runs nothing; unfocused and a 4th run in 10 s are busy (WB40)", async (t) => {
