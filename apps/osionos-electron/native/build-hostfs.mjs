@@ -6,7 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, rename } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const HOSTFS_MODULES = Object.freeze([
@@ -32,8 +32,10 @@ export async function buildHostFs(out = join(here, ".generated", "hostfs")) {
 export function offPin(app = resolve(source, "..", "..")) {
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   try {
-    if (resolve(git(app, "rev-parse", "--show-toplevel")) !== app) return null;
-    const pin = git(resolve(app, ".."), "ls-tree", "HEAD", "--", "app").split(/\s+/)[2];
+    // An empty prefix says app is its repository's top folder; comparing --show-toplevel with app
+    // failed on Windows, where git gives the long form of a tmp path Node keeps in 8.3 form.
+    if (git(app, "rev-parse", "--show-prefix") !== "") return null;
+    const pin = git(resolve(app, ".."), "ls-tree", "HEAD", "--", basename(app)).split(/\s+/)[2];
     const head = git(app, "rev-parse", "HEAD");
     return pin && head !== pin ? { head, pin } : null;
   } catch {

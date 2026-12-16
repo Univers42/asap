@@ -115,17 +115,19 @@ describe("R265 local folder chain", { skip: process.platform === "win32" || uid 
 
   it("a file right in a root-owned shared folder gets the sentence and no change", async (t) => {
     await load();
-    const tmp = fs.statSync("/tmp");
+    // A root is stored as its real path; on macOS /tmp is a link to /private/tmp.
+    const shared = fs.realpathSync("/tmp");
+    const tmp = fs.statSync(shared);
     if (tmp.uid !== 0 || (tmp.mode & 0o022) === 0) return t.skip("/tmp is not root's and shared here");
-    const name = path.basename(fs.mkdtempSync("/tmp/chain-"));
-    made.push(path.join("/tmp", name));
-    const chain = ops(createChainOps, "/tmp", { platform: "darwin" });
+    const name = path.basename(fs.mkdtempSync(path.join(shared, "chain-")));
+    made.push(path.join(shared, name));
+    const chain = ops(createChainOps, shared, { platform: "darwin" });
     const request = { root: "r", rel: name };
     assert.deepEqual(await chain.chainCheck(session, request), { ok: true, shared: true, repair: "root" });
     const refused = await chain.makePrivate(session, request);
     assert.deepEqual({ ...refused }, { error: "PermissionDenied", why: "cannot-repair", repair: "root" });
-    assert.deepEqual(chain.boxes, [{ machine: null, path: "/tmp", repair: "root" }]);
-    assert.equal(fs.statSync("/tmp").mode & 0o7777, tmp.mode & 0o7777);
+    assert.deepEqual(chain.boxes, [{ machine: null, path: shared, repair: "root" }]);
+    assert.equal(fs.statSync(shared).mode & 0o7777, tmp.mode & 0o7777);
   });
 
   it("a dismissed folder stays quiet for this run only", async (t) => {
