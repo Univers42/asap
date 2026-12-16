@@ -8,6 +8,8 @@
 // WHY it waits for an edge and not only for nodes: the status line counts what the view holds,
 // and the view takes the nodes a frame or more before the edges (first run: "130 n · 0 e").
 // WHY it opens the page again: the steps after this one press at points in the page's own layout.
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { sleep } from "./smoke-cdp.mjs";
 
 const pickHome = (label) => `(async () => {
@@ -49,6 +51,17 @@ export async function stepsGraph({ evaluate, api, title, say }) {
   const drawn = await until(() => evaluate(READ), (state) => Boolean(state?.refusal) || ((state?.nodes ?? 0) >= 2 && (state?.edges ?? 0) >= 1));
   say("second-brain-draws-the-workspace", opened === true && linked === 201 && drawn?.refusal === null && drawn?.nodes >= 2 && drawn?.edges >= 1,
     `page with a mention ${linked}; ${JSON.stringify(drawn)}`);
+  // An open graph follows the pages: a page another program writes into the folder joins the
+  // drawing with no reopening. The watcher tells the page store, the view asks again once the
+  // pages have been quiet for 2.5 s, and loads because the graph it would draw has changed.
+  const folder = api.localFolder && existsSync(api.localFolder) ? api.localFolder : null;
+  if (folder === null) say("second-brain-follows-a-page-written-outside", true, "NOT JUDGED: the workspace folder is not readable from this driver");
+  else {
+    writeFileSync(join(folder, "Graph latecomer.omd"), `# Graph latecomer\n\njoins late, points at [[page:${api.pageId}]]\n`);
+    const followed = await until(() => evaluate(READ), (state) => (state?.nodes ?? 0) > (drawn?.nodes ?? Infinity), 30000);
+    say("second-brain-follows-a-page-written-outside", followed?.nodes === drawn?.nodes + 1 && followed?.edges > drawn?.edges,
+      `${drawn?.nodes} n, ${drawn?.edges} e while open -> ${JSON.stringify(followed)}`);
+  }
   await evaluate(pickHome("Dashboard"));
   const left = await until(() => evaluate(READ), (state) => state?.mounted === false, 8000);
   say("second-brain-closed-leaves-no-engine", left?.mounted === false, JSON.stringify(left));

@@ -1,7 +1,8 @@
 // The machines smoke after the arm gate's retirement (ruling 2026-12-15, DRAFT-files-frames-
 // without-arm-gate): a machine file tab takes typing with no press in it, under a cover (the
 // pane's iframe at opacity 0, which IntersectionObserver v2 reports as hidden) and after a blur
-// (focus stolen by a page input and handed back), and each edit saves on R's disk.
+// (focus stolen by a page input and handed back), after a keyboard-only open (Enter on the row),
+// and each edit saves on R's disk.
 // Caveat: every disk read is a bounded poll of 8 s; a slower link reads FAIL, never a pass. The
 // cover waits 1.5 s so a visibility report (at most every 100 ms) has certainly landed; a host
 // slower to focus the opened tab reads FAIL on the first row (noisy, safe).
@@ -68,6 +69,31 @@ async function afterBlur(ctx, pane) {
   ctx.say("machine-file-typing-lands-after-a-blur", got === `${BODY}abc`, `blurred ${Boolean(blurred)}, focus back ${Boolean(back)}, R's bytes ${JSON.stringify(got)}`);
 }
 
+// ADR 0118 C3: a keyboard-only open. A press on a folder row, twice (open, then closed again), puts
+// the focus in the tree as a person's press does; a script's focus() in the frame does not, the page
+// kept the pane as its active element (measured 2026-12-16). From there the arrow keys walk to the
+// file and Enter opens it (its tab again): the keys after it land in the editor (asap #292).
+const FOLDER_ROW = "deep";
+const CURRENT_ROW = `document.querySelector('[role=tree] [tabindex="0"]')?.getAttribute("aria-label") ?? null`;
+
+async function keyboardOpen(ctx, pane) {
+  const { p, fr, tree, treeIframe } = ctx;
+  for (let n = 0; n < 2; n += 1) {
+    await fr.press(tree, treeIframe, `${treeRow(FOLDER_ROW)}?.querySelector("div")`);
+    await sleep(300);
+  }
+  const steps = await fr.evaluate(tree, `(() => { const rows = [...document.querySelectorAll("[role=tree] [role=treeitem]")]; const from = rows.indexOf(${treeRow(FOLDER_ROW)}); const to = rows.indexOf(${treeRow(UNICODE_NAME)}); return from < 0 || to < 0 ? null : to - from; })()`);
+  for (let n = 0; n < Math.abs(steps ?? 0); n += 1) await p.key(steps > 0 ? "ArrowDown" : "ArrowUp");
+  const current = await fr.evaluate(tree, CURRENT_ROW);
+  await p.evaluate(`(() => { window.__opens = []; addEventListener("message", (e) => { if (e.data?.type === "osionos-editor/open-tab") window.__opens.push(Date.now()); }); return true; })()`);
+  if (current === UNICODE_NAME) await p.key("Enter");
+  // The open goes through main and the page before the pane takes the focus, as after a press.
+  const focused = current === UNICODE_NAME && await until(() => fr.evaluate(pane, "document.hasFocus()"), Boolean, 4000);
+  if (!focused) ctx.info("keyboard-open-trace", JSON.stringify({ opens: await p.evaluate("window.__opens?.length ?? null"), page: await p.evaluate("document.activeElement?.getAttribute('title') ?? document.activeElement?.tagName ?? null"), tree: await fr.evaluate(tree, "document.hasFocus()"), pane: await fr.evaluate(pane, "document.hasFocus()") }));
+  const got = focused ? await typeAndSave(ctx, "d", `${BODY}abcd`) : null;
+  ctx.say("machine-file-typing-lands-after-a-keyboard-open", got === `${BODY}abcd`, `${steps} rows from ${FOLDER_ROW}, Enter on ${JSON.stringify(current)}, pane focused ${Boolean(focused)}, R's bytes ${JSON.stringify(got)}`);
+}
+
 export async function stepsArm(ctx) {
   if (!ctx.tree) return;
   const pane = await openTab(ctx);
@@ -75,4 +101,5 @@ export async function stepsArm(ctx) {
   await noPress(ctx);
   await underCover(ctx);
   await afterBlur(ctx, pane);
+  await keyboardOpen(ctx, pane);
 }

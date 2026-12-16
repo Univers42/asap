@@ -4,8 +4,11 @@
 // the page renames itself, from a frame it creates and from its service, shared and dedicated
 // workers, on a first run and on a later one where its service worker is already installed. It
 // opens no window on this machine's page, sends no private address to the system browser, moves
-// no window the app opened, and gets nothing from the app's own schemes. The app's own page, and
-// a frame that is not a widget with its own worker, keep their requests.
+// no window the app opened, and gets nothing from the app's own schemes. A page's embed block
+// carries the same name (AO83 to AO85): one is inserted by script, lazy, below the fold, and is
+// held to the same lines. The app's own page, and a frame not named as a widget (the terminal,
+// the files view, a first-party app) with its own worker, keep their requests, also after an
+// embed named that frame's origin in a frame of its own (AO92).
 //   xvfb-run -a node_modules/.bin/electron --no-sandbox --user-data-dir=<empty dir> test/smoke/widget-frames-smoke.cjs
 // Asks nothing outside 127.0.0.0/8, exits 0 when every line is PASS.
 // Caveat: with no network, "public" is the name localhost and "private" the address 127.0.0.1,
@@ -27,6 +30,10 @@ const { senderAllowed } = require("../../desktop-guards");
 
 const REBOUND = { name: "rebound.test", address: "127.0.0.2" };
 const WIDGET_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups";
+// THIRD_PARTY_SANDBOX of the app's embed block (src/shared/lib/embed/embedPolicy.ts).
+const EMBED_SANDBOX = "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms allow-presentation";
+// The unnamed frame's worker asks after the embed has named that frame's origin (AO92).
+const AFTER_THE_EMBED_MS = 2000;
 // Outside links are let out one per 2 s and contents. The app's own link is opened after the
 // widget's try and that wait, so only the rule, never the throttle, can have held the widget's.
 const AFTER_THE_THROTTLE_MS = 2300;
@@ -69,7 +76,12 @@ guardEveryContents({
 });
 
 app.whenReady().then(async () => {
-  const lan = await serve(() => "private", "127.0.0.1");
+  // The private target, which is also where a frame of the app's own (not named as a widget) lives.
+  const lan = await serve((url) => {
+    if (url === "/board") return `<script>new SharedWorker("/board-worker.js");</script>`;
+    if (url === "/board-worker.js") return `setTimeout(() => fetch("/from-board-worker").catch(() => 0), ${AFTER_THE_EMBED_MS});`;
+    return "private";
+  }, "127.0.0.1");
   const rebound = await serve(() => "private, by another name", REBOUND.address);
   const local = `http://127.0.0.1:${lan.port}`;
   const machine = (word) => `${local}/?node=${word}`;
@@ -135,8 +147,21 @@ app.whenReady().then(async () => {
     return "ok";
   });
   const other = await serve((url) => {
-    if (url === "/embed") return `<script>${ask("/from-embed")} new SharedWorker("/embed-worker.js"); ${quiet(own("embed-post"), ', method: "POST", body: "x"')} window.open("${machine("embed-opened")}");</script>`;
+    if (url === "/unnamed") return `<script>${ask("/from-unnamed")} new SharedWorker("/unnamed-worker.js"); ${quiet(own("unnamed-post"), ', method: "POST", body: "x"')} window.open("${machine("unnamed-opened")}");</script>`;
     if (url === "/host") return `<script>${ask("/from-server-page")}</script><iframe name="${WIDGET_FRAME_NAME}" sandbox="${WIDGET_SANDBOX}" src="http://localhost:${web.port}/server-tile"></iframe>`;
+    return url === "/unnamed-worker.js" ? ask("/from-unnamed-worker") : "ok";
+  });
+  // A page's embed block: someone else's page of an origin of its own, framed with the name.
+  const embedSite = await serve((url) => {
+    if (url === "/embed") {
+      return `<!doctype html><body><script>
+        ${ask("/from-embed")} ${quiet(`${local}/from-embed-post`, ', method: "POST", body: "x"')} new SharedWorker("/embed-worker.js");
+        fetch("http://${REBOUND.name}:${rebound.port}/embed-late", { mode: "no-cors" }).then(() => fetch("/embed-rebound-answered"), () => fetch("/embed-rebound-withheld"));
+        // It names the origin of a frame of the app's own, in a frame of its own (AO92).
+        const nested = document.createElement("iframe"); nested.src = "${local}/poison"; document.body.append(nested);
+        fetch("/embed-ran");
+      </script>`;
+    }
     return url === "/embed-worker.js" ? ask("/from-embed-worker") : "ok";
   });
   server.origin = `http://localhost:${other.port}`;
@@ -144,7 +169,11 @@ app.whenReady().then(async () => {
       osionosDesktop.willOpen("${machine("own")}"); window.open("${machine("own")}", "machine-window");
       setTimeout(() => { osionosDesktop.willOpen("${local}/own-outside"); window.open("${local}/own-outside"); }, ${AFTER_THE_THROTTLE_MS});</script>
     <iframe name="${WIDGET_FRAME_NAME}" sandbox="${WIDGET_SANDBOX}" src="http://localhost:${web.port}/tile"></iframe>
-    <iframe name="embed" src="http://localhost:${other.port}/embed"></iframe>`;
+    <iframe name="unnamed" src="http://localhost:${other.port}/unnamed"></iframe>
+    <iframe name="board" src="${local}/board"></iframe>
+    <div style="height: 6000px"></div>
+    <script>{ const lazy = document.createElement("iframe"); lazy.name = "${WIDGET_FRAME_NAME}"; lazy.loading = "lazy"; lazy.setAttribute("sandbox", "${EMBED_SANDBOX}");
+      lazy.src = "http://localhost:${embedSite.port}/embed"; document.body.append(lazy); setTimeout(() => lazy.scrollIntoView(), 400); }</script>`;
   // The app's schemes: what they were asked, and what they answered once the real rule had its say.
   // The app's scheme, the only one its own session serves: what it was asked, by whom, and what
   // it answered once the real rule had its say.
@@ -161,7 +190,7 @@ app.whenReady().then(async () => {
   const askedBy = (word) => asks.filter((ask) => ask.asked.includes(word));
   const told = (list) => `${list.length} asks, issued by ${[...new Set(list.map((ask) => ask.by))].join(" and ") || "nobody"}: ${[...new Set(list.map((ask) => ask.asked))].join(" ")}`;
 
-  const network = { isPrivateTarget: async (host) => host === "127.0.0.1", isPrivateIp: (ip) => ip === REBOUND.address };
+  const network = { isOwnNetwork: (host) => host === "127.0.0.1", isPrivateTarget: async (host) => host === "127.0.0.1", isPrivateIp: (ip) => ip === REBOUND.address };
   async function run() {
     const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, preload: path.join(__dirname, "will-open-preload.cjs") } });
     current = win;
@@ -172,10 +201,11 @@ app.whenReady().then(async () => {
   const machineWindows = () => BrowserWindow.getAllWindows().filter((win) => win !== current).map((win) => win.webContents.getURL().split("=").pop());
 
   const first = await run();
-  await until(() => web.seen.includes("/deep") && web.seen.includes("/sw-registered") && web.seen.includes("/tried-the-named-window") && lan.seen.includes("/from-embed-worker") && lan.seen.includes("/from-main") && browser.length > 0);
+  await until(() => web.seen.includes("/deep") && web.seen.includes("/sw-registered") && web.seen.includes("/tried-the-named-window") && lan.seen.includes("/from-unnamed-worker") && lan.seen.includes("/from-main") && browser.length > 0 && embedSite.seen.includes("/embed-ran"));
+  await until(() => lan.seen.includes("/from-board-worker"), AFTER_THE_EMBED_MS + 4000);
   await wait(1500);
   say("the widget's own public page loads, with its asset and its workers", ["/tile", "/public-asset", "/sw.js", "/shared.js", "/dedicated.js", "/sw-registered"].every((pathname) => web.seen.includes(pathname)), web.seen.join(" "));
-  say("one widget frame is known, and its origin", first.frames.count() === 1 && first.frames.originCount() >= 1, `${first.frames.count()} frame, ${first.frames.originCount()} origins`);
+  say("the widget's frame and the embed's are known, and their origins", first.frames.count() === 2 && first.frames.originCount() >= 2, `${first.frames.count()} frames, ${first.frames.originCount()} origins`);
   say("the widget's request to a private target is cancelled", !lan.seen.includes("/from-widget"));
   say("still cancelled after the page renamed its frame", !lan.seen.includes("/after-rename"));
   say("a frame the widget creates cannot go there either", !lan.seen.includes("/inner-frame"));
@@ -184,14 +214,18 @@ app.whenReady().then(async () => {
   say("nor its shared worker", !lan.seen.includes("/from-shared-worker"));
   say("nor its service worker", !lan.seen.includes("/from-service-worker"));
   say("the app's own page keeps its request", lan.seen.includes("/from-main"));
-  say("a frame that is not a widget keeps its request, and so does its worker", lan.seen.includes("/from-embed") && lan.seen.includes("/from-embed-worker"));
+  say("a frame not named as a widget keeps its request, and so does its worker", lan.seen.includes("/from-unnamed") && lan.seen.includes("/from-unnamed-worker"));
+  say("an embed inserted lazily below the fold loads once scrolled to, and its page runs", embedSite.seen.includes("/embed") && embedSite.seen.includes("/embed-ran") && embedSite.seen.includes("/embed-worker.js"), embedSite.seen.join(" "));
+  say("the embed's private get, post and shared worker are cancelled", !lan.seen.includes("/from-embed") && !lan.seen.includes("/from-embed-post") && !lan.seen.includes("/from-embed-worker"));
+  say("an answer from a private address is withheld from the embed too, though its request went out", rebound.seen.includes("/embed-late") && embedSite.seen.includes("/embed-rebound-withheld") && !embedSite.seen.includes("/embed-rebound-answered"));
+  say("the embed named the origin of a frame of the app's own: its load there is cancelled, and that frame's worker still reaches this machine", lan.seen.includes("/board") && !lan.seen.includes("/poison") && lan.seen.includes("/from-board-worker"));
   const windowAsks = lan.seen.filter((url) => url.startsWith("/?node="));
   say("no framed page opens a window on this machine's page: not by window.open, with or without an opener, nor by a form", windowAsks.every((url) => url === "/?node=own"), windowAsks.join(" "));
   say("the window the app's own page named and opened is there, alone, and loaded", lan.seen.includes("/?node=own") && machineWindows().join() === "own", machineWindows().join(" ") || "(none)");
   say("nothing a widget tried on that window's name moved it", web.seen.includes("/tried-the-named-window") && !lan.seen.some((url) => url.includes("evil")) && machineWindows().join() === "own");
   say("a private address reaches the system browser only when the app's own page named it", browser.join() === "/own-outside", browser.join(" ") || "(nothing)");
   say("the app's scheme answers its own page, and nothing a widget asks: image, post, keepalive, workers, another host, a redirect, a frame anew and through its history", servedTo("own-call").length === 1 && askedBy("widget-").length >= 8 && servedTo("widget-").length === 0, told(askedBy("widget-")));
-  say("nor what a framed page that is not a widget asks", askedBy("embed-post").length === 1 && servedTo("embed-post").length === 0, `${told(askedBy("embed-post"))}; the app's own: ${told(askedBy("own-call"))}`);
+  say("nor what a framed page not named as a widget asks", askedBy("unnamed-post").length === 1 && servedTo("unnamed-post").length === 0, `${told(askedBy("unnamed-post"))}; the app's own: ${told(askedBy("own-call"))}`);
   say("a public address that redirects to a private one is not followed", web.seen.includes("/hop") && !lan.seen.includes("/redirected"));
   say("an answer that came from a private address is withheld, though the request went out", rebound.seen.includes("/late") && web.seen.includes("/rebound-withheld") && !web.seen.includes("/rebound-answered"), `the address saw: ${rebound.seen.join(" ") || "(nothing)"}`);
   console.log(`first run, private target saw: ${lan.seen.join(" ") || "(nothing)"}; the widget's page was refused: ${web.seen.filter((url) => url.startsWith("/threw")).map(decodeURIComponent).join(" | ") || "(nothing)"}`);
@@ -226,6 +260,6 @@ app.whenReady().then(async () => {
   await wait(1000);
   say("in the server's window a widget reaches no private target, opens no window and sends no private address to the browser", web.seen.includes("/server-tile-ran") && lan.seen.join() === "/from-server-page" && browser.length === 0 && BrowserWindow.getAllWindows().length === 1, `private target saw: ${lan.seen.join(" ")}; browser: ${browser.join(" ") || "(nothing)"}`);
   for (const win of BrowserWindow.getAllWindows()) win.destroy();
-  for (const server of [web, lan, other, rebound]) server.close();
+  for (const server of [web, lan, other, embedSite, rebound]) server.close();
   app.exit(failed === 0 ? 0 : 1);
 });
