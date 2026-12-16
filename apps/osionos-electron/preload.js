@@ -54,6 +54,14 @@ function onPagesChanged(listener) {
   return () => ipcRenderer.removeListener("asap:pages-changed", relay);
 }
 
+// The health of the owner's apps as this device sees it (Apps OS S1): the page reads the last
+// results and is told of each change; check(appId) is the owner opening or re-checking one app.
+const appHealthApi = () => ({
+  list: () => ipcRenderer.invoke("apps:health-list"),
+  check: (appId) => ipcRenderer.send("apps:health-check", appId),
+  onChange: relayTo("apps:health-changed"),
+});
+
 // Relays one boolean window state from main to the page's listener; returns the unsubscribe function.
 const onState = (channel) => (listener) => {
   const relay = (_event, on) => listener(on === true);
@@ -131,6 +139,7 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   ...(location.origin === "app://osionos" ? { windowGlass } : {}),
   ...(ptyAllowed ? { pty: localPtyApi() } : {}),
   // Places the terminal view over the panel, or asks main to show it; main decides (ADR 0097). No shell API comes with it.
+  ...(filesEdition ? { appHealth: appHealthApi() } : {}),
   ...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show"), themeTerminal: (theme) => ipcRenderer.send("terminal:theme", theme) } : {}),
   ...(localFolders ? { localFolders: true } : {}),
   ...(webTabAllowed ? { browser: browserApi(), browsingHistory: browsingHistoryApi(), webSuggest: webSuggestApi() } : {}),
