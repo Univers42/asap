@@ -55,9 +55,14 @@ corrupted, not where it came from.
 | System | File | Install, after the check passes |
 |---|---|---|
 | macOS (Apple silicon) | `osionos-<version>-arm64.dmg` | Open the dmg and drag osionos to Applications. The first launch is refused: open System Settings → Privacy & Security → **Open Anyway**. |
-| Windows 10/11 (x64) | `osionos-Setup-<version>.exe` | SmartScreen shows "Windows protected your PC": **More info → Run anyway**. |
+| Windows 10/11 (x64) | `osionos-Setup-<version>.exe` | SmartScreen shows "Windows protected your PC": **More info → Run anyway**. With Smart App Control on, see below. |
 | Debian 12+, Ubuntu 22.04+ (x64) | `*.deb` | `sudo apt install ./osionos-desktop_<version>_amd64.deb` |
 | Other Linux (x64, glibc 2.35 or newer) | `*.AppImage` | `chmod +x osionos-*.AppImage && ./osionos-*.AppImage` |
+
+**Windows 11 with Smart App Control on:** Smart App Control only runs apps signed with a
+certificate Windows trusts, and it has no "run anyway". These builds are unsigned, so it blocks
+the installer and the app. Until a signed build exists, ASAP Local runs on such a PC only while
+Smart App Control is off (Windows Security → App & browser control → Smart App Control settings).
 
 A file opens editable unless your system forbids writing it, as in VS Code. A file you may not
 change (its permissions, its owner, a locked flag or an access rule) opens read-only and says
