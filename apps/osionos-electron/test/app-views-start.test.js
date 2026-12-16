@@ -85,6 +85,20 @@ describe("the apps:open channel (AO35)", () => {
     assert.deepEqual(await handler({}, "t1", idOf(1)), { ok: true, url: `${APP}/` });
   });
 
+  it("moves the keyboard at three known places in the view host and nowhere else (AO36)", () => {
+    const root = path.join(__dirname, "..");
+    const sites = fs.readdirSync(root).filter((file) => /^desktop-(browser|app-).*\.js$/u.test(file)).sort().flatMap((file) =>
+      fs.readFileSync(path.join(root, file), "utf8").split("\n").map((line) => line.trim()).filter((line) => line.includes(".focus(") && !line.startsWith("//")).map((line) => `${file}: ${line}`));
+    assert.deepEqual(sites, [
+      // A hidden view that took the keyboard gives it back to the app's page.
+      "desktop-browser-view.js: if (main && !main.isDestroyed()) main.focus();",
+      // A view hidden while it held the keyboard gives it back.
+      "desktop-browser.js: if (w && tab.view.webContents.isFocused()) w.webContents.focus();",
+      // The owner's own focus action, on a shown view in a focused window.
+      'desktop-browser.js: else if (action === "focus" && tab.shown && win() && win().isFocused()) wc.focus();',
+    ]);
+  });
+
   it("is offered by the preload only where apps are kept, and its source holds no window call (AO37)", () => {
     const preload = fs.readFileSync(path.join(__dirname, "..", "preload.js"), "utf8");
     assert.match(preload, /\.\.\.\(filesEdition \? \{ openApp: \(tabId, appId\) => ipcRenderer\.invoke\("apps:open", tabId, appId\)/u);
