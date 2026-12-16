@@ -69,3 +69,13 @@ test("R261 a file replaced while the box is up answers Conflict and is left alon
   assert.equal(mode(file), 0o400);
   assert.equal(setstats(at), 0);
 });
+
+// No account here can make another uid's file over a real server without root, so the plan meets the
+// file's attributes as an LSTAT would return them.
+test("R261 a read-only file of another uid is refused before any box", async () => {
+  const { planWritable } = await import("../native/remoteMakeWritable.mjs");
+  const lstat = (uid) => ({ realpath: async (at) => at, inspect: async () => ({ kind: "file", uid, gid: 20, mode: 0o444 }) });
+  const record = { path: "/home/me/notes" };
+  assert.deepEqual(await planWritable(lstat(1000), record, "a.md", 1000), { path: "/home/me/notes/a.md", node: { kind: "file", uid: 1000, gid: 20, mode: 0o444 } });
+  await assert.rejects(planWritable(lstat(1001), record, "a.md", 1000), (error) => error.wireCode === "PermissionDenied");
+});
