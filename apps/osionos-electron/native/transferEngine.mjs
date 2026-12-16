@@ -143,12 +143,14 @@ export function createTransfers(deps) {
   }
 
   // Inside one root a cut is the folder move: no box past the move's own, nothing copied (MW33).
+  // `from` names the entry that moved, in the root the frame pasted into (it lists it anyway), so
+  // its open tabs follow it the way they follow a drag (asap #239).
   async function moveWithin(session, held, toDir) {
     if (posixDir(held.rel) === toDir) return { ok: true, pasted: false };
     const moved = await deps.move(session, { op: "move", root: held.rootId, rel: held.rel, toDir });
     if (moved.error) return moved;
     clipboard.drop();
-    return { ok: true, pasted: true, rel: moved.rel, kept: [] };
+    return { ok: true, pasted: true, rel: moved.rel, from: held.rel, kept: [] };
   }
 
   async function paste(session, { root, toDir }) {
