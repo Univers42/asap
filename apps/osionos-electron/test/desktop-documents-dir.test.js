@@ -32,11 +32,11 @@ describe("documentsOverride", () => {
 
 describe("firstWorkspaceDir (asap #254)", () => {
   it("on macOS is ASAP beside Documents, so a first start never touches Documents", () => {
-    assert.equal(firstWorkspaceDir("darwin", "/Users/o/Documents", null), "/Users/o/ASAP");
+    assert.equal(firstWorkspaceDir("darwin", "/Users/o/Documents", null), path.join("/Users/o", "ASAP"));
   });
 
   it("follows a test copy's fixed home, and leaves an ASAP_DOCUMENTS_DIR override alone", () => {
-    assert.equal(firstWorkspaceDir("darwin", "/scratch/home/Documents", null), "/scratch/home/ASAP");
+    assert.equal(firstWorkspaceDir("darwin", "/scratch/home/Documents", null), path.join("/scratch/home", "ASAP"));
     assert.equal(firstWorkspaceDir("darwin", "/scratch/docs", "/scratch/docs"), null);
   });
 

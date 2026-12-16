@@ -7,8 +7,9 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { pathToFileURL } = require("node:url");
 
-const load = (name) => import(path.join(__dirname, "..", "native", name));
+const load = (name) => import(pathToFileURL(path.join(__dirname, "..", "native", name)).href);
 const mode = (file) => fs.statSync(file).mode & 0o7777;
 
 it("R260 counts only uchg as a lock the owner may lift", async () => {
