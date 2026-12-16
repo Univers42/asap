@@ -16,6 +16,15 @@ machine; Make private… narrows a setgid or sticky team folder on a machine and
 another account on this computer can change a folder on the way to an open file, its tab says so
 in one quiet line, with Make private… when those folders are yours. Saves keep working either way.
 
+**Install with one command.** It finds the newest release, checks the download against
+`SHA256SUMS.txt` and installs it:
+
+- Windows 10/11 (x64), in PowerShell: `irm https://raw.githubusercontent.com/Univers42/asap/main/install.ps1 | iex`
+- macOS (Apple silicon) and Linux (x64), in a terminal: `curl -fsSL https://raw.githubusercontent.com/Univers42/asap/main/install.sh | sh`
+
+The command checks the SHA-256 only. It does not run the attestation check below, which is the
+one that proves where a build came from; to run that check first, download the file by hand.
+
 These builds are **not code-signed** by Apple or Microsoft, so your system warns before the
 first launch. **Verify the file first, and bypass the warning only after the check passes:**
 
