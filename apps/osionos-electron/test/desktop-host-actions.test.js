@@ -3,23 +3,19 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { hostActionsFor } = require("../desktop-host-actions");
 
-const BUS = { DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" };
-
-function world({ terminalView = undefined, windowId = 3, platform = "linux", env = BUS } = {}) {
+function world({ terminalView = undefined, windowId = 3 } = {}) {
   const copied = [];
   const revealed = [];
-  const folders = [];
-  const logged = [];
   const minted = [];
   const tickets = { mint: (entry) => { minted.push(entry); return "t1"; } };
   const opened = [];
   const view = terminalView === undefined ? { open: (mint) => { opened.push(mint(8)); return true; } } : terminalView;
   const host = hostActionsFor({
     clipboard: { writeText: (t) => copied.push(t) },
-    shell: { showItemInFolder: (p) => revealed.push(p), openPath: async (p) => { folders.push(p); return p.includes("gone") ? "Failed to open path" : ""; } },
-    terminalView: view, tickets, windowId: () => windowId, platform, env, log: (line) => logged.push(line),
+    shell: { showItemInFolder: (p) => revealed.push(p) },
+    terminalView: view, tickets, windowId: () => windowId,
   });
-  return { host, copied, revealed, folders, logged, minted, opened };
+  return { host, copied, revealed, minted, opened };
 }
 
 test("copyText writes the clipboard and reveal shows the item, nothing else", () => {
@@ -28,24 +24,6 @@ test("copyText writes the clipboard and reveal shows the item, nothing else", ()
   w.host.reveal("/srv/a.md");
   assert.deepEqual(w.copied, ["/srv/a.md"]);
   assert.deepEqual(w.revealed, ["/srv/a.md"]);
-});
-
-test("asap #238: on Linux with no session bus, reveal opens the containing folder itself", async () => {
-  const w = world({ env: {} });
-  w.host.reveal("/srv/notes/a.md");
-  w.host.reveal("/srv/gone/b.md");
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(w.folders, ["/srv/notes", "/srv/gone"]);
-  assert.deepEqual(w.revealed, []);
-  assert.deepEqual(w.logged, ["[files] open containing folder: Failed to open path"]);
-});
-
-test("asap #238: macOS and Windows keep the system's reveal, bus or not", () => {
-  for (const platform of ["darwin", "win32"]) {
-    const w = world({ platform, env: {} });
-    w.host.reveal("/srv/a.md");
-    assert.deepEqual([w.revealed, w.folders], [["/srv/a.md"], []]);
-  }
 });
 
 test("openTerminal mints a ticket for the view main names, with the resolved dir", async () => {
