@@ -19,6 +19,10 @@ writable… also unlocks a file locked in Finder, and works on a read-only file 
 machine; Make private… narrows a setgid or sticky team folder on a machine and keeps those bits. When
 another account on this computer can change a folder on the way to an open file, its tab says so
 in one quiet line, with Make private… when those folders are yours. Saves keep working either way.
+The Problems panel lists the errors in open JSON, CSS and HTML files; TypeScript and JavaScript files
+are checked too once **Check TypeScript and JavaScript files** is on in Settings, Editing. It is off
+by default because each such tab uses more memory; a tab hidden for 30 s stops its checker and keeps
+its problems marked "not re-checked" until you show it again.
 
 The Second Brain (the graph of your pages and the links between them) and the whiteboard are
 drawn by the app itself: nothing else has to run, and neither loads until you open it. A board is
