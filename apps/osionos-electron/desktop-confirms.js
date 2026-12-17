@@ -75,6 +75,18 @@ function createConfirms({ dialog, window = () => null }) {
       message: "Open programs inside a tab?",
       detail: "On this X11 session, a program you open from Apps shows inside an ASAP tab. While that tab is active, what you type goes to that program. Turning this off hands every program back to the desktop, still running.",
     }),
+    // S10 MD1, MD21: macOS docking. The grant is the system's, so turning off cannot revoke it; an
+    // "on" choice that macOS no longer trusts says how to grant again instead of prompting again.
+    confirmMacDock: ({ on, trusted }) => yes(dialog, onWindow, {
+      buttons: on ? ["Turn off", "Keep on"] : ["Keep off", "Turn on"], title: "Programs inside ASAP",
+      message: on ? "Keep programs inside a tab?" : "Open programs inside a tab?",
+      detail: [
+        "A program you open from Apps sits over its ASAP tab, in its own window. While you work in it, what you type goes to that program.",
+        on && !trusted ? "macOS no longer lets ASAP move other programs' windows. To grant it again: System Settings > Privacy & Security > Accessibility, remove ASAP with the minus button, then add it back and turn it on." : "",
+        on ? "" : "macOS asks once to let ASAP move other programs' windows (Accessibility).",
+        "Turning this off puts every program back where it was. The Accessibility grant stays until you remove it in System Settings > Privacy & Security > Accessibility.",
+      ].filter(Boolean).join("\n\n"),
+    }),
   };
 }
 

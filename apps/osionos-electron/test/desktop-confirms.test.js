@@ -76,6 +76,23 @@ describe("desktop confirms", () => {
     assert.equal(await rig({ response: 0 }).confirms.confirmProgramPanes(), false);
   });
 
+  it("S10 MD1/MD21 the macOS box refuses first, names the grant's home, and the re-grant steps when untrusted", async () => {
+    const off = rig({ response: 1 });
+    assert.equal(await off.confirms.confirmMacDock({ on: false, trusted: false }), true);
+    const box = off.shown[0].at(-1);
+    assert.deepEqual([box.buttons, box.defaultId, box.cancelId], [["Keep off", "Turn on"], 0, 0]);
+    for (const said of [/what you type goes to that program/, /asks once/, /puts every program back/, /stays until you remove it in System Settings/]) assert.match(box.detail, said);
+    const untrusted = rig({ response: 0 });
+    assert.equal(await untrusted.confirms.confirmMacDock({ on: true, trusted: false }), false);
+    const onBox = untrusted.shown[0].at(-1);
+    assert.deepEqual(onBox.buttons, ["Turn off", "Keep on"]);
+    assert.match(onBox.detail, /remove ASAP with the minus button, then add it back/);
+    assert.doesNotMatch(onBox.detail, /asks once/);
+    const trusted = rig({ response: 1 });
+    await trusted.confirms.confirmMacDock({ on: true, trusted: true });
+    assert.doesNotMatch(trusted.shown[0].at(-1).detail, /no longer lets/);
+  });
+
   it("a box sits on the main window while it lives, and on nothing once it is destroyed", async () => {
     const win = { destroyed: false, isDestroyed() { return this.destroyed; } };
     const live = rig({ win });
