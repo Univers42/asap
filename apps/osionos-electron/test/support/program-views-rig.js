@@ -60,6 +60,8 @@ function rig({ env = enabled, configFile, optInFile, confirmOptIn, platform = "l
         close: async (tabId) => { calls.push(["close", tabId]); return { closing: true }; },
         releaseAll: async () => { calls.push(["releaseAll"]); return release; },
         held: () => held,
+        cover: async () => calls.push(["cover"]),
+        uncover: async () => calls.push(["uncover"]),
       };
     },
   };

@@ -165,6 +165,13 @@ function createProgramViews(options) {
     releaseAll: () => current()?.closing ?? current()?.releaseAll(),
     holding: () => Boolean(current()?.panes?.held().length),
     disconnect: () => current()?.disconnect(),
+    // PP7d: Panes stack above ASAP's window, so an ASAP box would open under them. Before the
+    // connect there is nothing to cover, and covering must not connect (ZF-12).
+    async coverPanes() {
+      const panes = current()?.panes;
+      await panes?.cover();
+      return async () => panes?.uncover();
+    },
     // Two clicks before the first answer share one box and one answer.
     chooseOptIn: () => asking ??= chooseOptIn(options, views).finally(() => { asking = null; }),
   };
@@ -211,7 +218,7 @@ function nativeModules(nativeDir) {
     .then(([wire, panesModule]) => ({ wire, panesModule }));
 }
 
-function startProgramViews({ ipcMain, app, allowed, window, dialog, systemApps, nativeDir, screen, configFile, optInFile, modules,
+function startProgramViews({ ipcMain, app, allowed, window, dialog, coverWith, systemApps, nativeDir, screen, configFile, optInFile, modules,
   platform = process.platform, env = process.env, quitBoundMs = 2000 }) {
   const views = createProgramViews({
     window,
@@ -226,6 +233,7 @@ function startProgramViews({ ipcMain, app, allowed, window, dialog, systemApps, 
     optInFile,
   });
   registerProgramViewsIpc(ipcMain, views, allowed);
+  coverWith?.(views.coverPanes);
   releaseOnQuit(app, views, quitBoundMs);
   return views;
 }

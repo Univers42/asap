@@ -146,6 +146,26 @@ describe("pane placement and controls", () => {
     assert.deepEqual(await views.close("t1"), { closing: true });
   });
 
+  it("PP7d an ASAP box covers the panes and uncovers them after; before a connect it loads nothing", async () => {
+    const { views, calls, loads } = rig();
+    await (await views.coverPanes())();
+    assert.deepEqual([calls, loads], [[], []], "ZF-12: no box connects or loads X");
+    await views.available();
+    calls.length = 0;
+    const uncover = await views.coverPanes();
+    assert.deepEqual(calls, [["cover"]]);
+    await uncover();
+    assert.deepEqual(calls, [["cover"], ["uncover"]]);
+  });
+
+  it("PP7d registers the cover with every ASAP box at start-up", async () => {
+    const { options } = rig();
+    const hooks = [];
+    const app = Object.assign(new EventEmitter(), { commandLine: { getSwitchValue: () => "x11" } });
+    const views = startProgramViews({ ...options, app, ipcMain: { handle() {}, on() {} }, coverWith: (hook) => hooks.push(hook) });
+    assert.deepEqual(hooks, [views.coverPanes]);
+  });
+
   it("PP7h registers no programs:focus handler", () => {
     const handlers = new Map();
     registerProgramViewsIpc({ handle: (n, fn) => handlers.set(n, fn), on: (n, fn) => handlers.set(n, fn) }, rig().views, () => true);
