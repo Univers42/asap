@@ -1,0 +1,74 @@
+"use strict";
+
+// PP15: program panes measured under real window managers (test/realwm/run.sh: a private Xvfb,
+// the WM with compositing off, its own session bus and a throwaway HOME). The fake-WM suites
+// cannot show focus, stacking or the WM's own rules; this can.
+// Caveat: skipped, with the missing piece named, on any machine without Linux, Xvfb, the WM
+// binary, the X tools or an installed Electron, so CI runners without them prove nothing here.
+// The full N=20/50 measurement is run.sh itself; this runs a few cases 3 times each.
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const RIG = path.join(__dirname, "realwm", "run.sh");
+const TOOLS = ["bash", "Xvfb", "dbus-run-session", "xdotool", "wmctrl", "xwininfo", "xprop", "xdpyinfo"];
+const RUNS = 3;
+
+const onPath = (bin) => (process.env.PATH || "").split(path.delimiter).some((dir) => {
+  try {
+    fs.accessSync(path.join(dir, bin), fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+});
+
+function whyNot(wmBin) {
+  if (process.platform !== "linux") return "program panes are X11-only: not Linux";
+  const gone = [wmBin, ...TOOLS].filter((bin) => !onPath(bin));
+  if (gone.length > 0) return `not installed: ${gone.join(", ")}`;
+  try {
+    require("electron");
+  } catch {
+    return "Electron is not installed";
+  }
+  return false;
+}
+
+function runRig(t, wm, cases) {
+  const results = fs.mkdtempSync(path.join(os.tmpdir(), "realwm-"));
+  t.after(() => fs.rmSync(results, { recursive: true, force: true }));
+  const run = spawnSync("bash", [RIG, wm, cases.join(" "), String(RUNS)], {
+    env: { ...process.env, REALWM_RESULTS: results },
+    encoding: "utf8",
+    timeout: 300_000,
+  });
+  const read = (name) => fs.readFileSync(path.join(results, wm, `${name}.txt`), "utf8");
+  return { run, read };
+}
+
+function assertGreen({ run, read }, cases) {
+  for (const name of cases) {
+    const lines = read(name).split("\n").filter((line) => / (PASS|FAIL)( |$)/.test(line));
+    assert.ok(lines.length > 0, `${name}: no verdicts\n${run.stderr.slice(-2000)}`);
+    assert.deepEqual(lines.filter((line) => line.includes(" FAIL")), [], `${name} has failures`);
+  }
+  assert.equal(run.status, 0, `run.sh exited ${run.status} (signal ${run.signal})`);
+}
+
+const MEASURED = {
+  kwin: { bin: "kwin_x11", cases: ["pp7a", "pp7b", "pp7c", "pp12", "pp14"] },
+  xfwm4: { bin: "xfwm4", cases: ["pp7a", "pp12", "pp14"] },
+};
+
+for (const [wm, { bin, cases }] of Object.entries(MEASURED)) {
+  describe(`program panes under ${wm} (PP15)`, () => {
+    it(`${cases.join(", ")} pass ${RUNS} times each`, { skip: whyNot(bin), timeout: 360_000 }, (t) => {
+      assertGreen(runRig(t, wm, cases), cases);
+    });
+  });
+}
