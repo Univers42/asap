@@ -31,3 +31,4 @@ Conditions (each has a check that must pass):
 
 Residual risk, accepted: same-uid malware can already read ~/Documents/ASAP on Linux and Windows. SHA256SUMS on the same page does not protect against a fake page; the attestation does. Pulling a release does not recall copies already downloaded.
 Reopen when: signing identities exist (then sign and notarize), or the files edition gains a network listener or an updater. A listener or an updater means this ruling falls back to C-24.
+Reopened 2026-12-17 for the updater: ADR 0128 (devil ruling UP1–UP10) pins the release workflow's attestation in the app before any download is installed.
