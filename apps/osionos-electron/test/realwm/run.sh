@@ -52,6 +52,7 @@ run_case() {
     pp12) case_pp12 "$n" "$out" ;;
     *) echo "unknown case: $name (cases: $ALL_CASES)" >&2; return 2 ;;
   esac
+  sweep_programs
   echo "$name: $(grep -c ' PASS' "$out") PASS, $(grep -c ' FAIL' "$out") FAIL -> $out"
 }
 

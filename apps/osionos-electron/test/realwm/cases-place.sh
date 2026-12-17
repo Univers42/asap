@@ -170,10 +170,13 @@ case_pp3_listeners() {
   done
 }
 
-# The keylog programs the rig launched and left on the root are closed between runs.
+# The programs the rig launched and left on the root (keylog, keylog2, keylog3, kate) are closed
+# between runs and after every case: a leftover window is what the window manager activates when
+# ASAP minimizes, and its keys land in the next case's shared klog.txt. Only windows on the rig's
+# own display are found, so only processes the rig started are signalled.
 sweep_programs() {
   local w p
-  for w in $(xdotool search --classname '^keylog$' 2>/dev/null); do
+  for w in $(xdotool search --classname '^(keylog[0-9]*|kate)$' 2>/dev/null); do
     p="$(pid_of "$w")"; [ "$p" -gt 0 ] && kill "$p" 2>/dev/null
   done
   sleep 0.2
