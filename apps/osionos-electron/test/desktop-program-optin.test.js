@@ -13,6 +13,8 @@ const { assertOwnerOnly } = require("./owner-only");
 const { session, tempDir, rig } = require("./support/program-views-rig");
 
 const OFF = { available: false, reason: "off" };
+// D3: a release that has not admitted the gate says so, so the page drops a switch that does nothing.
+const NOT_ADMITTED = { available: false, reason: "not_admitted" };
 const choose = (optInFile, on) => fs.writeFileSync(optInFile, JSON.stringify({ on }));
 
 // The rig builds an admitted gate by default; `admitted: false` is a release that has not admitted it.
@@ -109,7 +111,7 @@ describe("the owner's choice (PP16)", () => {
     assert.deepEqual([boxes, fs.existsSync(optInFile)], [[], false]);
     fs.mkdirSync(path.dirname(optInFile));
     choose(optInFile, true);
-    assert.deepEqual(await views.available(), OFF, "an opt-in file from an admitted build turns nothing on");
+    assert.deepEqual(await views.available(), NOT_ADMITTED, "an opt-in file from an admitted build turns nothing on");
     assert.deepEqual([calls, loads], [[], []]);
   });
 
@@ -155,7 +157,7 @@ describe("zero footprint until asked (ZF-12)", () => {
     startProgramViews({ ...options, modules: undefined, nativeDir, optInFile, dialog: { showMessageBox: async () => ({ response: 1 }) }, app,
       allowed: () => true, ipcMain: { handle: (n, fn) => handlers.set(n, fn), on: (n, fn) => handlers.set(n, fn) }, screen: {} });
     assert.deepEqual(await handlers.get("programs:chooseOptIn")({}), { ok: false, reason: "not_admitted" });
-    assert.deepEqual(await handlers.get("programs:available")({}), OFF);
+    assert.deepEqual(await handlers.get("programs:available")({}), NOT_ADMITTED);
     assert.deepEqual(globalThis.zf12Loaded, []);
   });
 

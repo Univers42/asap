@@ -64,10 +64,17 @@ async function connect(options, session, current) {
   }
 }
 
+// An unadmitted release says so rather than "off", so the page drops a switch whose press would do
+// nothing (D3). The config's own programPanes still turns them on, as before.
+function gateReason({ env, configFile, optInFile }) {
+  if (wantsProgramPanes(env, configFile, optInFile)) return null;
+  return isAdmitted(env, configFile) ? "off" : "not_admitted";
+}
+
 // The owner's choice is read on every ask, so the box takes effect without a restart.
 async function loadedFor(options) {
-  const { env, configFile, optInFile, modules } = options;
-  const reason = sessionReason(options) ?? (wantsProgramPanes(env, configFile, optInFile) ? null : "off");
+  const { env, modules } = options;
+  const reason = sessionReason(options) ?? gateReason(options);
   if (reason) return { reason };
   let loaded;
   try {

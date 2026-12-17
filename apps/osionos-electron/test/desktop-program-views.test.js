@@ -14,17 +14,18 @@ const { parseDisplay, session, enabled, xError, tempDir, rig } = require("./supp
 describe("where programs can be shown inside ASAP (PH1)", () => {
   it("PP16 defaults off without connecting and gives the environment priority over config", async (t) => {
     const configFile = path.join(tempDir(t), "desktop-config.json");
-    const checkOff = async (env) => {
+    const checkOff = async (env, reason) => {
       const { views, calls } = rig({ env, configFile });
-      assert.deepEqual(await views.available(), { available: false, reason: "off" });
+      assert.deepEqual(await views.available(), { available: false, reason });
       assert.deepEqual(await views.open("t1", "app"), { ok: false, reason: "not_available" });
       assert.deepEqual(calls, []);
     };
-    await checkOff(session);
+    // A release that never admitted programs says so (D3); an admitted one the owner switched off says "off".
+    await checkOff(session, "not_admitted");
     assert.deepEqual(await rig({ env: enabled, configFile }).views.available(), { available: true });
     fs.writeFileSync(configFile, JSON.stringify({ programPanes: true }));
     assert.deepEqual(await rig({ env: session, configFile }).views.available(), { available: true });
-    await checkOff({ ...session, ASAP_PROGRAM_PANES: "0" });
+    await checkOff({ ...session, ASAP_PROGRAM_PANES: "0" }, "off");
   });
 
   it("PP12 requires Linux, a native X11 session and a local display, in order", () => {
