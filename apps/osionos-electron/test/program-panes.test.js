@@ -114,6 +114,31 @@ describe("program panes", XVFB, () => {
     for (const m of made) assert.equal((await rig.main.queryTree(m.w)).parent, rig.main.root);
   });
 
+  // PP3: minimizing ASAP unmaps its window. Activating it there would undo the minimize.
+  it("ASAP's window unmapped hides the pane without activating ASAP, and mapped again puts it back", async () => {
+    let made;
+    rig.launching(async () => { made = await rig.program(); });
+    await rig.panes.open("t1", "app");
+    await rig.panes.place("t1", { x: 10, y: 20, width: 200, height: 100 });
+    const box = (await rig.main.queryTree(made.w)).parent;
+    const active = await rig.wm.internAtom("_NET_ACTIVE_WINDOW");
+    const requests = [];
+    rig.wm.onEvent((e) => e.type === "client" && e.atom === active && requests.push(e.window));
+    await rig.wm.changeWindowAttributes(rig.wm.root, { eventMask: rig.wire.EVENT_MASK.substructureNotify });
+    await rig.wm.setInputFocus(box);
+    await until(async () => (await rig.main.getInputFocus()).focus === made.w, "focus on the program");
+    await rig.asap.unmapWindow(rig.host);
+    await until(() => rig.states.includes("t1:hidden"), "hidden");
+    assert.equal((await rig.main.getWindowAttributes(box)).mapped, false);
+    await rig.panes.place("t1", { x: 30, y: 40, width: 200, height: 100 });
+    assert.equal((await rig.main.getWindowAttributes(box)).mapped, false, "no pane over a minimized ASAP");
+    await rig.asap.mapWindow(rig.host);
+    await until(() => rig.states.at(-1) === "t1:held", "held again");
+    const g = await rig.main.getGeometry(box);
+    assert.deepEqual([g.x, g.y, (await rig.main.getWindowAttributes(box)).viewable], [95, 100, true]);
+    assert.deepEqual(requests, []);
+  });
+
   it("a close while the program starts leaves its window outside, not held", async () => {
     let made;
     rig.launching(async () => {

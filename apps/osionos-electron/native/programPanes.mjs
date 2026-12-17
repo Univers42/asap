@@ -35,6 +35,7 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
   const finding = new Map();
   let atoms = null;
   let watching = false;
+  let hostShown = true;
   let queue = Promise.resolve();
   const wait = (ms) => new Promise((resolve) => timers.setTimeout(resolve, ms));
 
@@ -141,6 +142,7 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
 
   // Puts the container over the pane, in the root's pixels; `local` is the pane in ASAP's window.
   async function moveOver(tabId, tab) {
+    if (!hostShown) return setHidden(tabId, tab, true);
     const seq = ++tab.seq;
     const { x, y, width, height } = tab.local;
     const at = await x11.translateCoordinates(host, x11.root, x, y);
@@ -254,6 +256,21 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     else if (e.type === "configure") void holdToPane(id, tab, e);
   }
 
+  // PP3: ASAP minimized (its window unmapped) hides every pane. Unlike hideBox, ASAP is not
+  // activated, which would undo the minimize: the keyboard is the window manager's to move.
+  // Caveat: a window manager that keeps a minimized window mapped sends no UnmapNotify, so its
+  // panes stay over the desktop; one that leaves the focus on the root after a minimize lets keys
+  // reach the window under the pointer, never the held program (its container is unmapped).
+  function hideWithHost() {
+    hostShown = false;
+    for (const [id, tab] of tabs) {
+      tab.seq += 1;
+      if (tab.shown) void quietly(x11.unmapWindow(tab.box));
+      tab.shown = false;
+      if (tab.local) setHidden(id, tab, true);
+    }
+  }
+
   x11.onEvent((e) => {
     if (e.type === "closed") {
       for (const job of finding.values()) job.aborted = true;
@@ -261,7 +278,9 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
       return;
     }
     if (e.window === host && e.event === host) {
-      if (e.type === "configure") for (const [id, tab] of tabs) if (tab.local && (tab.shown || tab.hidden)) void quietly(moveOver(id, tab));
+      if (e.type === "unmap") hideWithHost();
+      if (e.type === "map") hostShown = true;
+      if (e.type === "configure" || e.type === "map") for (const [id, tab] of tabs) if (tab.local && (tab.shown || tab.hidden)) void quietly(moveOver(id, tab));
       if (e.type === "destroy") void releaseAll();
       return;
     }
