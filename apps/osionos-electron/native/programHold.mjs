@@ -74,13 +74,15 @@ export async function holdWindow(x11, atoms, { window, host, ownPid }) {
 }
 
 /** Gives the window back to the desktop where its container stands. Unmapped first, then mapped
- *  at the root, so the window manager sees a map request and frames it again. */
+ *  at the root, so the window manager sees a map request and frames it again. The window leaves the
+ *  save-set only once mapped: main dying between two requests (ASAP's window killed) then still has
+ *  the X server map it, where leaving it earlier left it unmapped at the root (PP2, 3 of 12 on KWin). */
 export async function releaseWindow(x11, { window, box }) {
   const at = await x11.translateCoordinates(box, x11.root).catch(() => ({ x: 0, y: 0 }));
   await quietly(x11.changeWindowAttributes(window, { eventMask: 0 }));
   await quietly(x11.unmapWindow(window));
   await quietly(x11.reparentWindow(window, x11.root, at.x, at.y));
-  await quietly(x11.changeSaveSet(window, false));
   await quietly(x11.mapWindow(window));
+  await quietly(x11.changeSaveSet(window, false));
   await quietly(x11.destroyWindow(box));
 }

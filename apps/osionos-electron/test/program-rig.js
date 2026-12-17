@@ -74,7 +74,7 @@ async function makeRig(connect) {
   await publish([]);
   const program = programFactory(connect, wm, publish);
   return { wm, asap, main, host, program, publish, createPanes, states, launching: (fn) => { next = fn; },
-    containers: () => containers(main) };
+    containers: () => containers(main), connect };
 }
 
 function programFactory(connect, wm, publish) {
