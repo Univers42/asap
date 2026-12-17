@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>Where this app opens</title>
+<link rel="stylesheet" href="chooser.css">
+</head>
+<body>
+<main>
+  <h1 id="name">This app</h1>
+  <p id="current" class="hint" aria-live="polite"></p>
+  <form id="choose">
+    <label for="address">Web address <input id="address" name="address" type="text" inputmode="url" placeholder="https://app.slack.com" maxlength="2048" autocomplete="off" spellcheck="false" required></label>
+    <p class="hint">Inside ASAP this app cannot place calls or share your screen, download files, or show notifications. It has no tray icon, keyboard shortcut or start with your computer, and it pauses while hidden. Open it as the program for those.</p>
+    <p id="error" role="alert"></p>
+    <button type="submit">Open inside at this address</button>
+    <button type="button" id="program">Open as the program</button>
+    <button type="button" id="cancel">Cancel</button>
+  </form>
+</main>
+<script src="opens-as.js"></script>
+</body>
+</html>
