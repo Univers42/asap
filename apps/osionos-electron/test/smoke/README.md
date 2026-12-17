@@ -178,3 +178,29 @@ process only ever serves one profile.
 
 Does NOT check: the real beta or production servers (they need the tailnet), or an https
 custom server (it takes the same code path as this http loopback one).
+
+## Permission default (`permission-default-smoke.mjs`, groot ruling native-views NV0/NV3)
+
+    cd apps/osionos-electron
+    SMOKE_NO_SANDBOX=1 SMOKE_CDP_PORT=9361 node test/smoke/permission-default-smoke.mjs   # this checkout
+    node test/smoke/permission-default-smoke.mjs <packaged executable>                    # a build
+
+A copy with a throwaway HOME, config and documents folder, no session bus, fake capture devices
+and `--ignore-certificate-errors` (for its own self-signed frame server only) runs twice. Its
+main page, the Explorer's `app://files` frame and an injected cross-origin https iframe each ask:
+- `desktopVideo`, `screenVideo`, `desktopBoth`: `NotAllowedError` everywhere.
+- `camera` refused everywhere; `mic` opens in the main page only (`ok audio:Fake Default Audio
+  Input`, the voice recorder's `{ audio: true }`).
+- clipboard: the main page writes and reads back (paste); a subframe is refused, by the handler
+  ("permission denied") or, for the undelegated Explorer frame, by the permissions policy.
+- `desktopAudio` last: Chromium kills the asking renderer (`bad IPC message, reason 263`), which
+  counts as refused. Order https → main → Explorer: the Explorer frame's kill makes the files
+  host's sweep throw in the main process, and its modal error box stops DevTools.
+
+The `fake-ui` run adds `--use-fake-ui-for-media-stream`: camera and mic then open in the main page
+and the https iframe before any handler is asked (INFO), while screen and desktop asks stay
+refused: their refusal does not rest on a missing media prompt. Fullscreen, notification and
+geolocation are printed as INFO (outside the NV2 allowlist).
+
+Does NOT check: a real microphone (fake devices), the web tab partition without the sandbox (SKIP,
+BD6), the other partitions (`test/desktop-permissions.test.js` covers them), or macOS.
