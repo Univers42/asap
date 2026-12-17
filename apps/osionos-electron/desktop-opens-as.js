@@ -123,7 +123,9 @@ function createOpensAs({ BrowserWindow, ipcMain, file, userData, scope, nativeDi
   }
 
   /** OR15: the bytes the program stored at its chosen address on this device. Asks that arrive
-   *  while the folder is being walked share that one walk. */
+   *  while the folder is being walked share that one walk.
+   *  Caveat: an ask that joins a walk already under way can miss bytes written after it began, so
+   *  it under-reports by what the app wrote in those milliseconds; the next ask walks again. */
   async function storageOf(programId) {
     if (!used()) return { ok: true, bytes: 0 };
     if (!measuring.has(programId)) measuring.set(programId, measure(programId).finally(() => measuring.delete(programId)));
