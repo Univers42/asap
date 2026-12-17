@@ -35,6 +35,7 @@ function macRig(t, { admitted = true, on = false, trusted = true, answer = true,
   const boxes = [];
   const held = new Set();
   const win = fakeWindow();
+  const app = new EventEmitter();
   const client = {
     request: async (command, args) => { calls.push([command, ...args]); return command === "trust" ? { trusted: state.trusted } : {}; },
     close: () => calls.push(["client-close"]),
@@ -59,11 +60,11 @@ function macRig(t, { admitted = true, on = false, trusted = true, answer = true,
     readStageManager: async () => false,
   };
   const views = createMacViews({
-    window: () => win, systemApps: {}, screen: { getAllDisplays: () => [] }, env, configFile, optInFile, log: () => {},
+    window: () => win, app, systemApps: {}, screen: { getAllDisplays: () => [] }, env, configFile, optInFile, log: () => {},
     modules: async () => { loads.push("mac"); return loaded; },
     confirmOptIn: async (box) => { boxes.push(box); return answer; },
   });
-  return { views, calls, loads, boxes, win, state, optInFile, held };
+  return { views, calls, loads, boxes, win, app, state, optInFile, held };
 }
 
 const trustCalls = (calls) => calls.filter(([c]) => c === "trust").map(([, mode]) => mode);
@@ -139,6 +140,19 @@ describe("macOS docking main side (S10)", () => {
     await views.open("t1", "app");
     win.emit("resize");
     assert.deepEqual(calls.at(-1), ["hostMoved"]);
+  });
+
+  it("MD5 main-side triggers only: app activation and a mouse down/up on the page start a settle", async (t) => {
+    const { views, calls, win, app } = macRig(t, { on: true });
+    await views.open("t1", "app");
+    const active = () => calls.filter(([c]) => c === "hostActive").length;
+    app.emit("did-become-active");
+    for (const type of ["mouseDown", "mouseUp", "mouseMove", "keyDown"]) win.webContents.emit("input-event", {}, { type });
+    assert.equal(active(), 3, "activation, mouseDown, mouseUp; a move or a key is not a trigger");
+    win.emit("closed");
+    app.emit("did-become-active");
+    assert.equal(active(), 3, "a closed window's listener leaves the app");
+    assert.equal(app.listenerCount("did-become-active"), 0);
   });
 
   it("MD15 a box covers shown programs and uncovers them after", async (t) => {

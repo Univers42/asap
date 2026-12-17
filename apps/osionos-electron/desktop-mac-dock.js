@@ -62,17 +62,22 @@ function buildDock(options, win, loaded) {
 }
 
 // Every way the host changes reaches the dock; a closed, crashed or navigated page hands every
-// program back (PP3's ways out, the same as Linux).
-function watchHost(win, session) {
+// program back (PP3's ways out, the same as Linux). MD5: the settle triggers are main's own events
+// (focus, app activation, a press on the window); nothing the page says starts one.
+function watchHost(win, session, app) {
   const on = (emitter, name, fn) => emitter.on(name, (...args) => { if (session.dock) void fn(...args); });
   on(win, "focus", () => session.dock.hostActive());
   on(win, "blur", () => session.dock.hostInactive());
   for (const moved of ["move", "resize"]) on(win, moved, () => session.dock.hostMoved());
+  const activated = () => { if (session.dock) void session.dock.hostActive(); };
+  app?.on("did-become-active", activated);
+  on(win.webContents, "input-event", (_event, input) => { if (input.type === "mouseDown" || input.type === "mouseUp") return session.dock.hostActive(); });
   for (const away of ["minimize", "hide"]) on(win, away, () => session.dock.hostAway());
   for (const back of ["restore", "show"]) on(win, back, () => session.dock.hostBack());
   on(win.webContents, "render-process-gone", () => session.dock.releaseAll());
   on(win.webContents, "did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) return session.dock.releaseAll(); });
   win.once("closed", () => {
+    app?.removeListener("did-become-active", activated);
     const { dock, client } = session;
     session.closing = dock ? dock.releaseAll().finally(() => client.close()) : null;
   });
@@ -97,7 +102,7 @@ function createMacViews(options) {
     }
     if (session?.win === win) return session;
     session = { win, ...buildDock(options, win, loaded) };
-    watchHost(win, session);
+    watchHost(win, session, options.app);
     return session;
   }
 
