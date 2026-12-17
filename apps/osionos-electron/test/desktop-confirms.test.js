@@ -93,6 +93,14 @@ describe("desktop confirms", () => {
     assert.doesNotMatch(trusted.shown[0].at(-1).detail, /no longer lets/);
   });
 
+  it("S10 MD25 docking off says so in one OK box: programs not closed, Cmd-Tab or the Dock brings them back", async () => {
+    const told = rig({ response: 0 });
+    await told.confirms.tellMacDockOff();
+    const box = told.shown[0].at(-1);
+    assert.deepEqual([box.type, box.buttons, box.defaultId, box.cancelId], ["info", ["OK"], 0, 0]);
+    for (const said of [/until you restart ASAP/, /not closed/, /Cmd-Tab/, /Dock/]) assert.match(`${box.message}\n${box.detail}`, said);
+  });
+
   it("a box sits on the main window while it lives, and on nothing once it is destroyed", async () => {
     const win = { destroyed: false, isDestroyed() { return this.destroyed; } };
     const live = rig({ win });

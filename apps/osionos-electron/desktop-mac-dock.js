@@ -37,7 +37,7 @@ function hostOf(win) {
   };
 }
 
-function buildDock(options, win, loaded) {
+function buildDock(options, win, loaded, onOff) {
   const { systemApps, screen, log } = options;
   let dock = null;
   const client = loaded.createMacDockClient({ spawn: options.spawn ?? spawn, helperPath: loaded.helperPath, onDeath: (reason) => void dock?.helperDied(reason) });
@@ -57,6 +57,7 @@ function buildDock(options, win, loaded) {
     onState: (tabId, state) => { if (!win.isDestroyed()) win.webContents.send("programs:state", { tabId, state }); },
     log,
     wait,
+    onOff,
   });
   return { dock, client };
 }
@@ -87,6 +88,9 @@ function createMacViews(options) {
   const { env, configFile, optInFile } = options;
   let session = null;
   let asking = null;
+  let toldOff = false;
+  // MD25: a dock that turned itself off says so once, in main's box; programs keep running.
+  const tellOff = () => { if (toldOff) return undefined; toldOff = true; return options.tellDockOff?.(); };
 
   async function ready() {
     if (!wantsMacDock(env, configFile, optInFile)) return { reason: "off" };
@@ -101,7 +105,7 @@ function createMacViews(options) {
       return { reason: "helper_off" };
     }
     if (session?.win === win) return session;
-    session = { win, ...buildDock(options, win, loaded) };
+    session = { win, ...buildDock(options, win, loaded, tellOff) };
     watchHost(win, session, options.app);
     return session;
   }

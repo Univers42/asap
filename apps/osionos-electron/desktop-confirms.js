@@ -14,6 +14,7 @@ async function askOwner(dialog, parents, box) {
 }
 
 const yes = (dialog, parent, box) => askOwner(dialog, parent(), box);
+const tell = (dialog, parent, box) => dialog.showMessageBox(...parent(), { type: "info", buttons: ["OK"], ...box, defaultId: 0, cancelId: 0, noLink: true });
 
 /** The boxes, given Electron's dialog and the window they should sit on (null: none). */
 function createConfirms({ dialog, window = () => null }) {
@@ -86,6 +87,12 @@ function createConfirms({ dialog, window = () => null }) {
         on ? "" : "macOS asks once to let ASAP move other programs' windows (Accessibility).",
         "Turning this off puts every program back where it was. The Accessibility grant stays until you remove it in System Settings > Privacy & Security > Accessibility.",
       ].filter(Boolean).join("\n\n"),
+    }),
+    // S10 MD25: the dock's helper kept dying, so docking stopped by itself. Told, never asked.
+    tellMacDockOff: () => tell(dialog, onWindow, {
+      title: "Programs inside ASAP",
+      message: "Programs stay in their own windows until you restart ASAP.",
+      detail: "The part of ASAP that keeps programs inside a tab stopped working several times, so it turned itself off. Your programs were not closed: any that were hidden are still running, and Cmd-Tab or the Dock brings them back.",
     }),
   };
 }

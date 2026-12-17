@@ -20,6 +20,7 @@ const FOLLOW_RESEND_MS = 60;
  *   host       { number(), bounds() → {x,y,width,height}, moveAbove(id) }
  *   refusal()  → Promise<reason | null> (MD14, read on every open)
  *   onState(tabId, state), log(line), wait(ms), timers, now()
+ *   onOff()    called once, when a death past the revival cap turns docking off (MD25)
  */
 export function createMacDock(deps) {
   const { client, records, host, onState, log, timers = globalThis, now = () => Date.now() } = deps;
@@ -160,7 +161,11 @@ export function createMacDock(deps) {
     log(`[programs] helper ended (${reason}); ${lost.length} program(s) undocked`);
     for (const [tabId] of lost) onState(tabId, "released");
     const decision = afterDeath(now(), respawns);
-    if (decision === "off") { off = true; lost.forEach(([, tab]) => records.forget(tab.appId)); return; }
+    if (decision === "off") {
+      lost.forEach(([, tab]) => records.forget(tab.appId));
+      if (!off) { off = true; deps.onOff?.(); }
+      return;
+    }
     respawns.push(now());
     client.revive();
     for (const [, tab] of lost) await recover(tab);

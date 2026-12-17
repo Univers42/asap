@@ -237,6 +237,7 @@ function startProgramViews({ ipcMain, app, allowed, window, dialog, coverWith, s
     scaleOf: (win) => screen.getDisplayMatching(win.getBounds()).scaleFactor,
     modules: modules ?? (mac ? require("./desktop-mac-dock").macModules(nativeDir) : nativeModules(nativeDir)),
     confirmOptIn: mac ? confirms.confirmMacDock : confirms.confirmProgramPanes,
+    tellDockOff: confirms.tellMacDockOff,
     app,
     screen,
     log: (line) => console.error(line),

@@ -24,7 +24,7 @@ function fakeWindow() {
   return win;
 }
 
-function macRig(t, { admitted = true, on = false, trusted = true, answer = true, env = {} } = {}) {
+function macRig(t, { admitted = true, on = false, trusted = true, answer = true, env = {}, tellDockOff } = {}) {
   const dir = tempDir(t);
   const configFile = path.join(dir, "desktop-config.json");
   const optInFile = path.join(dir, "files-edition", "program-panes.json");
@@ -60,7 +60,7 @@ function macRig(t, { admitted = true, on = false, trusted = true, answer = true,
     readStageManager: async () => false,
   };
   const views = createMacViews({
-    window: () => win, app, systemApps: {}, screen: { getAllDisplays: () => [] }, env, configFile, optInFile, log: () => {},
+    window: () => win, app, tellDockOff, systemApps: {}, screen: { getAllDisplays: () => [] }, env, configFile, optInFile, log: () => {},
     modules: async () => { loads.push("mac"); return loaded; },
     confirmOptIn: async (box) => { boxes.push(box); return answer; },
   });
@@ -153,6 +153,15 @@ describe("macOS docking main side (S10)", () => {
     app.emit("did-become-active");
     assert.equal(active(), 3, "a closed window's listener leaves the app");
     assert.equal(app.listenerCount("did-become-active"), 0);
+  });
+
+  it("MD25 the dock turning itself off tells the owner in main's box, once", async (t) => {
+    const told = [];
+    const { views, state } = macRig(t, { on: true, tellDockOff: async () => { told.push("box"); } });
+    await views.open("t1", "app");
+    await state.deps.onOff();
+    await state.deps.onOff();
+    assert.deepEqual(told, ["box"]);
   });
 
   it("MD15 a box covers shown programs and uncovers them after", async (t) => {

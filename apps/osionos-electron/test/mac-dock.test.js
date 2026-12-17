@@ -207,6 +207,22 @@ test("MD25: a helper death releases every tab, recovers once, then turns docking
   assert.deepEqual(await dock.open("t2", "calc"), { ok: false, reason: "helper_off" });
 });
 
+test("MD25: turning itself off tells the owner once, and only then", async () => {
+  const { createMacDock } = await load();
+  let time = 0;
+  const told = [];
+  const t = setup({ clock: () => time });
+  t.deps.onOff = () => told.push("off");
+  const dock = createMacDock(t.deps);
+  await dock.open("t1", "calc");
+  await dock.helperDied("eof");
+  assert.deepEqual(told, [], "a revived helper is not news");
+  time += 1000;
+  await dock.helperDied("eof");
+  await dock.helperDied("eof");
+  assert.deepEqual(told, ["off"]);
+});
+
 test("MD20: misaligned after a move → hidden, re-docked on the next host activation", async () => {
   const { createMacDock } = await load();
   const t = setup({ client: fakeClient({ frame: () => ({ frame: { x: 0, y: 0, w: 600, h: 400 } }) }) });
