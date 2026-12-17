@@ -94,23 +94,25 @@ export function openOpensAs({ file, randomUUID = () => crypto.randomUUID() }) {
   };
 
   /** address: the owner's text from main's box, or null for "Open as the program". retired: the
-   *  partition whose storage the caller clears (AO31 on a new address, AO39 on the program). */
+   *  partition the caller deletes (AO39, on the program). toClear: the partition the caller clears
+   *  in place and keeps (OR11, on a new address): rotating it would leave one more session that
+   *  cannot be torn down (OR38(b)). */
   function choose(programId, address) {
     if (typeof programId !== "string" || !PROGRAM_ID.test(programId)) return { ok: false, reason: "unknown_app" };
     const before = stored(programId);
-    const retired = typeof before?.partition === "string" && UUID.test(before.partition) ? before.partition : null;
+    const kept = typeof before?.partition === "string" && UUID.test(before.partition) ? before.partition : null;
     if (address === null) {
       if (before !== null) {
         const { [programId]: _gone, ...rest } = read().apps;
         write(rest);
       }
-      return { ok: true, opensAs: { kind: "program" }, retired };
+      return { ok: true, opensAs: { kind: "program" }, retired: kept, toClear: null };
     }
     const home = readHomeOrigin(address);
     if (!home.origin) return { ok: false, reason: "refused", why: home.reason };
-    if (entryOf(programId)?.origin === home.origin) return { ok: true, opensAs: choiceOf(programId), retired: null };
-    write({ ...read().apps, [programId]: { origin: home.origin, partition: randomUUID() } });
-    return { ok: true, opensAs: choiceOf(programId), retired };
+    if (entryOf(programId)?.origin === home.origin) return { ok: true, opensAs: choiceOf(programId), retired: null, toClear: null };
+    write({ ...read().apps, [programId]: { origin: home.origin, partition: kept ?? randomUUID() } });
+    return { ok: true, opensAs: choiceOf(programId), retired: null, toClear: kept };
   }
 
   // Caveat: the key is 48 bits of a hash; two programs of one install sharing them (odds about

@@ -6,12 +6,17 @@ const { EventEmitter } = require("node:events");
 
 function fakeSession(proxy = "DIRECT") {
   const ses = {
-    handlers: {}, events: {}, proxies: [], spell: true, schemes: {}, cleared: [],
+    handlers: {}, events: {}, proxies: [], spell: true, schemes: {}, cleared: [], wiped: [],
     protocol: {
       handle: (scheme, fn) => { ses.schemes[scheme] = fn; },
       isProtocolHandled: (scheme) => scheme in ses.schemes,
     },
-    clearStorageData: async (options) => { ses.cleared.push(options); },
+    clearStorageData: async (options) => { ses.cleared.push(options); ses.wiped.push("clearStorageData"); },
+    clearCache: async () => { ses.wiped.push("clearCache"); },
+    clearCodeCaches: async () => { ses.wiped.push("clearCodeCaches"); },
+    clearAuthCache: async () => { ses.wiped.push("clearAuthCache"); },
+    clearHostResolverCache: async () => { ses.wiped.push("clearHostResolverCache"); },
+    closeAllConnections: async () => { ses.wiped.push("closeAllConnections"); },
     setPermissionRequestHandler: (fn) => { ses.handlers.request = fn; },
     setPermissionCheckHandler: (fn) => { ses.handlers.check = fn; },
     setDevicePermissionHandler: (fn) => { ses.handlers.device = fn; },

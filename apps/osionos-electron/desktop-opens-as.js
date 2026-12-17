@@ -22,8 +22,9 @@ function fromBox(event, win) {
     && String(event.senderFrame.url).startsWith("file:");
 }
 
-/** file: main's opens-as JSON. views(): the app views once started, which close a retired
- *  partition's open view as they clear it; null before, when the folder is removed directly. */
+/** file: main's opens-as JSON. views(): the app views once started, which close the program's open
+ *  view as they empty or drop its partition; null before, when no session holds one and the folder
+ *  is removed directly. */
 function createOpensAs({ BrowserWindow, ipcMain, file, userData, scope, nativeDir, views = () => null,
   load = (name) => import(pathToFileURL(path.join(nativeDir, name)).href) }) {
   let opened = null;
@@ -32,9 +33,9 @@ function createOpensAs({ BrowserWindow, ipcMain, file, userData, scope, nativeDi
   const used = () => opened !== null || fs.existsSync(file);
   const dirOf = (partition) => partitionDir(userData, programPartition(scope, partition));
 
-  // A partition that fails to clear here is dropped by the app views' start sweep, which keeps
-  // only the partitions this store still names.
-  async function clear(lib, programId, partition) {
+  // A partition that fails to go here is dropped by the app views' start sweep, which keeps only
+  // the partitions this store still names.
+  async function drop(lib, programId, partition) {
     if (!partition) return;
     try {
       const running = views();
@@ -43,6 +44,24 @@ function createOpensAs({ BrowserWindow, ipcMain, file, userData, scope, nativeDi
     } catch (e) {
       console.error(`[desktop] opens-as: what ${programId} stored at its old address stays until the next start: ${e?.message ?? e}`);
     }
+  }
+
+  // OR11: the new address takes the partition over only once the old one's data is gone. A cookie
+  // the old address set for its parent domain (Domain=slack.com at app.slack.com) would otherwise
+  // sign the new one in, so a failed clear leaves the program opening as itself, never half-cleared.
+  async function settle(lib, choices, programId, { toClear, retired }) {
+    if (toClear) {
+      try {
+        const running = views();
+        if (running) await running.clearProgram(lib.programAppId(programId), toClear);
+        else await fs.promises.rm(dirOf(toClear), { recursive: true, force: true });
+      } catch (e) {
+        choices.choose(programId, null);
+        await drop(lib, programId, toClear);
+        throw new Error(`what it stored at its old address could not be emptied (${e?.message ?? e}); it opens as the program for now, try the address again`);
+      }
+    }
+    await drop(lib, programId, retired);
   }
 
   /** name: the program's name from main's own listing. Resolves once the owner answers or closes the box. */
@@ -76,7 +95,7 @@ function createOpensAs({ BrowserWindow, ipcMain, file, userData, scope, nativeDi
         if (answer === "cancel") return finish(CANCELLED);
         const result = choices.choose(programId, answer === "program" ? null : String(answer?.address ?? ""));
         if (!result.ok) throw new Error(result.why ?? result.reason);
-        await clear(lib, programId, result.retired);
+        await settle(lib, choices, programId, result);
         return finish({ ok: true, opensAs: result.opensAs });
       }));
       win.on("closed", () => finish(CANCELLED));
@@ -101,7 +120,7 @@ function createOpensAs({ BrowserWindow, ipcMain, file, userData, scope, nativeDi
     if (!used()) return;
     const { lib, choices } = await store();
     const result = choices.choose(programId, null);
-    if (result.ok) await clear(lib, programId, result.retired);
+    if (result.ok) await drop(lib, programId, result.retired);
   }
 
   return { choose, decorate, find, partitions, storageOf, forget };

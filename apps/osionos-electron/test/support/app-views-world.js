@@ -59,7 +59,21 @@ function appWorld({ rows = [], hosts = {}, ownPorts = () => [], userData = "/now
     if (!(host in hosts)) throw new Error("ERR_NAME_NOT_RESOLVED");
     return { endpoints: hosts[host].map((address) => ({ address })) };
   };
-  const sessionFor = () => Object.assign(fakeSession(), { resolveHost, cache: 0, clearCache: async function clearCache() { this.cache += 1; } });
+  // stored: what a page wrote ("cookie", "localStorage", "indexedDB", "cache"); the clears empty it as Electron's do.
+  const sessionFor = () => {
+    const ses = Object.assign(fakeSession(), { resolveHost, cache: 0, stored: new Set() });
+    const { clearStorageData, clearCache } = ses;
+    ses.clearStorageData = async (options) => {
+      await clearStorageData(options);
+      for (const kind of ["cookie", "localStorage", "indexedDB"]) ses.stored.delete(kind);
+    };
+    ses.clearCache = async () => {
+      await clearCache();
+      ses.cache += 1;
+      ses.stored.delete("cache");
+    };
+    return ses;
+  };
   const session = {
     fromPartition: (name) => {
       if (!sessions.has(name)) sessions.set(name, sessionFor());

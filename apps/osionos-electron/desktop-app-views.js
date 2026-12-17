@@ -13,7 +13,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { openPartition } = require("./desktop-browser-partition");
+const { openPartition, clearPartition } = require("./desktop-browser-partition");
 const { createOwnNetwork } = require("./desktop-browser-network");
 const { createEndpointNetwork } = require("./desktop-app-network");
 const { isTabId, liveContents } = require("./desktop-browser-tab-state");
@@ -170,23 +170,42 @@ function createAppViews({ tabs, session, apps, scope, pinsOf, userData, toPage, 
     return endpoints.length > 0 ? tabs.lanes.open(tabId, endpoints[0].url, laneOf(appId, endpoints)) : GONE;
   }
 
-  async function dropPartition(appId, name) {
+  // The view closes first so its page cannot write again while the partition empties.
+  // Answers whether this run holds a session for the partition.
+  async function emptyPartition(appId, name) {
     const lane = lanes.get(appId);
     if (lane) tabs.lanes.retire(lane);
     lanes.delete(appId);
     const ses = await partitions.get(name)?.ready?.catch(() => null);
-    if (ses) await Promise.all([ses.clearStorageData(), ses.clearCache()]);
+    if (ses) await clearPartition(ses);
+    return Boolean(ses);
+  }
+
+  async function dropPartition(appId, name) {
+    await emptyPartition(appId, name);
     // Caveat: Chromium may write the folder back while this run lives; sweep() removes it at the next start.
     await files.rm(partitionDir(userData, name), { recursive: true, force: true });
   }
 
+  const programName = (appId, partition) => {
+    if (typeof appId !== "string" || !PROGRAM_APP.test(appId)) throw new TypeError("a program's app id is program- and 12 hex");
+    return programPartition(scope, partition);
+  };
+
   /** AO39: the app is gone, so are its views and everything it stored on this device. */
   const forget = async (appId) => dropPartition(appId, appPartition(scope, appId));
 
-  /** AO39, OR15: the program's address is cleared or replaced; what it stored at the old one goes. */
-  async function forgetProgram(appId, partition) {
-    if (typeof appId !== "string" || !PROGRAM_APP.test(appId)) throw new TypeError("a program's app id is program- and 12 hex");
-    return dropPartition(appId, programPartition(scope, partition));
+  /** AO39, OR15: the owner forgot the program's address or chose the program; what it stored goes, folder too. */
+  const forgetProgram = async (appId, partition) => dropPartition(appId, programName(appId, partition));
+
+  /**
+   * OR11: the owner moved the program's address. The partition and its session stay (a session cannot be
+   * torn down, so a new one per address would pile up); what the old address stored is emptied in place.
+   * A partition no session holds in this run has nothing live to empty, and its folder goes instead.
+   */
+  async function clearProgram(appId, partition) {
+    const name = programName(appId, partition);
+    if (!(await emptyPartition(appId, name))) await files.rm(partitionDir(userData, name), { recursive: true, force: true });
   }
 
   /**
@@ -201,7 +220,7 @@ function createAppViews({ tabs, session, apps, scope, pinsOf, userData, toPage, 
     return gone.length;
   }
 
-  return { open, forget, forgetProgram, sweep };
+  return { open, forget, forgetProgram, clearProgram, sweep };
 }
 
 /** The app's door, behind the C12 check like every other channel (AO35). Place, act and close are the web tab's. */
@@ -227,7 +246,8 @@ async function startAppViews({ tabs, session, ipcMain, allowed, window, apps, sc
   // The opens-as store answers [] without loading anything when the owner never chose an address;
   // a store that cannot be read answers null, and then no program folder is touched.
   // Caveat: a store set aside as corrupt reads as empty, so every program's stored logins go at that
-  // start; the set-aside file keeps the addresses, and a new choice never reuses an old partition anyway.
+  // start; the set-aside file keeps the addresses, and a choice made after it mints a new partition, so
+  // none of the set-aside file's partitions is used again.
   const unread = (e) => { failed("program partitions")(e); return null; };
   const programPartitions = programs?.partitions ? await Promise.resolve().then(() => programs.partitions()).catch(unread) : null;
   await views.sweep(apps.rows().map((row) => row._id), programPartitions).catch(failed("sweep"));

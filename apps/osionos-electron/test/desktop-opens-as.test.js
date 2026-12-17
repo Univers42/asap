@@ -160,9 +160,13 @@ describe("main's own box (OR11, OR12, OR17)", () => {
 });
 
 describe("what a program stored at an address (AO31, AO39, OR15)", () => {
-  it("reports its disk use and clears it through the app views on a new address and on 'Open as the program'", async () => {
-    const forgot = [];
-    const w = world("rotate", { views: () => ({ forgetProgram: async (appId, partition) => { forgot.push([appId, partition]); fs.rmSync(w.folderOf(partition), { recursive: true, force: true }); } }) });
+  it("reports its disk use, empties its one partition in place on a new address and drops it on 'Open as the program' (OR11)", async () => {
+    const calls = [];
+    const emptied = (partition) => { for (const name of fs.readdirSync(w.folderOf(partition))) fs.rmSync(path.join(w.folderOf(partition), name), { recursive: true, force: true }); };
+    const w = world("rotate", { views: () => ({
+      clearProgram: async (appId, partition) => { calls.push(["clear", appId, partition]); emptied(partition); },
+      forgetProgram: async (appId, partition) => { calls.push(["forget", appId, partition]); fs.rmSync(w.folderOf(partition), { recursive: true, force: true }); },
+    }) });
     const appId = await appIdOf(SLACK);
     await chooseThrough(w, SLACK, { address: "https://app.slack.com" });
     const first = w.partitionOf();
@@ -170,18 +174,37 @@ describe("what a program stored at an address (AO31, AO39, OR15)", () => {
     fs.writeFileSync(path.join(w.folderOf(first), "Local Storage", "leveldb"), Buffer.alloc(1234));
     assert.deepEqual(await w.glue.storageOf(SLACK), { ok: true, bytes: 1234 });
     await chooseThrough(w, SLACK, { address: "https://app.slack.com/other" });
-    assert.deepEqual(forgot, [], "the same origin keeps its partition");
-    await chooseThrough(w, SLACK, { address: "https://slack.com" });
-    const second = w.partitionOf();
-    assert.notEqual(second, first, "a new address gets a new partition");
-    assert.deepEqual(forgot, [[appId, first]]);
-    assert.deepEqual(await w.glue.storageOf(SLACK), { ok: true, bytes: 0 });
-    fs.mkdirSync(w.folderOf(second), { recursive: true });
-    fs.writeFileSync(path.join(w.folderOf(second), "Cookies"), Buffer.alloc(99));
-    assert.deepEqual(await w.glue.storageOf(SLACK), { ok: true, bytes: 99 });
+    assert.deepEqual(calls, [], "the same origin keeps what it stored");
+    for (let change = 1; change <= 20; change += 1) {
+      fs.writeFileSync(path.join(w.folderOf(first), "Cookies"), Buffer.alloc(99));
+      await chooseThrough(w, SLACK, { address: `https://app${change}.example.com` });
+      assert.equal(w.partitionOf(), first, `change ${change}: the same partition, so no second session is left behind`);
+      assert.deepEqual(await w.glue.storageOf(SLACK), { ok: true, bytes: 0 }, `change ${change}: nothing the old address stored is left`);
+    }
+    assert.deepEqual(calls, Array.from({ length: 20 }, () => ["clear", appId, first]));
+    assert.equal(fs.readdirSync(path.join(w.dir, "Partitions")).length, 1, "one partition folder, however often the address moves");
+    fs.writeFileSync(path.join(w.folderOf(first), "Cookies"), Buffer.alloc(99));
     assert.deepEqual(await chooseThrough(w, SLACK, "program"), { ok: true, opensAs: { kind: "program" } });
-    assert.deepEqual(forgot, [[appId, first], [appId, second]]);
-    assert.deepEqual([await w.glue.storageOf(SLACK), await w.glue.find(appId), fs.existsSync(w.folderOf(second))], [{ ok: true, bytes: 0 }, null, false]);
+    assert.deepEqual(calls.at(-1), ["forget", appId, first]);
+    assert.deepEqual([await w.glue.storageOf(SLACK), await w.glue.find(appId), fs.existsSync(w.folderOf(first))], [{ ok: true, bytes: 0 }, null, false]);
+  });
+
+  it("opens as the program when what the old address stored cannot be emptied, and tells the box (OR11)", async () => {
+    const calls = [];
+    const w = world("fail-closed", { views: () => ({
+      clearProgram: async () => { throw new Error("network service gone"); },
+      forgetProgram: async (appId, partition) => { calls.push([appId, partition]); },
+    }) });
+    await chooseThrough(w, SLACK, { address: "https://app.slack.com" });
+    const first = w.partitionOf();
+    const pending = w.glue.choose(SLACK, "Slack");
+    const box = await w.boxOpen(2);
+    await assert.rejects(w.call("opensAsBox:answer", { address: "https://slack.com" }), /could not be emptied.*network service gone/u);
+    assert.equal(await w.glue.find(await appIdOf(SLACK)), null, "the new address never opens over the old one's logins");
+    assert.deepEqual(calls, [[await appIdOf(SLACK), first]]);
+    assert.equal(box.destroyed, false, "the box shows why and stays open");
+    await w.call("opensAsBox:answer", "cancel");
+    assert.deepEqual(await pending, { ok: false, reason: "cancelled" });
   });
 
   it("removes the folder itself when no app view runs, and forgets a program the owner removed", async () => {

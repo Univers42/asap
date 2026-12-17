@@ -244,6 +244,7 @@ describe("createAppViews", () => {
     assert.deepEqual(w.made.map((view) => view.webContents.closed), [true, false]);
     const ses = w.sessions.get(nameOf(1));
     assert.deepEqual([ses.cleared.length, ses.cache], [1, 1]);
+    assert.deepEqual(ses.wiped, ["clearStorageData", "clearCache", "clearCodeCaches", "clearAuthCache", "clearHostResolverCache", "closeAllConnections"], "the six clears of OR11 before the folder goes");
     assert.deepEqual(removed, [[partitionDir("/data", nameOf(1)), { recursive: true, force: true }]]);
     await w.views.forget(idOf(3));
     assert.equal(removed.length, 2, "an app never opened in this run still loses its folder");
@@ -336,13 +337,50 @@ describe("a program that opens as a web address", () => {
     assert.equal(cancelled, true);
   });
 
-  it("starts from a fresh view in a fresh partition when its owner changes the address (AO31)", async () => {
+  // OR11 (amends AO31): a new partition per address would leave one more session that cannot be torn down.
+  it("keeps one partition across 20 address changes and empties it in place each time (OR11)", async () => {
+    const removed = [];
+    const hosts = { ...HOSTS };
+    for (let change = 1; change <= 20; change += 1) hosts[`app${change}.example.com`] = ["93.184.216.34"];
+    const w = world({ hosts, userData: "/data", files: { rm: async (dir) => { removed.push(dir); } } });
+    await w.views.open(TAB, PROGRAM);
+    const ses = w.sessions.get(programName());
+    for (let change = 1; change <= 20; change += 1) {
+      for (const kind of ["cookie", "localStorage", "indexedDB", "cache"]) ses.stored.add(kind);
+      const origin = `https://app${change}.example.com`;
+      w.programs.set(PROGRAM, choice(PART, origin));
+      const shown = w.made.at(-1);
+      await w.views.clearProgram(PROGRAM, PART);
+      assert.equal(shown.webContents.closed, true, `change ${change}: the page at the old address is closed`);
+      assert.deepEqual([...ses.stored], [], `change ${change}: nothing the old address stored crosses`);
+      assert.deepEqual(await w.views.open(TAB, PROGRAM), { ok: true, url: `${origin}/` });
+      assert.equal(w.made.at(-1).options.webPreferences.session, ses);
+    }
+    assert.deepEqual([...w.sessions.keys()], [programName()], "one session, however often the address moves");
+    assert.deepEqual(ses.wiped.slice(0, 6), ["clearStorageData", "clearCache", "clearCodeCaches", "clearAuthCache", "clearHostResolverCache", "closeAllConnections"]);
+    assert.equal(ses.wiped.length, 20 * 6);
+    assert.deepEqual(removed, [], "the kept partition keeps its folder");
+    assert.equal(w.made.filter((view) => !view.webContents.closed).length, 1);
+  });
+
+  it("removes the folder of a kept partition no session holds in this run, and makes no session to do it (OR11)", async () => {
+    const removed = [];
+    const w = world({ userData: "/data", files: { rm: async (dir, options) => { removed.push([dir, options]); } } });
+    await w.views.clearProgram(PROGRAM, PART);
+    assert.deepEqual(removed, [[partitionDir("/data", programName()), { recursive: true, force: true }]]);
+    assert.deepEqual([w.sessions.size, w.made.length], [0, 0]);
+    await assert.rejects(w.views.clearProgram("../../etc", PART), TypeError);
+    await assert.rejects(w.views.clearProgram(PROGRAM, "../../etc"), TypeError);
+    assert.equal(removed.length, 1);
+  });
+
+  it("rejects when the partition cannot be emptied, and the page at the old address stays closed", async () => {
     const w = world();
     await w.views.open(TAB, PROGRAM);
-    w.programs.set(PROGRAM, choice(OTHER_PART));
-    assert.deepEqual(await w.views.open(TAB, PROGRAM), { ok: true, url: `${HOME}/` });
-    assert.deepEqual(w.made.map((view) => view.webContents.closed), [true, false]);
-    assert.equal(w.made[1].options.webPreferences.session, w.sessions.get(programName(OTHER_PART)), "nothing the old address stored crosses");
+    const ses = w.sessions.get(programName());
+    ses.clearAuthCache = async () => { throw new Error("network service gone"); };
+    await assert.rejects(w.views.clearProgram(PROGRAM, PART), /network service gone/);
+    assert.equal(w.made[0].webContents.closed, true);
   });
 
   it("forgets a program: its view closes, its storage is cleared, its folder is deleted (AO39, OR15)", async () => {
@@ -352,7 +390,7 @@ describe("a program that opens as a web address", () => {
     await w.views.forgetProgram(PROGRAM, PART);
     assert.equal(w.made[0].webContents.closed, true);
     const ses = w.sessions.get(programName());
-    assert.deepEqual([ses.cleared.length, ses.cache], [1, 1]);
+    assert.deepEqual(ses.wiped, ["clearStorageData", "clearCache", "clearCodeCaches", "clearAuthCache", "clearHostResolverCache", "closeAllConnections"], "the six clears before the folder goes");
     assert.deepEqual(removed, [[partitionDir("/data", programName()), { recursive: true, force: true }]]);
     await assert.rejects(w.views.forgetProgram("../../etc", PART), TypeError);
     await assert.rejects(w.views.forgetProgram(PROGRAM, "../../etc"), TypeError);

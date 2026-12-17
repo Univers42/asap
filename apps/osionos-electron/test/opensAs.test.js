@@ -82,7 +82,7 @@ describe("openOpensAs (OR11, OR15)", () => {
     assert.deepEqual(store.choiceOf(SLACK), { kind: "program" });
     assert.equal(fs.existsSync(file), false, "reading writes nothing");
     const chosen = store.choose(SLACK, "https://app.slack.com/client");
-    assert.deepEqual(chosen, { ok: true, opensAs: { kind: "web", origin: "https://app.slack.com", appId: programAppId(SLACK) }, retired: null });
+    assert.deepEqual(chosen, { ok: true, opensAs: { kind: "web", origin: "https://app.slack.com", appId: programAppId(SLACK) }, retired: null, toClear: null });
     assertOwnerOnly(file);
     const again = openOpensAs({ file });
     assert.deepEqual(again.choiceOf(SLACK), chosen.opensAs);
@@ -100,20 +100,24 @@ describe("openOpensAs (OR11, OR15)", () => {
     for (const unknown of [programAppId(FIGMA), "program-000000000000", SLACK, "", null]) assert.equal(store.find(unknown), null, String(unknown));
   });
 
-  it("keeps the partition for the same origin and rotates it when the address changes (AO31)", async () => {
+  it("keeps the partition across address changes and hands it back to be cleared in place (OR11)", async () => {
     const { openOpensAs, programAppId } = await load();
     const store = openOpensAs({ file: path.join(root, "c", "opens-as.json") });
-    store.choose(SLACK, "https://app.slack.com");
+    assert.deepEqual(store.choose(SLACK, "https://app.slack.com").toClear, null);
     const first = store.find(programAppId(SLACK)).partition;
-    assert.deepEqual(store.choose(SLACK, "https://app.slack.com/other").retired, null);
+    const same = store.choose(SLACK, "https://app.slack.com/other");
+    assert.deepEqual([same.retired, same.toClear], [null, null]);
     assert.equal(store.find(programAppId(SLACK)).partition, first);
-    const moved = store.choose(SLACK, "https://slack.example.com");
-    assert.equal(moved.retired, first);
-    const second = store.find(programAppId(SLACK)).partition;
-    assert.notEqual(second, first);
-    assert.deepEqual(store.choose(SLACK, null), { ok: true, opensAs: { kind: "program" }, retired: second });
+    for (let change = 0; change < 20; change += 1) {
+      const moved = store.choose(SLACK, `https://slack${change}.example.com`);
+      assert.deepEqual([moved.retired, moved.toClear], [null, first], `change ${change}`);
+      assert.deepEqual(store.find(programAppId(SLACK)), { programId: SLACK, origin: `https://slack${change}.example.com`, partition: first });
+    }
+    assert.deepEqual(store.choose(SLACK, null), { ok: true, opensAs: { kind: "program" }, retired: first, toClear: null });
     assert.equal(store.find(programAppId(SLACK)), null);
-    assert.deepEqual(store.choose(SLACK, null), { ok: true, opensAs: { kind: "program" }, retired: null });
+    assert.deepEqual(store.choose(SLACK, null), { ok: true, opensAs: { kind: "program" }, retired: null, toClear: null });
+    store.choose(SLACK, "https://app.slack.com");
+    assert.notEqual(store.find(programAppId(SLACK)).partition, first, "a web choice after Program starts a new partition");
   });
 
   it("writes nothing for a refused address or an id of the wrong shape", async () => {
@@ -141,7 +145,12 @@ describe("openOpensAs (OR11, OR15)", () => {
     assert.equal(store.find(programAppId(SLACK)), null);
     assert.equal(store.find(programAppId(FIGMA)), null);
     assert.deepEqual(store.partitions(), []);
-    assert.equal(store.choose(SLACK, "https://slack.com").retired, partition, "the folder the bad entry named is still the owner's to clear");
+    const fixed = store.choose(SLACK, "https://slack.com");
+    assert.deepEqual([fixed.retired, fixed.toClear], [null, partition], "the folder the bad entry named is cleared before it is used again");
+    assert.equal(store.find(programAppId(SLACK)).partition, partition);
+    const minted = store.choose(FIGMA, "https://figma.com");
+    assert.deepEqual([minted.retired, minted.toClear], [null, null], "a path that is not a partition is never cleared");
+    assert.match(store.find(programAppId(FIGMA)).partition, /^[0-9a-f]{8}-/u);
   });
 
   it("decorates a listing with the choice of each program that has one", async () => {
