@@ -1,0 +1,250 @@
+// The macOS docking backend (devil ruling S10): the same open / place / close the Linux panes
+// answer, over the JXA helper. A docked program stays its own window; ASAP only moves it, hides it
+// and keeps its own window directly below it. Everything the helper touches is a pid this file
+// recorded at launch (MD9, QC5); nothing here reads the frontmost app (MD26).
+
+import { matchWindow } from "./macDockMatch.mjs";
+import { orderOnce, createSettleWatch } from "./macSettleWatch.mjs";
+import { createAlignWatch, isAligned } from "./macDockAlign.mjs";
+import { afterDeath } from "./macDockClient.mjs";
+
+// Caveat: a follow request is re-sent only when the host has been still this long; the helper ends
+// its own follow 100 ms after the last change (MD19), so a pause of 60–100 ms costs one extra request.
+const FOLLOW_RESEND_MS = 60;
+
+/**
+ * deps:
+ *   client     createMacDockClient(...) — request, close, revive
+ *   records    createLaunchRecords(...)
+ *   launch(id) → {ok}; bundlePath(id) → path | null
+ *   host       { number(), bounds() → {x,y,width,height}, moveAbove(id) }
+ *   refusal()  → Promise<reason | null> (MD14, read on every open)
+ *   onState(tabId, state), log(line), wait(ms), timers, now()
+ */
+export function createMacDock(deps) {
+  const { client, records, host, onState, log, timers = globalThis, now = () => Date.now() } = deps;
+  const tabs = new Map();
+  const respawns = [];
+  let front = null;
+  let off = false;
+  let lastFollow = -Infinity;
+  let hostAway = null;
+  const request = (command, args) => client.request(command, args);
+  const quiet = (promise) => promise.catch(() => null);
+
+  const settle = createSettleWatch({ step: settleStep, timers, now });
+  const align = createAlignWatch({ timers, check: checkAligned, onResult: onAlign });
+
+  const shown = () => [...tabs.entries()].filter(([, tab]) => tab.shown);
+
+  function expectedFrame(tab) {
+    const b = host.bounds();
+    return { x: b.x + tab.dx, y: b.y + tab.dy };
+  }
+
+  async function settleStep() {
+    for (const [tabId, tab] of shown()) {
+      const result = await orderOnce({ request, moveAbove: host.moveAbove, progN: tab.n, hostN: host.number() });
+      if (result === "host_away") await undock(tabId, "another_space");
+      else if (result === "undock") await undock(tabId, "order_failed");
+    }
+    await rehide();
+  }
+
+  // MD13: a program told to hide that shows itself again is hidden again.
+  // Caveat: checked only during a settle watch and when the host loses focus, not on a timer, so a
+  // program that unhides itself while ASAP is idle in front stays visible until the next trigger.
+  async function rehide() {
+    for (const tab of tabs.values()) {
+      if (tab.shown) continue;
+      const state = await quiet(request("hidden", [tab.pid]));
+      if (state && state.hidden === false) await quiet(request("hide", [tab.pid]));
+    }
+  }
+
+  async function checkAligned() {
+    const tab = tabs.get(front);
+    if (!tab || !tab.shown) return true;
+    const reply = await request("frame", [tab.pid]);
+    return isAligned(reply && reply.frame, expectedFrame(tab));
+  }
+
+  async function onAlign(result) {
+    const tab = tabs.get(front);
+    if (!tab || result === "aligned") return;
+    if (result === "undock") { await undock(front, "not_aligned"); return; }
+    await quiet(request("hide", [tab.pid]));
+    tab.shown = false;
+    tab.redock = true;
+  }
+
+  async function setFrame(tab, rect) {
+    await request("set", [tab.pid, rect.x, rect.y, rect.width, rect.height]);
+  }
+
+  // Back to the frame it had when it was docked, visible, and no longer the helper's business.
+  async function undock(tabId, why) {
+    const tab = tabs.get(tabId);
+    if (!tab) return;
+    tabs.delete(tabId);
+    if (front === tabId) { front = null; align.stop(); await quiet(request("unfollow", [])); }
+    await quiet(request("unhide", [tab.pid]));
+    await quiet(setFrame(tab, tab.saved));
+    await quiet(request("drop", [tab.pid]));
+    deps.records.forget(tab.appId);
+    if (why !== "closed") log(`[programs] ${tab.appId} undocked: ${why}`);
+    onState(tabId, "released");
+    if (!tabs.size) { settle.stop(); client.close(); }
+  }
+
+  async function launchOutside(appId, reason) {
+    await deps.launch(appId);
+    return { ok: false, reason };
+  }
+
+  async function dock(tabId, appId) {
+    const refusal = await deps.refusal();
+    if (refusal) return launchOutside(appId, refusal);
+    const bundle = deps.bundlePath(appId);
+    if (!bundle) return launchOutside(appId, "opened_outside");
+    const started = await records.launch(appId, bundle, () => deps.launch(appId));
+    if (!started.ok) return { ok: false, reason: "launch_failed" };
+    if (!started.record) { log(`[programs] ${appId} not docked: ${started.handoff}`); return { ok: false, reason: "opened_outside" }; }
+    const { pid } = started.record;
+    const matched = await quiet(request("allow", [pid])) && await matchWindow({ request, pid, wait: deps.wait });
+    if (!matched || !matched.ok) {
+      await quiet(request("drop", [pid]));
+      records.forget(appId);
+      log(`[programs] ${appId} not docked: ${matched ? matched.why : "helper"}`);
+      return { ok: false, reason: "opened_outside" };
+    }
+    const f = matched.frame;
+    tabs.set(tabId, { appId, pid, n: matched.n, index: matched.index, saved: { x: f.x, y: f.y, width: f.w, height: f.h }, shown: false, dx: 0, dy: 0, size: null });
+    // Hidden until the page places it, so it never shows over ASAP at a frame the page did not ask for.
+    await quiet(request("hide", [pid]));
+    onState(tabId, "held");
+    return { ok: true };
+  }
+
+  async function show(tabId, tab, rect) {
+    await setFrame(tab, rect);
+    const b = host.bounds();
+    tab.dx = rect.x - b.x;
+    tab.dy = rect.y - b.y;
+    tab.size = { width: rect.width, height: rect.height };
+    if (!tab.shown) await request("unhide", [tab.pid]);
+    tab.shown = true;
+    tab.redock = false;
+    front = tabId;
+    settle.trigger();
+    onState(tabId, "held");
+  }
+
+  async function hide(tabId, tab) {
+    if (front === tabId) { front = null; align.stop(); await quiet(request("unfollow", [])); }
+    if (tab.shown) await request("hide", [tab.pid]);
+    tab.shown = false;
+    onState(tabId, "hidden");
+  }
+
+  // MD25: the helper is gone and with it every bound window. Programs go back to their dock-time
+  // frames when the helper may come back; with the helper off they keep their last frame.
+  async function helperDied(reason) {
+    settle.stop();
+    align.stop();
+    const lost = [...tabs.entries()];
+    tabs.clear();
+    front = null;
+    log(`[programs] helper ended (${reason}); ${lost.length} program(s) undocked`);
+    for (const [tabId] of lost) onState(tabId, "released");
+    const decision = afterDeath(now(), respawns);
+    if (decision === "off") { off = true; lost.forEach(([, tab]) => records.forget(tab.appId)); return; }
+    respawns.push(now());
+    client.revive();
+    for (const [, tab] of lost) await recover(tab);
+    if (!tabs.size) client.close();
+  }
+
+  // Recovery only, never a re-dock: allow the recorded pid again if it is still the same process,
+  // rebind, show it at its dock-time frame, drop it.
+  async function recover(tab) {
+    const live = await quiet(records.live(tab.appId));
+    records.forget(tab.appId);
+    if (!live || live.pid !== tab.pid) return;
+    await quiet(request("allow", [tab.pid]));
+    if (await quiet(request("bind", [tab.pid, tab.index]))) await quiet(setFrame(tab, tab.saved));
+    await quiet(request("unhide", [tab.pid]));
+    await quiet(request("drop", [tab.pid]));
+  }
+
+  const api = {
+    isOff: () => off,
+    async open(tabId, appId) {
+      if (off) return { ok: false, reason: "helper_off" };
+      if (tabs.has(tabId)) return { ok: false, reason: "busy" };
+      return dock(tabId, appId);
+    },
+    async place(tabId, rect) {
+      const tab = tabs.get(tabId);
+      if (!tab) return;
+      try {
+        if (rect) await show(tabId, tab, rect);
+        else await hide(tabId, tab);
+      } catch (e) {
+        log(`[programs] place: ${e.message}`);
+      }
+    },
+    async close(tabId) {
+      await undock(tabId, "closed");
+      return { released: true };
+    },
+    async releaseAll() {
+      for (const tabId of [...tabs.keys()]) await undock(tabId, "closed");
+    },
+    holding: () => tabs.size > 0,
+    // MD15, MD18: anything ASAP draws over the program area hides the shown programs first.
+    async cover() {
+      const covered = shown();
+      for (const [, tab] of covered) { await quiet(request("hide", [tab.pid])); tab.shown = false; }
+      return async () => {
+        for (const [tabId, tab] of covered) {
+          if (tabs.get(tabId) !== tab) continue;
+          await quiet(request("unhide", [tab.pid]));
+          tab.shown = true;
+        }
+        if (covered.length) settle.trigger();
+      };
+    },
+    hostActive() {
+      if (tabs.size) settle.trigger();
+      const tab = tabs.get(front);
+      if (tab && tab.redock) void api.place(front, { ...expectedFrame(tab), ...tab.size });
+    },
+    hostInactive: () => (tabs.size ? quiet(rehide()) : Promise.resolve()),
+    hostMoved() {
+      const tab = tabs.get(front);
+      if (!tab || !tab.shown) return;
+      if (now() - lastFollow > FOLLOW_RESEND_MS) void quiet(request("follow", [host.number(), tab.pid, tab.dx, tab.dy]));
+      lastFollow = now();
+      align.moved();
+    },
+    // MD14: host minimised or hidden → programs hidden; shown again with the host.
+    async hostAway() {
+      if (hostAway) return;
+      hostAway = shown();
+      for (const [, tab] of hostAway) { await quiet(request("hide", [tab.pid])); tab.shown = false; }
+    },
+    async hostBack() {
+      const back = hostAway || [];
+      hostAway = null;
+      for (const [tabId, tab] of back) {
+        if (tabs.get(tabId) !== tab) continue;
+        await quiet(request("unhide", [tab.pid]));
+        tab.shown = true;
+      }
+      if (back.length) settle.trigger();
+    },
+    helperDied,
+  };
+  return api;
+}
