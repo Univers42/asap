@@ -10,7 +10,7 @@
 // Caveat: a placement is read back for up to PLACE_CHECK_MS; a window manager slower than that to
 // apply a move gets the pane hidden ("hidden") until the next move places it.
 
-import { EVENT_MASK } from "./x11Wire.mjs";
+import { EVENT_MASK, clientMessage } from "./x11Wire.mjs";
 import { clientList, findNewWindow, internAtoms } from "./programWindow.mjs";
 import { holdWindow, releaseWindow } from "./programHold.mjs";
 
@@ -51,15 +51,7 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
   // PP7g: the one place main moves the keyboard. `activate` also asks the window manager to make
   // the target the active window, the way a pager does.
   async function giveKeyboard(target, activate = false) {
-    if (activate) {
-      const event = Buffer.alloc(32);
-      event[0] = 33;
-      event[1] = 32;
-      event.writeUInt32LE(target, 4);
-      event.writeUInt32LE(atoms._NET_ACTIVE_WINDOW, 8);
-      event.writeUInt32LE(2, 12);
-      await quietly(x11.sendEvent(x11.root, EVENT_MASK.substructureNotify | EVENT_MASK.substructureRedirect, event));
-    }
+    if (activate) await quietly(x11.sendEvent(x11.root, EVENT_MASK.substructureNotify | EVENT_MASK.substructureRedirect, clientMessage(target, atoms._NET_ACTIVE_WINDOW, 2)));
     await quietly(x11.setInputFocus(target));
   }
 
@@ -201,13 +193,7 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     tab.local = null;
     tab.seq += 1;
     await hideBox(tab);
-    const event = Buffer.alloc(32);
-    event[0] = 33;
-    event[1] = 32;
-    event.writeUInt32LE(tab.window, 4);
-    event.writeUInt32LE(atoms.WM_PROTOCOLS, 8);
-    event.writeUInt32LE(atoms.WM_DELETE_WINDOW, 12);
-    await quietly(x11.sendEvent(tab.window, 0, event));
+    await quietly(x11.sendEvent(tab.window, 0, clientMessage(tab.window, atoms.WM_PROTOCOLS, atoms.WM_DELETE_WINDOW)));
     timers.setTimeout(() => { if (tabs.get(tabId) === tab) void release(tabId); }, closeGraceMs);
     return { closing: true };
   }

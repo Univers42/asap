@@ -18,6 +18,15 @@ export const EVENT_MASK = { structure: 0x20000, substructureNotify: 0x80000, sub
 const pad4 = (b) => Buffer.concat([b, Buffer.alloc((4 - (b.length % 4)) % 4)]);
 const u32s = (...n) => { const b = Buffer.alloc(4 * n.length); n.forEach((v, i) => b.writeUInt32LE(v >>> 0, 4 * i)); return b; };
 
+// A ClientMessage event (format 32) for SendEvent: the window it is about, its type, then data.
+export function clientMessage(window, type, ...data) {
+  const event = Buffer.alloc(32);
+  event[0] = 33;
+  event[1] = 32;
+  u32s(window, type, ...data).copy(event, 4);
+  return event;
+}
+
 export function parseDisplay(name) {
   const m = /^(?:unix)?:(\d{1,4})(?:\.\d{1,3})?$/.exec(name ?? "");
   return m ? { number: m[1], path: `/tmp/.X11-unix/X${m[1]}` } : null;

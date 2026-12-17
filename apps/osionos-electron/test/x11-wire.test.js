@@ -21,6 +21,14 @@ function authEntry(family, address, number, name, data) {
 }
 
 describe("display name and cookie", () => {
+  it("encodes a 32-bit ClientMessage: type, window, message type, then data", async () => {
+    const { clientMessage } = await load("x11Wire.mjs");
+    const e = clientMessage(0x400003, 0x155, 2, 7);
+    assert.equal(e.length, 32);
+    assert.deepEqual([e[0], e[1]], [33, 32]);
+    assert.deepEqual([e.readUInt32LE(4), e.readUInt32LE(8), e.readUInt32LE(12), e.readUInt32LE(16), e.readUInt32LE(28)], [0x400003, 0x155, 2, 7, 0]);
+  });
+
   it("reads a local display and refuses a network one", async () => {
     const { parseDisplay } = await load("x11Wire.mjs");
     assert.deepEqual(parseDisplay(":0"), { number: "0", path: "/tmp/.X11-unix/X0" });
