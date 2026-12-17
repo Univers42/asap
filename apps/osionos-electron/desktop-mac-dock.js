@@ -23,7 +23,7 @@ function macModules(nativeDir) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
   // Caveat: a failed import stays failed until ASAP restarts; every ask then answers helper_off.
   let loading = null;
-  return () => loading ??= Promise.all(["macDock.mjs", "macDockClient.mjs", "macLaunchRecord.mjs", "macDockRefusal.mjs"].map(load))
+  return () => loading ??= Promise.all([load("macDock.mjs"), load("macDockClient.mjs"), load("macLaunchRecord.mjs"), load("macDockRefusal.mjs")])
     .then(([dock, client, records, refusal]) => ({ ...dock, ...client, ...records, ...refusal, helperPath: helperPathOf(nativeDir) }));
 }
 

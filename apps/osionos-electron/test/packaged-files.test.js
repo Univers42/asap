@@ -40,4 +40,10 @@ describe("packaged files", () => {
       assert.deepEqual(deps.filter((dep) => !shipsDep(dep)), []);
     });
   }
+  // S10: osascript runs the docking helper from a plain file; inside app.asar it cannot read it.
+  it("ships the macOS docking helper outside the asar", () => {
+    const { files, asarUnpack } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).build;
+    assert.ok(files.includes("native/macDockHelper.js"));
+    assert.ok(asarUnpack.includes("native/macDockHelper.js"));
+  });
 });
