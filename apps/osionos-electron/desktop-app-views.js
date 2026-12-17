@@ -52,6 +52,16 @@ const programPartition = (scope, partition) => appPartition(`program:${String(sc
 // percent-encoded, under Partitions).
 const partitionDir = (userData, name) => path.join(userData, "Partitions", encodeURIComponent(name.slice("persist:".length)));
 
+// A partition's folder name with its last UUID cut off: what every folder of that scope starts with.
+const ZERO_UUID = "00000000-0000-0000-0000-000000000000";
+const folderPrefix = (name) => encodeURIComponent(name.slice("persist:".length)).slice(0, -ZERO_UUID.length);
+
+/** The folders under prefix whose UUID the keep list does not name. */
+function goneFolders(names, prefix, keptIds) {
+  const kept = new Set(keptIds);
+  return names.filter((name) => name.startsWith(prefix) && UUID.test(name.slice(prefix.length)) && !kept.has(name.slice(prefix.length)));
+}
+
 // AO12, AO28: a hidden page that calls confirm() takes the keyboard on Linux (measured,
 // 2026-12-15), so there is no unfrozen grace: the page is frozen as its view hides.
 // Caveat: a frozen app gets no updates, runs no timers and plays no audio until it is shown.
@@ -179,12 +189,14 @@ function createAppViews({ tabs, session, apps, scope, pinsOf, userData, toPage, 
     return dropPartition(appId, programPartition(scope, partition));
   }
 
-  /** At start, before any app session exists: drops the folder of every app of this scope that is gone. */
-  async function sweep(appIds) {
-    const prefix = encodeURIComponent(appPartition(scope, "00000000-0000-0000-0000-000000000000").slice("persist:".length)).slice(0, -36);
-    const kept = new Set(appIds);
+  /**
+   * At start, before any app session exists: drops the folder of every app of this scope that is gone,
+   * and, when the opens-as store's partitions are given, of every program partition it no longer names.
+   */
+  async function sweep(appIds, programPartitions = null) {
     const names = await files.readdir(path.join(userData, "Partitions")).catch(() => []);
-    const gone = names.filter((name) => name.startsWith(prefix) && UUID.test(name.slice(prefix.length)) && !kept.has(name.slice(prefix.length)));
+    const gone = goneFolders(names, folderPrefix(appPartition(scope, ZERO_UUID)), appIds);
+    if (programPartitions) gone.push(...goneFolders(names, folderPrefix(programPartition(scope, ZERO_UUID)), programPartitions));
     await Promise.all(gone.map((name) => files.rm(path.join(userData, "Partitions", name), { recursive: true, force: true })));
     return gone.length;
   }
@@ -212,7 +224,13 @@ async function startAppViews({ tabs, session, ipcMain, allowed, window, apps, sc
     },
   });
   const failed = (what) => (e) => console.error(`[desktop] app views, ${what}:`, e?.message ?? e);
-  await views.sweep(apps.rows().map((row) => row._id)).catch(failed("sweep"));
+  // The opens-as store answers [] without loading anything when the owner never chose an address;
+  // a store that cannot be read answers null, and then no program folder is touched.
+  // Caveat: a store set aside as corrupt reads as empty, so every program's stored logins go at that
+  // start; the set-aside file keeps the addresses, and a new choice never reuses an old partition anyway.
+  const unread = (e) => { failed("program partitions")(e); return null; };
+  const programPartitions = programs?.partitions ? await Promise.resolve().then(() => programs.partitions()).catch(unread) : null;
+  await views.sweep(apps.rows().map((row) => row._id), programPartitions).catch(failed("sweep"));
   // An address that moved needs nothing here: the next open reads the row again and changes lane.
   apps.onWritten(({ row, change }) => { if (change === "removed") views.forget(row._id).catch(failed("forget")); });
   registerAppViewsIpc(ipcMain, views, allowed);

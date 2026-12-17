@@ -70,6 +70,33 @@ describe("startAppViews", () => {
       fs.rmSync(userData, { recursive: true, force: true });
     }
   });
+
+  it("sweeps the program partitions the opens-as store no longer names, and none when it cannot be read (OR15)", async () => {
+    const kept = "33333333-3333-4333-8333-333333333333";
+    const old = "44444444-4444-4444-8444-444444444444";
+    const folder = (uuid) => `app%3Ap-${OWNER}%3A${uuid}`;
+    const startWith = async (partitions) => {
+      const userData = fs.mkdtempSync(path.join(os.tmpdir(), "app-views-start-"));
+      for (const uuid of [kept, old]) fs.mkdirSync(path.join(userData, "Partitions", folder(uuid)), { recursive: true });
+      const w = appWorld({ hosts: HOSTS });
+      await startAppViews({
+        tabs: w.tabs, session: { fromPartition: () => w.sessionFor() }, scope: SCOPE, userData, ipcMain: { handle: () => {} }, allowed: () => true, window: () => w.win,
+        apps: { rows: () => [], endpointsOf: () => [], classOf: CLASS_OF, classesOf, ownPorts: () => [], onWritten: () => {} },
+        programs: { find: () => null, partitions },
+      });
+      const left = fs.readdirSync(path.join(userData, "Partitions")).sort();
+      fs.rmSync(userData, { recursive: true, force: true });
+      return left;
+    };
+    assert.deepEqual(await startWith(async () => [kept]), [folder(kept)]);
+    const logged = console.error;
+    console.error = () => {};
+    try {
+      assert.deepEqual(await startWith(() => { throw new Error("opens_as_read_failed"); }), [folder(kept), folder(old)]);
+    } finally {
+      console.error = logged;
+    }
+  });
 });
 
 describe("the apps:open channel (AO35)", () => {

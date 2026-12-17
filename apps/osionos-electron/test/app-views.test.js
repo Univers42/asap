@@ -370,4 +370,22 @@ describe("a program that opens as a web address", () => {
       fs.rmSync(userData, { recursive: true, force: true });
     }
   });
+
+  // A partition whose clearing failed while the app ran (Chromium holding it, a full disk) has no
+  // address naming it any more; the next start is where it goes (AO39, OR15).
+  it("at start drops the folder of every program partition the opens-as store no longer names", async () => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), "app-views-"));
+    try {
+      const partitions = path.join(userData, "Partitions");
+      const other = "22222222-2222-4222-8222-222222222222";
+      const names = [`app%3Ap-${OWNER}%3A${PART}`, `app%3Ap-${OWNER}%3A${OTHER_PART}`, `app%3Ap-${other}%3A${OTHER_PART}`, `app%3Au-${OWNER}%3A${idOf(1)}`, `app%3Ap-${OWNER}%3Anot-a-uuid`];
+      for (const name of names) fs.mkdirSync(path.join(partitions, name, "Local Storage"), { recursive: true });
+      const w = appWorld({ userData });
+      assert.equal(await w.views.sweep([idOf(1)], [PART]), 1);
+      assert.deepEqual(fs.readdirSync(partitions).sort(), names.filter((name) => name !== names[1]).sort());
+      assert.equal(w.sessions.size, 0);
+    } finally {
+      fs.rmSync(userData, { recursive: true, force: true });
+    }
+  });
 });
