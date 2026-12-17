@@ -48,7 +48,7 @@ kate_title() { xprop -id "$1" _NET_WM_NAME 2>/dev/null | sed -n 's/.*= "\(.*\)"/
 
 # PP2: A = ASAP's window connection, B = the connection that owns the container, kill9 = both.
 case_pp2() {
-  local mode="$1" n="$2" out="$3" i kpid par title alive view
+  local mode="$1" n="$2" out="$3" i kpid par title alive view bpar
   for i in $(seq "$n"); do
     harness_open '["kate","-n"]' kate "${WIRING:-panes}" || { echo "run=$i FAIL open_failed" >>"$out"; stop_harness; continue; }
     kpid="$(pid_of "$PROG")"
@@ -56,6 +56,8 @@ case_pp2() {
     xdotool key ctrl+n; sleep 0.3
     xdotool type --delay 10 "unsaved text"
     sleep 0.3
+    # The frame the window manager put around the container: the save-set must not hand kate to it.
+    bpar="$(parent_id "$BOX")"
     case "$mode" in
       killA) xkill -id "$HOST" >/dev/null 2>&1 ;;
       killB) xkill -id "$BOX" >/dev/null 2>&1 ;;
@@ -68,7 +70,7 @@ case_pp2() {
     title="$(kate_title "$PROG")"
     [ "$i" -eq 1 ] && shot "pp2-$mode-1.png"
     verdict "$out" "run=$i" "$([ "$alive" -eq 1 ] && [ "$view" -eq 1 ] && [ "$par" -ne "$BOX" ] && [[ "$title" == *"*"* ]] && echo 1 || echo 0)" \
-      "alive=$alive viewable=$view parent=$par box=$BOX containers=$(containers) title=$title"
+      "alive=$alive viewable=$view parent=$par box=$BOX boxparent=$bpar containers=$(containers) title=$title"
     kill "$kpid" 2>/dev/null
     stop_harness
   done
