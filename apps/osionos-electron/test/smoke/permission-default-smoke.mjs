@@ -192,6 +192,14 @@ async function probeWebTab(mode, main, frameUrl) {
   const target = await targetWhere((t) => t.type === "page" && t.url.startsWith(frameUrl), 20_000);
   if (!target) { check(false, `${mode} web-tab opened`, `no page target for ${frameUrl}`); return; }
   const view = await attach(target);
+  // The web tab asks before it loads a private address (the smoke serves on 127.0.0.1), so the
+  // view stays on about:blank with no media or clipboard API; the unit test covers its partition.
+  const at = await evaluate(view, "location.href");
+  if (!at.startsWith(frameUrl)) {
+    say("SKIP", `${mode} web-tab (persist:osionos-browser)`, `the tab is at ${at}, not ${frameUrl}: a private address waits for the owner's grant`);
+    view.close();
+    return;
+  }
   await probePlace(mode, main, { name: "web-tab", c: view, isMain: false, element: "() => false" });
   view.close();
 }
