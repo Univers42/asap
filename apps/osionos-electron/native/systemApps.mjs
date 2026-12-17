@@ -9,7 +9,8 @@ import { readJson, writeJson } from "./jsonStore.mjs";
 import { appId, currentDesktops, rootChanged, scanRoot, systemRoots } from "./systemAppScan.mjs";
 import { iconFor } from "./systemAppIcons.mjs";
 
-const CACHE_VERSION = 1;
+// 2: a desktop entry carries wmClass; a version-1 cache is read again once.
+const CACHE_VERSION = 2;
 const PATH_EMPTY = Object.freeze({ folders: [], programs: [], hidden: [] });
 const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
 const isPathFile = (d) => d && strings(d.folders) && strings(d.programs) && strings(d.hidden);
@@ -153,6 +154,12 @@ export function createSystemApps({ file, cacheFile, iconDir, platform, env, home
       }
       const code = await run(command, args, childEnv);
       return code === null || code === 0 ? { ok: true } : { ok: false, reason: "launch_failed" };
+    },
+    /** Main only, never sent to the page: the window class a started program's window should
+     *  carry (a Linux desktop entry's), null for any other kind or an unknown id. */
+    async windowClass(id) {
+      const app = await byId(id);
+      return app?.kind === "desktop" ? app.wmClass ?? null : null;
     },
     async icon(id) {
       const app = await byId(id);

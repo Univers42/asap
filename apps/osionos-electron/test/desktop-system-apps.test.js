@@ -63,7 +63,9 @@ describe("Linux desktop entries (AO112, AO118)", POSIX_ONLY, () => {
     const { apps } = await service("linux", at);
     const view = await apps.list();
     assert.deepEqual(view.apps.map((a) => [a.name, a.kind, a.source]), [["Terminal FR", "desktop", "system"], ["Tool", "desktop", "system"]]);
-    assert.ok(view.apps.every((a) => /^d[0-9a-f]{16}$/u.test(a.id) && !("path" in a)), "the page gets ids, never paths (AO109)");
+    assert.ok(view.apps.every((a) => /^d[0-9a-f]{16}$/u.test(a.id) && !("path" in a) && !("wmClass" in a)), "the page gets ids, never paths (AO109)");
+    assert.equal(await apps.windowClass(view.apps[0].id), "terminal", "Exec=terminal %U");
+    assert.equal(await apps.windowClass("d0000000000000000"), null);
   });
 
   it("answers from the cache, then reads a changed folder again (AO113, AO114)", async () => {
@@ -116,6 +118,22 @@ describe("Linux desktop entries (AO112, AO118)", POSIX_ONLY, () => {
     assert.equal(await apps.icon(beta.id), null);
     fs.rmSync(path.join(at.env.XDG_DATA_HOME, "icons"), { recursive: true });
     assert.match(await apps.icon(alpha.id), /^data:image\/png/u, "the second ask reads the cache");
+  });
+});
+
+describe("a desktop entry's window class (program panes PH3)", () => {
+  it("is StartupWMClass, else the program Exec starts, past env; main keeps it, the page never sees it", async () => {
+    const { parseDesktopEntry, scanRoot } = await load("systemAppScan.mjs");
+    const of = (extra) => parseDesktopEntry(`[Desktop Entry]\nType=Application\nName=X\n${extra}\n`).wmClass;
+    assert.equal(of("Exec=/usr/bin/code --new %F\nStartupWMClass=Code"), "Code");
+    assert.equal(of("Exec=/usr/lib/firefox/firefox %u"), "firefox");
+    assert.equal(of("Exec=env GDK_BACKEND=x11 BAMF=1 \"/opt/My App/app\" %U"), "app");
+    assert.equal(of("Exec=%U"), null);
+    assert.equal(of(""), null);
+    const dir = path.join(root, "wm", "applications");
+    put(path.join(dir, "k.desktop"), entry("KCalc", "StartupWMClass=kcalc"));
+    const scanned = await scanRoot({ dir, kind: "desktop" }, { platform: "linux", masked: new Set(), desktops: [] });
+    assert.equal(scanned.apps[0].wmClass, "kcalc");
   });
 });
 

@@ -66,7 +66,19 @@ export function parseDesktopEntry(text, { lang = "", desktops = [] } = {}) {
     if (listOf(fields.NotShowIn).some((d) => desktops.includes(d))) return null;
   }
   const name = localized(fields, "Name", lang);
-  return name ? { name, icon: fields.Icon || null } : null;
+  return name ? { name, icon: fields.Icon || null, wmClass: wmClassOf(fields) } : null;
+}
+
+/** The class a started program's window should carry: StartupWMClass, else the basename of the
+ *  program Exec starts, past an `env VAR=value` prefix. Caveat: a launcher script (`flatpak run`,
+ *  a wrapper in /usr/bin) names itself, not the window it opens; null when Exec names nothing. */
+export function wmClassOf(fields) {
+  if (fields.StartupWMClass) return fields.StartupWMClass;
+  const words = (fields.Exec || "").match(/"[^"]*"|\S+/gu) ?? [];
+  let at = 0;
+  if (words[at] === "env") for (at += 1; at < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(words[at]); at += 1);
+  const program = words[at]?.replace(/^"|"$/gu, "");
+  return program && !program.startsWith("%") ? path.basename(program) : null;
 }
 
 async function readEntry(file) {
@@ -111,7 +123,7 @@ async function entryOf({ kind, file, name, isDir, rel, context }) {
     masked.add(desktopId);
     const text = await readEntry(file);
     const entry = text && parseDesktopEntry(text, { lang, desktops });
-    return entry && { id: appId("desktop", desktopId), name: entry.name, kind: "desktop", path: file, desktopId, icon: entry.icon };
+    return entry && { id: appId("desktop", desktopId), name: entry.name, kind: "desktop", path: file, desktopId, icon: entry.icon, wmClass: entry.wmClass };
   }
   if ((kind === "shortcut" || (kind === "folder" && platform === "win32")) && lower.endsWith(".lnk")) {
     return UNINSTALL.test(stem(name)) ? null : { id: appId("shortcut", file), name: stem(name), kind: "shortcut", path: file };
