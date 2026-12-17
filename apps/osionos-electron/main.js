@@ -20,6 +20,7 @@ const { hostActionsFor } = require("./desktop-host-actions");
 const { startWebTab } = require("./desktop-browser-ipc");
 const { guardWindowWidgets } = require("./desktop-widget-frames");
 const { guardEveryContents } = require("./desktop-navigation-guards");
+const { guardEverySession } = require("./desktop-permissions");
 const { createOwnNetwork } = require("./desktop-browser-network");
 const { createAppHandler } = require("./desktop-app-protocol");
 const { createAppShortcuts } = require("./desktop-app-shortcuts");
@@ -103,6 +104,8 @@ const appTopFrame = (event) => senderAllowed(event, mainWindow && mainWindow.web
 const ownNetwork = createOwnNetwork({ resolveHost: (host) => session.defaultSession.resolveHost(host) });
 guardEveryContents({ app, ipcMain, shell, allowed: appTopFrame, skip: (contents) => Boolean(webTab) && webTab.ownsContents(contents), remoteOriginOf: (contents) => (isRemoteContents(contents) ? PROFILE.origin : null),
   mainContents: () => mainWindow && mainWindow.webContents, isSameOrigin, filesFrame: LOCAL_FOLDERS, isPrivateHost: ownNetwork.isOwnNetwork });
+// What any page may be granted: the clipboard and the microphone, to the main frame of the app page or of the chosen server (ruling native-views NV0).
+guardEverySession({ app, session }, ["app://osionos", PROFILE.origin]);
 const glass = require("./desktop-window-glass").createWindowGlass({ platform: process.platform, fs: require("node:fs"), userData: app.getPath("userData") });
 registerWindowIpc(ipcMain, { allowed: appTopFrame, current: () => mainWindow, workAreaOf, glass });
 // The top bar's Update button installs the newest release the release workflow signed (devil ruling 2026-12-17, UP1–UP10).
