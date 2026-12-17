@@ -1,36 +1,28 @@
 // A module main.js or pty-host.js requires but the builder's "files" leaves out is missing from the
-// installed app, which then fails at launch. Both builder configs must ship every local module.
-// The files edition and the this-computer host load native/*.mjs by load("x.mjs")
-// (desktop-files-edition.js, desktop-files-host.js), and those
-// import each other by `from "./x.mjs"`, and the top-level CommonJS they share by
-// `from "../x.js"`: all three are followed too.
-// Caveat: reads require("./x"), load("x.mjs"), from "./x.mjs" and from "../x.js" by regex; a path
-// built from a variable, or the codec's ".generated" join, is not seen (the codec is listed by hand).
+// installed app, which then fails at launch. Every local module is followed from the entry files,
+// whatever reaches it: require("./x"), load("x.mjs") (native/, desktop-files-edition.js and
+// desktop-program-views.js load that way), and `from "./x.mjs"` / `from "../x.js"`. Following load()
+// only from two named files missed native/programWindow.mjs, which programPanes.mjs imports
+// (Windows release run on 205ad6484, 2026-12-17).
+// Caveat: reads those four forms by regex; a path built from a variable, or the codec's ".generated"
+// join, is not seen (the codec is listed by hand), and a matching string in a comment is followed too.
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.join(__dirname, "..");
-function localModules(entry, seen = new Set()) {
-  if (seen.has(entry)) return seen;
-  seen.add(entry);
-  const source = fs.readFileSync(path.join(root, entry), "utf8");
-  for (const [, name] of source.matchAll(/require\("\.\/([\w.-]+)"\)/g)) localModules(name.endsWith(".js") ? name : name + ".js", seen);
-  return seen;
-}
-function nativeModules(file, seen = new Set()) {
+function localModules(file, seen = new Set()) {
   if (seen.has(file)) return seen;
   seen.add(file);
   const source = fs.readFileSync(path.join(root, file), "utf8");
-  const names = [...source.matchAll(/load\("([\w.-]+\.mjs)"\)|from "\.\/([\w.-]+\.mjs)"/g)].map((m) => m[1] || m[2]);
-  for (const name of names) nativeModules(path.posix.join("native", name), seen);
-  for (const [, name] of source.matchAll(/from "\.\.\/([\w.-]+\.js)"/g)) localModules(name, seen);
+  const dir = path.posix.dirname(file);
+  for (const [, name] of source.matchAll(/require\("\.\/([\w.-]+)"\)/g)) localModules(path.posix.join(dir, name.endsWith(".js") ? name : name + ".js"), seen);
+  for (const [, name] of source.matchAll(/load\("([\w.-]+\.mjs)"\)/g)) localModules(`native/${name}`, seen);
+  for (const [, name] of source.matchAll(/from "(\.{1,2}\/[\w.-]+\.m?js)"/g)) localModules(path.posix.join(dir, name), seen);
   return seen;
 }
-const nativeSeen = nativeModules("desktop-files-host.js", nativeModules("desktop-files-edition.js"));
-const nativeShipped = [...nativeSeen].filter((f) => f.startsWith("native/") || !f.includes("/"));
-const shipped = [...localModules("main.js"), ...localModules("pty-host.js"), ...localModules("pieces-host.js"), "preload.js", ...nativeShipped];
+const shipped = [...["main.js", "pty-host.js", "pieces-host.js"].reduce((seen, entry) => localModules(entry, seen), new Set()), "preload.js"];
 
 describe("packaged files", () => {
   const configs = {
