@@ -163,6 +163,7 @@ jobs:
         env:
           ASAP_LOCAL_STORE: files
           SMOKE_TOUR: "1"
+          SMOKE_PAGE_MENU: "1"
           SMOKE_OUT: ${{ runner.temp }}/tour
         run: |
           set -euo pipefail
