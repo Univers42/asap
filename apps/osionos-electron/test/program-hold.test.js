@@ -1,0 +1,92 @@
+"use strict";
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { XVFB, programRig, until } = require("./program-rig");
+
+// PP5 injects only one failure so rollback can use the same connection.
+function countCalls(main, failAt) {
+  const calls = [];
+  const x11 = { ...main };
+  for (const [name, method] of Object.entries(main)) {
+    if (typeof method !== "function") continue;
+    x11[name] = (...args) => {
+      calls.push(name);
+      if (calls.length === failAt) return Promise.reject(new Error("injected failure"));
+      return method(...args);
+    };
+  }
+  return { x11, calls };
+}
+
+describe("holding a program", XVFB, () => {
+  const rig = programRig(200);
+
+  it("PP5 rolls back a failure at every X11 call in a hold", async (t) => {
+    const { internAtoms } = await import("../native/programWindow.mjs");
+    const { holdWindow, releaseWindow } = await import("../native/programHold.mjs");
+    const atoms = await internAtoms(rig.main);
+    const target = async () => ({ window: (await rig.program()).w, host: rig.host, ownPid: process.pid });
+    const baseline = countCalls(rig.main);
+    const first = await target();
+    const held = await holdWindow(baseline.x11, atoms, first);
+    await releaseWindow(rig.main, { ...first, ...held });
+
+    for (const [index, name] of baseline.calls.entries()) {
+      await t.test(`PP5 call ${index + 1} (${name})`, async () => {
+        const request = await target();
+        const { x11 } = countCalls(rig.main, index + 1);
+        let result;
+        try {
+          await assert.rejects(async () => { result = await holdWindow(x11, atoms, request); }, /injected failure/);
+          assert.equal((await rig.main.queryTree(request.window)).parent, rig.main.root);
+          const attrs = await rig.main.getWindowAttributes(request.window);
+          assert.equal(attrs.viewable, true);
+          assert.deepEqual(await rig.containers(), []);
+          assert.equal(attrs.yourEventMask, 0);
+        } finally {
+          // A missed rejection must not contaminate the remaining PP5 cases.
+          if (result) await releaseWindow(rig.main, { ...request, ...result });
+        }
+      });
+    }
+  });
+
+  async function placedProgram() {
+    const panes = rig.createPanes();
+    let made;
+    rig.launching(async () => { made = await rig.program({ extents: [17, 17, 11, 34] }); });
+    assert.deepEqual(await panes.open("t1", "app"), { ok: true });
+    await panes.place("t1", { x: 10, y: 20, width: 400, height: 300 });
+    const box = (await rig.main.queryTree(made.w)).parent;
+    assert.equal((await rig.main.getWindowAttributes(box)).viewable, true);
+    return { ...made, panes, box };
+  }
+
+  // PP6 uses the program's connection so the events are independent of main's requests.
+  it("PP6 a program reparenting itself to the root releases the tab and destroys its container", async () => {
+    const { x, w, panes, box } = await placedProgram();
+    await x.reparentWindow(w, x.root, 0, 0);
+    await until(() => rig.states.includes("t1:released"), "release after reparent");
+    assert.deepEqual(panes.held(), []);
+    assert.equal((await rig.main.queryTree(w)).parent, x.root);
+    assert.ok(!(await rig.main.queryTree(x.root)).children.includes(box));
+  });
+
+  it("PP6 one program resize is corrected to the scaled pane size including frame extents", async () => {
+    const { x, w } = await placedProgram();
+    await x.configureWindow(w, { width: 200, height: 100 });
+    await until(async () => {
+      const g = await rig.main.getGeometry(w);
+      return g.width === 634 && g.height === 495;
+    }, "the scaled 600 by 450 pane plus frame extents");
+    assert.deepEqual(rig.states, ["t1:held"]);
+  });
+
+  it("PP6 five rapid program resizes hide the pane and unmap the container", async () => {
+    const { x, w, box } = await placedProgram();
+    for (let i = 0; i < 5; i += 1) await x.configureWindow(w, { width: 200 + i, height: 100 });
+    await until(() => rig.states.includes("t1:hidden"), "hidden after repeated resizes");
+    assert.equal((await rig.main.getWindowAttributes(box)).mapped, false);
+  });
+});

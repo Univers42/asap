@@ -19,7 +19,8 @@ const clampExtent = (n) => (Number.isInteger(n) ? Math.min(Math.max(n, 0), 64) :
 const quietly = (p) => p.catch(() => undefined);
 
 async function frameExtents(x11, atoms, window) {
-  const ext = (await x11.getProperty(window, atoms._GTK_FRAME_EXTENTS, XA_CARDINAL).catch(() => ({ values: [] }))).values;
+  // An absent property reads as empty; an X error here means the window is gone, and fails the hold.
+  const ext = (await x11.getProperty(window, atoms._GTK_FRAME_EXTENTS, XA_CARDINAL)).values;
   return { left: clampExtent(ext[0]), right: clampExtent(ext[1]), top: clampExtent(ext[2]), bottom: clampExtent(ext[3]) };
 }
 
