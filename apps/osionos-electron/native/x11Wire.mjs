@@ -184,6 +184,24 @@ function wireClient(socket, setup, leftover) {
   // A request with no reply settles when a later packet shows it was processed: sync() makes one.
   const act = (opcode, data, body) => Promise.all([send(opcode, data, body, false), sync()]).then(() => undefined);
 
+  async function queryExtension(name) {
+    const n = Buffer.from(name, "latin1");
+    const head = Buffer.alloc(4);
+    head.writeUInt16LE(n.length, 0);
+    const r = await send(98, 0, pad4(Buffer.concat([head, n])), true);
+    return { present: r[8] !== 0, major: r[8] !== 0 ? r[9] : 0 };
+  }
+  // The server refuses every XFIXES request from a client that has not stated its version first.
+  let fixesMajor;
+  function xfixes() {
+    fixesMajor ??= queryExtension("XFIXES").then(async ({ present, major }) => {
+      if (!present) return 0;
+      await send(major, 0, u32s(5, 0), true);
+      return major;
+    });
+    return fixesMajor;
+  }
+
   return {
     root: setup.root,
     rootDepth: setup.rootDepth,
@@ -227,7 +245,16 @@ function wireClient(socket, setup, leftover) {
     },
     changeWindowAttributes: (window, { eventMask }) => act(2, 0, u32s(window, 0x800, eventMask)),
     destroyWindow: (window) => act(4, 0, u32s(window)),
-    changeSaveSet: (window, insert) => act(6, insert ? 0 : 1, u32s(window)),
+    // root: the server gives the window to the root on our death, not to the nearest ancestor we did not
+    // create. A window manager that frames our window owns that ancestor and destroys it with ours.
+    // Caveat: a server without XFIXES (Xorg, Xvfb and Xwayland all ship it) gets the core save-set,
+    // which loses the window when a window manager frames ours and destroys the frame with it.
+    async changeSaveSet(window, insert, { root = false } = {}) {
+      const fixes = root ? await xfixes() : 0;
+      if (!fixes) return act(6, insert ? 0 : 1, u32s(window));
+      return act(fixes, 1, Buffer.concat([Buffer.from([insert ? 0 : 1, 1, 0, 0]), u32s(window)]));
+    },
+    queryExtension,
     reparentWindow(window, parent, x, y) {
       const at = Buffer.alloc(4);
       at.writeInt16LE(x, 0);

@@ -125,6 +125,57 @@ describe("requests against a real X server", XVFB, () => {
     }
   });
 
+  // KWin frames main's container, so the nearest ancestor main did not create is KWin's frame, which
+  // KWin destroys with the container: the core save-set handed kate to it and kate died (2026-12-17).
+  async function dieInsideAFrame(saveSet) {
+    const { connectX11 } = await load("x11Wire.mjs");
+    const program = await connectX11({ display });
+    const wm = await connectX11({ display });
+    const holder = await connectX11({ display });
+    try {
+      const shown = await program.createWindow({ parent: program.root, x: 0, y: 0, width: 200, height: 100 });
+      const frame = await wm.createWindow({ parent: wm.root, x: 40, y: 40, width: 420, height: 320 });
+      const pane = await holder.createWindow({ parent: holder.root, x: 50, y: 50, width: 400, height: 300 });
+      await wm.reparentWindow(pane, frame, 0, 0);
+      await saveSet(holder, shown);
+      await holder.reparentWindow(shown, pane, 10, 10);
+      holder.close();
+      let parent = pane;
+      for (let i = 0; i < 40 && parent === pane; i += 1) {
+        await new Promise((r) => setTimeout(r, 25));
+        parent = (await program.queryTree(shown)).parent;
+      }
+      return { parent, frame, root: program.root };
+    } finally {
+      program.close();
+      wm.close();
+      holder.close();
+    }
+  }
+
+  it("the core save-set hands a framed holder's window to the frame (why the root target exists)", async () => {
+    const { parent, frame } = await dieInsideAFrame((holder, w) => holder.changeSaveSet(w, true));
+    assert.equal(parent, frame);
+  });
+
+  it("the root save-set puts the window back on the root even when the holder's window is framed", async () => {
+    const { parent, root } = await dieInsideAFrame((holder, w) => holder.changeSaveSet(w, true, { root: true }));
+    assert.equal(parent, root);
+  });
+
+  it("names an extension's major opcode, or says it is absent", async () => {
+    const { connectX11 } = await load("x11Wire.mjs");
+    const x = await connectX11({ display });
+    try {
+      const fixes = await x.queryExtension("XFIXES");
+      assert.equal(fixes.present, true);
+      assert.ok(fixes.major >= 128);
+      assert.deepEqual(await x.queryExtension("NO-SUCH-EXTENSION"), { present: false, major: 0 });
+    } finally {
+      x.close();
+    }
+  });
+
   it("without the save-set the server destroys the held window (why the holder must insert it)", async () => {
     const { connectX11 } = await load("x11Wire.mjs");
     const program = await connectX11({ display });
