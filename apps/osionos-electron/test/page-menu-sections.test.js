@@ -17,13 +17,13 @@ function build(context, can = full) {
 const press = (built, label) => built.template.find((entry) => entry.label === label).click();
 
 const ROWS = [
-  ["bare page", {}, ["Back", "Forward", "Reload", "Save Page As…", "Select All", "Inspect"]],
+  ["bare page", {}, ["Back", "Forward", "Reload", "Save Page As…", "Print…", "Select All", "Inspect"]],
   ["link", { linkURL: PUBLIC, linkText: "ex" }, ["Open Link in New Tab", "Open Link in System Browser", "Save Link As…", "Copy Link Address", "Copy Link Text", "Inspect"]],
   ["image", { mediaType: "image", srcURL: `${PUBLIC}a.png` }, ["Open Image in New Tab", "Save Image As…", "Copy Image", "Copy Image Address", "Inspect"]],
   ["linked image", { mediaType: "image", srcURL: `${PUBLIC}a.png`, linkURL: PUBLIC }, ["Open Link in New Tab", "Open Link in System Browser", "Save Link As…", "Copy Link Address", "Open Image in New Tab", "Save Image As…", "Copy Image", "Copy Image Address", "Inspect"]],
   ["playing video", { mediaType: "video", srcURL: `${PUBLIC}v.mp4`, mediaFlags: { isPaused: false, isMuted: false, hasAudio: true, canLoop: true, isLooping: false, canToggleControls: true, isControlsVisible: true, canShowPictureInPicture: true } },
-    ["Pause", "Mute", "Loop", "Show Controls", "Picture-in-Picture", "Open Video in New Tab", "Save Video As…", "Copy Video Address", "Inspect"]],
-  ["paused muted audio", { mediaType: "audio", srcURL: `${PUBLIC}a.mp3`, mediaFlags: { isPaused: true, isMuted: true, hasAudio: true } }, ["Play", "Unmute", "Open Audio in New Tab", "Save Audio As…", "Copy Audio Address", "Inspect"]],
+    ["Pause", "Mute", "Loop", "Show Controls", "Picture-in-Picture", "Playback Speed", "Open Video in New Tab", "Save Video As…", "Copy Video Address", "Inspect"]],
+  ["paused muted audio", { mediaType: "audio", srcURL: `${PUBLIC}a.mp3`, mediaFlags: { isPaused: true, isMuted: true, hasAudio: true } }, ["Play", "Unmute", "Playback Speed", "Open Audio in New Tab", "Save Audio As…", "Copy Audio Address", "Inspect"]],
   ["video in error", { mediaType: "video", srcURL: `${PUBLIC}v.mp4`, mediaFlags: { inError: true } }, ["Open Video in New Tab", "Save Video As…", "Copy Video Address", "Inspect"]],
   ["canvas", { mediaType: "canvas" }, ["Copy Image", "Inspect"]],
   ["selection", { selectionText: "  hello world  " }, ["Copy", "Search the Web for “hello world”", "Inspect"]],
@@ -35,6 +35,28 @@ const ROWS = [
 for (const [name, context, labels] of ROWS) {
   test(`${name}: ${labels.length} items in order`, () => assert.deepEqual(build(context).labels, labels));
 }
+
+test("every context Firefox tells apart: mail and phone links, a selected address, a frame, a loading page", () => {
+  assert.deepEqual(build({ linkURL: "mailto:a%40b.example?subject=x" }).labels, ["Copy Email Address", "Inspect"]);
+  assert.deepEqual(build({ linkURL: "tel:+33%20612" }).labels, ["Copy Phone Number", "Inspect"]);
+  const email = build({ linkURL: "mailto:a%40b.example?subject=x" });
+  press(email, "Copy Email Address");
+  assert.deepEqual(email.acts, [["copy-text", "a@b.example"]]);
+  assert.deepEqual(build({ linkURL: "mailto:%E0%A4%A" }).labels, ["Copy Email Address", "Inspect"], "a malformed escape still copies");
+  assert.deepEqual(build({ selectionText: " https://example.com/x " }).labels, ["Open Link in New Tab", "Copy", "Search the Web for “https://example.com/x”", "Inspect"]);
+  assert.deepEqual(build({ selectionText: "https://192.168.1.1/" }, { ...full, open: no }).labels, ["Copy", "Search the Web for “https://192.168.1.1/”", "Inspect"]);
+  const framed = build({}, { ...full, frameUrl: "https://frame.example/" });
+  const frame = framed.template.find((entry) => entry.label === "This Frame");
+  assert.deepEqual(frame.submenu.map((entry) => entry.label), ["Reload Frame", "Open Frame in New Tab", "Copy Frame Address"]);
+  frame.submenu[2].click();
+  assert.deepEqual(framed.acts, [["copy-text", "https://frame.example/"]]);
+  assert.deepEqual(build({}, { ...full, loading: true }).labels.slice(0, 3), ["Back", "Forward", "Stop"]);
+  const video = build({ mediaType: "video", srcURL: "https://e.example/v.mp4", mediaFlags: { isPaused: true } });
+  const speed = video.template.find((entry) => entry.label === "Playback Speed");
+  assert.deepEqual(speed.submenu.map((entry) => entry.label), ["0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"]);
+  speed.submenu[4].click();
+  assert.deepEqual(video.acts, [["media", "rate-1.5"]]);
+});
 
 test("a URL main refuses to open or save gets copy items only", () => {
   const built = build({ linkURL: "http://192.168.1.1/", mediaType: "image", srcURL: "file:///etc/passwd" }, { ...full, open: no, external: no, save: no, inspect: false });
@@ -49,7 +71,7 @@ test("groups join with one separator and no empty group leaves one", () => {
   const { template } = build({ linkURL: PUBLIC }, { open: no, external: no, save: no });
   assert.deepEqual(template.map((entry) => entry.type || entry.label), ["Copy Link Address"]);
   const kinds = build({}).template.map((entry) => entry.type || "item");
-  assert.deepEqual(kinds, ["item", "item", "item", "separator", "item", "item", "separator", "item"]);
+  assert.deepEqual(kinds, ["item", "item", "item", "separator", "item", "item", "item", "separator", "item"]);
 });
 
 test("each click names its action and the value it acts on", () => {

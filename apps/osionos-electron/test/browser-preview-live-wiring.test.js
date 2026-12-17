@@ -107,7 +107,7 @@ describe("the live preview and the page menu in the web tabs", () => {
     await w.tabs.open("t2", "https://example.com/");
     w.made[1].webContents.emit("context-menu", {}, {});
     for (let i = 0; i < 100 && menu.built.length === 1; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
-    assert.deepEqual(menu.built[1].map((item) => item.label).filter(Boolean), ["Back", "Forward", "Reload", "Save Page As…", "Select All", "Inspect"]);
+    assert.deepEqual(menu.built[1].map((item) => item.label).filter(Boolean), ["Back", "Forward", "Reload", "Save Page As…", "Print…", "Select All", "Inspect"]);
   });
 });
 

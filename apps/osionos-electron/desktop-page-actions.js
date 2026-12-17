@@ -18,6 +18,7 @@ const MEDIA_COMMANDS = {
   loop: "el.loop = !el.loop",
   controls: "el.controls = !el.controls",
   pip: "(document.pictureInPictureElement === el ? document.exitPictureInPicture() : el.requestPictureInPicture()).catch(() => {})",
+  ...Object.fromEntries(["0.5", "0.75", "1", "1.25", "1.5", "2"].map((speed) => [`rate-${speed}`, `el.playbackRate = ${speed}`])),
 };
 
 const hostOf = (url) => {
@@ -58,7 +59,10 @@ function createPageActions({ ui, shell, toPage, reload, win, isOwnNetwork, saves
     const frameUrl = params.frame === undefined ? topUrl : frameUrlOf(params.frame);
     const open = (url) => isBrowsableUrl(url) && moveAllowed(frameUrl, url, isOwnNetwork) && moveAllowed(topUrl, url, isOwnNetwork);
     const history = wc.navigationHistory;
+    const isSubframe = Boolean(params.frame) && params.frame !== wc.mainFrame && frameUrl !== "";
     return {
+      frameUrl: isSubframe ? frameUrl : null,
+      loading: typeof wc.isLoading === "function" && wc.isLoading(),
       open,
       external: (url) => isExternalHttpUrl(url) && !isOwnNetwork(hostOf(url)),
       // WM11: an app's view keeps refusing every download; only a web tab saves.
@@ -108,6 +112,9 @@ function createPageActions({ ui, shell, toPage, reload, win, isOwnNetwork, saves
       "back": () => { if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack(); },
       "forward": () => { if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward(); },
       "reload": () => reload(tab),
+      "stop": () => wc.stop(),
+      "print": () => { if (can().savePage) wc.print({}, () => {}); },
+      "reload-frame": () => { if (params.frame && !params.frame.isDestroyed()) params.frame.reload(); },
       "inspect": ({ x, y }) => { if (isWebLane) wc.inspectElement(x, y); },
     };
     return (name, value) => {

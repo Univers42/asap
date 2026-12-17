@@ -38,11 +38,13 @@ The menu follows Firefox's split (`nsContextMenu`):
 | Context | Items |
 | --- | --- |
 | link | Open Link in New Tab, Open Link in System Browser, Save Link As…, Copy Link Address, Copy Link Text |
+| mailto: / tel: link | Copy Email Address / Copy Phone Number (nothing opens) |
 | image | Open Image in New Tab, Save Image As…, Copy Image, Copy Image Address |
-| video / audio | Play/Pause, Mute/Unmute, Loop, Show Controls, Picture-in-Picture; Open … in New Tab, Save … As…, Copy … Address |
+| video / audio | Play/Pause, Mute/Unmute, Loop, Show Controls, Picture-in-Picture, Playback Speed (0.5×–2×); Open … in New Tab, Save … As…, Copy … Address |
 | editable | Undo, Redo, Cut, Copy, Paste, Paste as Plain Text, Delete, Select All |
-| selection | Copy, Search the Web for "…" (the owner's own engine) |
-| page | Back, Forward, Reload, Save Page As…, Select All |
+| selection | Open Link in New Tab when the text is one http(s) address; Copy, Search the Web for "…" (the owner's own engine) |
+| page | Back, Forward, Reload (Stop while loading), Save Page As…, Print…, Select All |
+| inside a frame | This Frame: Reload Frame, Open Frame in New Tab, Copy Frame Address |
 | web tab | Inspect |
 | preview (0112) | its file items, as before (HL12) |
 

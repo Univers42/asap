@@ -124,7 +124,7 @@ test("a bare page offers navigation, Save Page As and Inspect; a cancelled save 
   const w = world();
   w.wc.url = "https://example.com/";
   const template = await w.menu.open(w.tab, w.wc, { mediaType: "none", x: 7, y: 8 });
-  assert.deepEqual(labels(template), ["Back", "Forward", "Reload", "Save Page As…", "Select All", "Inspect"]);
+  assert.deepEqual(labels(template), ["Back", "Forward", "Reload", "Save Page As…", "Print…", "Select All", "Inspect"]);
   assert.equal(template.find((item) => item.label === "Forward").enabled, false);
   click(template, "Back");
   click(template, "Inspect");

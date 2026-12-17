@@ -30,6 +30,12 @@ test("WM2: a public frame inside an admitted LAN page reaches no LAN link; the L
   assert.equal(actionsAt("https://example.com/").can.open("https://other.example/"), true);
 });
 
+test("a right-click inside a subframe names that frame; the top frame and a destroyed one name none", () => {
+  assert.equal(actionsAt("https://example.com/", { frameUrl: "https://frame.example/" }).can.frameUrl, "https://frame.example/");
+  assert.equal(actionsAt("https://example.com/", { frameUrl: null }).can.frameUrl, null);
+  assert.equal(actionsAt("https://example.com/").can.frameUrl, null);
+});
+
 test("WM4: only http(s) opens or saves; every other scheme is copy-only", () => {
   const { can } = actionsAt("https://example.com/");
   for (const url of ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "blob:https://example.com/1", "chrome-extension://abc/x", "asap-preview://paaaa/x", "asap-font://x"]) {
@@ -83,4 +89,8 @@ test("WM8: a hostile srcURL stays a string literal in the media script", () => {
   assert.equal(sandbox.pwned, undefined);
   assert.deepEqual(played, [true]);
   assert.equal(mediaScript("rm -rf", "x"), null, "an unknown command makes no script");
+  assert.equal(mediaScript("rate-9", "x"), null, "only the six fixed speeds");
+  const rated = { currentSrc: "v", playbackRate: 1 };
+  vm.runInNewContext(mediaScript("rate-1.5", "v"), { document: { querySelectorAll: () => [rated] } });
+  assert.equal(rated.playbackRate, 1.5);
 });
