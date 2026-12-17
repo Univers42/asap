@@ -53,7 +53,10 @@ describe("holding a program", XVFB, () => {
   });
 
   // PP2: main's process can die between any two requests of a release (its host window gone, the
-  // whole of ASAP exiting); the program must still end mapped at the root.
+  // whole of ASAP exiting); the program must still end mapped at the root. Under a framing window
+  // manager the save-set gives a program to the container's frame, not the root: KWin then
+  // destroys a program that was unmapped there (kate gone 5 of 10, 2026-12-17), so the program is
+  // never unmapped inside its container at any cut.
   it("PP2 a main that dies at any step of a release leaves the program mapped at the root", async (t) => {
     const { internAtoms } = await import("../native/programWindow.mjs");
     const { holdWindow, releaseWindow } = await import("../native/programHold.mjs");
@@ -65,13 +68,40 @@ describe("holding a program", XVFB, () => {
         const held = await holdWindow(dying, atoms, { window: w, host: rig.host, ownPid: process.pid });
         let sent = 0;
         const cut = new Proxy(dying, { get: (target, name) => (typeof target[name] !== "function" ? target[name]
-          : (...args) => (sent++ < step ? target[name](...args) : (dying.close(), Promise.reject(new Error("dead"))))) });
+          : (...args) => (sent++ < step ? target[name](...args) : Promise.reject(new Error("dead")))) });
         await releaseWindow(cut, { window: w, ...held });
+        await dying.sync();
+        const inside = (await rig.main.queryTree(w)).parent === held.box;
+        assert.ok(!inside || (await rig.main.getWindowAttributes(w)).mapped, `unmapped inside its container after ${step} requests`);
+        dying.close();
         // The server maps the save-set before it frees the container, so both are waited for.
         await until(async () => (await rig.main.getWindowAttributes(w)).viewable && !(await rig.containers()).length,
           `the program mapped and no container after ${step} requests`);
         assert.equal((await rig.main.queryTree(w)).parent, rig.main.root);
       });
+    }
+  });
+
+  // PP2 under KWin: KWin frames the container, so the core save-set handed kate to KWin's frame of
+  // it, and KWin destroyed the frame with kate inside (pp2-killA 16 of 20, xev trace, 2026-12-17).
+  it("PP2 a main that dies while a window manager frames its container leaves the program at the root", async () => {
+    const { internAtoms } = await import("../native/programWindow.mjs");
+    const { holdWindow } = await import("../native/programHold.mjs");
+    const atoms = await internAtoms(rig.main);
+    const { w } = await rig.program();
+    const dying = await rig.connect();
+    const wm = await rig.connect();
+    try {
+      const held = await holdWindow(dying, atoms, { window: w, host: rig.host, ownPid: process.pid });
+      const frame = await wm.createWindow({ parent: wm.root, x: 0, y: 0, width: 800, height: 600 });
+      await wm.reparentWindow(held.box, frame, 0, 0);
+      dying.close();
+      await until(async () => !(await rig.containers()).length, "the container gone");
+      await wm.destroyWindow(frame);
+      await until(async () => (await rig.main.getWindowAttributes(w)).viewable, "the program mapped");
+      assert.equal((await rig.main.queryTree(w)).parent, rig.main.root);
+    } finally {
+      wm.close();
     }
   });
 

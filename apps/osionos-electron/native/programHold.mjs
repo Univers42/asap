@@ -57,7 +57,8 @@ export async function holdWindow(x11, atoms, { window, host, ownPid }) {
     const extents = await frameExtents(x11, atoms, window);
     box = await makeContainer(x11, atoms, { host, ownPid });
     origin = await x11.translateCoordinates(window, x11.root);
-    await x11.changeSaveSet(window, true);
+    // PP2: to the root, because a window manager frames the container and destroys that frame with it.
+    await x11.changeSaveSet(window, true, { root: true });
     done.saved = true;
     await x11.reparentWindow(window, box, -extents.left, -extents.top);
     done.moved = true;
@@ -73,14 +74,15 @@ export async function holdWindow(x11, atoms, { window, host, ownPid }) {
   }
 }
 
-/** Gives the window back to the desktop where its container stands. Unmapped first, then mapped
- *  at the root, so the window manager sees a map request and frames it again. The window leaves the
- *  save-set only once mapped: main dying between two requests (ASAP's window killed) then still has
- *  the X server map it, where leaving it earlier left it unmapped at the root (PP2, 3 of 12 on KWin). */
+/** Gives the window back to the desktop where its container stands. A mapped window is reparented
+ *  still mapped: the server unmaps it and maps it again at the root in that one request, so the
+ *  window manager sees a map request and frames it again, and main dying between two requests never
+ *  leaves it unmapped inside the container (KWin, which frames the container, destroyed such a
+ *  window with the frame: kate gone 5 of 10, 2026-12-17). The window leaves the save-set only once
+ *  mapped, or the server would not map it on a death after the reparent (PP2, 3 of 12 on KWin). */
 export async function releaseWindow(x11, { window, box }) {
   const at = await x11.translateCoordinates(box, x11.root).catch(() => ({ x: 0, y: 0 }));
   await quietly(x11.changeWindowAttributes(window, { eventMask: 0 }));
-  await quietly(x11.unmapWindow(window));
   await quietly(x11.reparentWindow(window, x11.root, at.x, at.y));
   await quietly(x11.mapWindow(window));
   await quietly(x11.changeSaveSet(window, false));
