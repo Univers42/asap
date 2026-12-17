@@ -2,7 +2,7 @@
 // built app (throwaway HOME, own Xvfb on Linux; mac-copy-isolated.sh on macOS), never the owner's.
 //   node zero-footprint-smoke.mjs --app /opt/osionos/osionos            (Linux)
 //   node zero-footprint-smoke.mjs --mac-zip ~/.asap-test/<app>-mac.zip  (macOS, run ON the Mac)
-// Flags: --cycles N (10)  --idle "30,120"  --grace-connections S (360)  --grace S (10)
+// Flags: --cycles N (20, ruling OR38)  --idle "30,120"  --grace-connections S (360)  --grace S (10)
 //        --only z1,z2,z4  --out FILE (JSON lines also appended there)
 // One JSON line per check; exit 0 only when every check passes, 1 on a failure, 3 if a check SKIPPED.
 // Caveat: thresholds (fds +2, threads +4, 10 MB, 8-process allowlist) come from the audit's one
@@ -21,7 +21,7 @@ import {
 const argv = process.argv.slice(2);
 const flag = (name, dflt) => { const i = argv.indexOf(`--${name}`); return i < 0 ? dflt : argv[i + 1]; };
 const platform = process.platform;
-const CYCLES = Number(flag("cycles", 10));
+const CYCLES = Number(flag("cycles", 20));
 const IDLES = flag("idle", "30,120").split(",").map(Number);
 const GRACE = { connections: Number(flag("grace-connections", 360)), launcher: Number(flag("grace", 10)), apps: Number(flag("grace", 10)) };
 const ONLY = flag("only", "z1,z2,z3,z4,z5").split(",");
