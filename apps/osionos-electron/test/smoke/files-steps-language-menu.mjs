@@ -42,18 +42,24 @@ const wordPoint = (word) => `(() => {
   return null;
 })()`;
 
-// The frame behind the one visible pane, matched by DevTools frame id (an out-of-process frame's
-// target id is its frame id): openFile's probe also matches a copy of the tab kept behind.
-async function shownPane(ctx) {
+// The visible pane that draws `name`, matched to its DevTools target by frame id (an out-of-process
+// frame's target id is its frame id). Two panes can be visible side by side; a copy of the tab kept
+// behind is not visible, though openFile's probe matches it too.
+async function shownPane(ctx, name) {
   const { p, fr } = ctx;
   const shown = await p.evaluate(SHOWN);
-  const index = shown?.indexOf(true) ?? -1;
-  if (index < 0 || shown.lastIndexOf(true) !== index) return { index, why: `${shown?.filter(Boolean).length ?? 0} visible panes` };
+  const count = shown?.filter(Boolean).length ?? 0;
   const { root } = (await p.send("DOM.getDocument")).result;
   const { nodeIds } = (await p.send("DOM.querySelectorAll", { nodeId: root.nodeId, selector: PANES })).result;
-  const { node } = (await p.send("DOM.describeNode", { nodeId: nodeIds[index] })).result;
-  const pane = (await fr.live()).find((frame) => frame.id === node.frameId) ?? null;
-  return { index, pane, why: pane ? "one visible pane" : `no frame target ${node.frameId}` };
+  const live = await fr.live();
+  const drawsIt = `Boolean(document.querySelector(".monaco-editor") && document.querySelector(${JSON.stringify(`span[title="${name}"]`)}))`;
+  for (const [index, visible] of (shown ?? []).entries()) {
+    if (!visible) continue;
+    const { node } = (await p.send("DOM.describeNode", { nodeId: nodeIds[index] })).result;
+    const frame = live.find((candidate) => candidate.id === node.frameId);
+    if (frame && await fr.evaluate(frame, drawsIt).catch(() => false)) return { index, pane: frame, why: `${count} visible panes, ${name} in pane ${index}` };
+  }
+  return { why: `${count} visible panes, none draws ${name}` };
 }
 
 // `name`'s tab in front, then a press on `word` in the frame it draws in, which must take the focus.
@@ -61,8 +67,8 @@ async function caretOn(ctx, name, word) {
   const { p, fr } = ctx;
   const opened = await openFile(ctx, name);
   const front = opened.pane && await until(() => p.evaluate(activeTab), (tabs) => tabs?.includes(name), 8000);
-  const lastTry = () => shownPane(ctx).catch((error) => ({ why: `pane lookup threw ${error?.message}` }));
-  const { index, pane, why } = front ? (await until(() => shownPane(ctx), (found) => found?.pane, 5000)) ?? (await lastTry()) : { why: "tab not in front" };
+  const lastTry = () => shownPane(ctx, name).catch((error) => ({ why: `pane lookup threw ${error?.message}` }));
+  const { index, pane, why } = front ? (await until(() => shownPane(ctx, name), (found) => found?.pane, 5000)) ?? (await lastTry()) : { why: "tab not in front" };
   const spot = pane && await until(() => fr.pointIn(pane, paneAt(index), wordPoint(word)), Boolean, 8000);
   if (spot) await p.clickAt(spot.x, spot.y);
   const focused = spot && await until(() => fr.evaluate(pane, "document.hasFocus()"), Boolean, 3000);
