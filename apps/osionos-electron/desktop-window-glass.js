@@ -5,6 +5,7 @@
 // restored is ever changed: the guarded IPC's current() window is refused when it is another one
 // (a remote profile sits in the same slot).
 const path = require("node:path");
+const { readOwnerFile, replaceOwnerFile, discardTemp } = require("./desktop-owner-file");
 
 const OPAQUE_BACKGROUND = "#111317";
 const CLEAR_BACKGROUND = "#00000000";
@@ -26,33 +27,10 @@ function paint(win, mode) {
   }
 }
 
-// Only a small regular file is read. A symlink, a named pipe or a device at the path reads as
-// off: a pipe there would block main in createWindow, before any window exists.
+// A symlink, a named pipe or a device at the path reads as off (desktop-owner-file.js).
 function readMode(file, fs) {
-  try {
-    const entry = fs.lstatSync(file);
-    if (!entry.isFile() || entry.size > MAX_STORED_BYTES) return "off";
-    const { mode } = JSON.parse(fs.readFileSync(file, "utf8")) || {};
-    return isMode(mode) ? mode : "off";
-  } catch {
-    return "off";
-  }
-}
-
-// Whatever sits at the temp path is removed, never written through: "wx" refuses an existing file
-// or symlink, so the file that is renamed into place was created here, 0600.
-function writeMode({ file, temp }, mode, fs) {
-  fs.rmSync(temp, { force: true });
-  fs.writeFileSync(temp, JSON.stringify({ mode }), { mode: 0o600, flag: "wx" });
-  fs.renameSync(temp, file);
-}
-
-function discard(temp, fs) {
-  try {
-    fs.rmSync(temp, { force: true });
-  } catch {
-    // A directory at the temp path: it stays, and every later write fails on it and answers ok: false.
-  }
+  const { mode } = readOwnerFile(file, fs, MAX_STORED_BYTES) || {};
+  return isMode(mode) ? mode : "off";
 }
 
 function createWindowGlass({ platform, fs, userData, now = Date.now }) {
@@ -83,10 +61,10 @@ function createWindowGlass({ platform, fs, userData, now = Date.now }) {
       changedAt = at;
       paint(win, mode);
       try {
-        writeMode(paths, mode, fs);
+        replaceOwnerFile(paths, { mode }, fs);
       } catch {
         paint(win, applied);
-        discard(paths.temp, fs);
+        discardTemp(paths.temp, fs);
         return { ok: false, mode: applied };
       }
       applied = mode;
