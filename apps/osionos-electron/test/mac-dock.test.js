@@ -189,6 +189,20 @@ test("MD4/MD19: a host move or resize asks the helper to follow at the docked of
   assert.deepEqual(t.client.sent, [`follow 5 ${PID} 10 40 -400 -400`], "one follow per burst; the slot is 400 px narrower and shorter than the host");
 });
 
+test("MD15: a covered slot (place null) hides the shown program and ends its follow", async () => {
+  const { createMacDock } = await load();
+  const t = setup();
+  const dock = createMacDock(t.deps);
+  await dock.open("t1", "calc");
+  await dock.place("t1", { x: 110, y: 140, width: 600, height: 400 });
+  t.client.sent.length = 0;
+  await dock.place("t1", null);
+  assert.deepEqual(t.client.sent, ["unfollow", `hide ${PID}`]);
+  assert.deepEqual(t.states.at(-1), "t1:hidden");
+  dock.hostMoved();
+  assert.deepEqual(t.client.sent.length, 2, "a hidden program is not followed");
+});
+
 test("MD25: a helper death releases every tab, recovers once, then turns docking off", async () => {
   const { createMacDock } = await load();
   let time = 0;
