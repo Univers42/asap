@@ -7,7 +7,7 @@
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createConfirms } = require("./desktop-confirms");
-const { isAdmitted, wantsProgramPanes, saveOptIn, sessionReason, unavailableReason, managerRefusal } = require("./desktop-program-gate");
+const { isAdmitted, isMacAdmitted, wantsProgramPanes, saveOptIn, sessionReason, unavailableReason, managerRefusal } = require("./desktop-program-gate");
 const { viewBounds } = require("./desktop-view-bounds");
 const { isTabId } = require("./desktop-browser-tab-state");
 
@@ -227,12 +227,18 @@ function nativeModules(nativeDir) {
 
 function startProgramViews({ ipcMain, app, allowed, window, dialog, coverWith, systemApps, nativeDir, screen, configFile, optInFile, modules,
   platform = process.platform, env = process.env, quitBoundMs = 2000 }) {
-  const views = createProgramViews({
+  // S10: an admitted macOS build docks programs instead; unadmitted, darwin answers not_linux.
+  const mac = platform === "darwin" && isMacAdmitted(env, configFile);
+  const create = mac ? require("./desktop-mac-dock").createMacViews : createProgramViews;
+  const confirms = createConfirms({ dialog, window });
+  const views = create({
     window,
     systemApps,
     scaleOf: (win) => screen.getDisplayMatching(win.getBounds()).scaleFactor,
-    modules: modules ?? nativeModules(nativeDir),
-    confirmOptIn: createConfirms({ dialog, window }).confirmProgramPanes,
+    modules: modules ?? (mac ? require("./desktop-mac-dock").macModules(nativeDir) : nativeModules(nativeDir)),
+    confirmOptIn: mac ? confirms.confirmMacDock : confirms.confirmProgramPanes,
+    screen,
+    log: (line) => console.error(line),
     platform,
     ozone: app.commandLine.getSwitchValue("ozone-platform"),
     env,

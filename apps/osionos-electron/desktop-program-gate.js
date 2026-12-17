@@ -29,6 +29,14 @@ function wantsProgramPanes(env, configFile, optInFile) {
   return flagOf(env.ASAP_PROGRAM_PANES, chosen ?? configOf(configFile).programPanes, false);
 }
 
+// S10 MD1: macOS docking has its own admission (the S10 gate-on conditions, measured on the Mac)
+// and the same default-off owner switch. Unadmitted, darwin answers "not_linux" as before.
+const isMacAdmitted = (env, configFile) => Boolean(env.ASAP_MAC_DOCK) || configOf(configFile).macDockAdmitted === true;
+function wantsMacDock(env, configFile, optInFile) {
+  const chosen = isMacAdmitted(env, configFile) ? chosenOptIn(optInFile) : undefined;
+  return flagOf(env.ASAP_MAC_DOCK, chosen ?? configOf(configFile).macDock, false);
+}
+
 function saveOptIn(optInFile, on) {
   const paths = { file: optInFile, temp: `${optInFile}.${process.pid}.tmp` };
   try {
@@ -79,4 +87,4 @@ async function managerRefusal(panesModule, x11, env) {
   return usesClickToFocus(env) ? null : "focus_policy_not_measured";
 }
 
-module.exports = { isAdmitted, wantsProgramPanes, saveOptIn, sessionReason, unavailableReason, managerRefusal };
+module.exports = { isAdmitted, wantsProgramPanes, isMacAdmitted, wantsMacDock, saveOptIn, sessionReason, unavailableReason, managerRefusal };
