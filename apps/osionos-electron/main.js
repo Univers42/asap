@@ -244,7 +244,7 @@ app.whenReady().then(async () => {
     console.error("[desktop] tailnet proxy exception not applied; every request uses the system proxy:", e && e.message ? e.message : e);
   }
   createWindow();
-  if (filesEdition) require("./desktop-files-edition").openAfterWindow({ win: mainWindow, openDatabases: filesEdition.openDatabases, onUnlocked: () => { if (filesEdition.databases) require("./desktop-engine-offer").launchOffers({ win: mainWindow, dialog, documentsDir: app.getPath("documents"), userDataDir: app.getPath("userData"), databases: filesEdition.databases, inOneBox: filesEdition.inOneBox, openAttach: openMounts }); }, apps: () => filesEdition.startApps({ session, ipcMain, app, allowed: appTopFrame, window: () => mainWindow, webTab, dialog, shell, nativeImage }) });
+  if (filesEdition) require("./desktop-files-edition").openAfterWindow({ win: mainWindow, openDatabases: filesEdition.openDatabases, onUnlocked: () => { if (filesEdition.databases) require("./desktop-engine-offer").launchOffers({ win: mainWindow, dialog, documentsDir: app.getPath("documents"), userDataDir: app.getPath("userData"), databases: filesEdition.databases, inOneBox: filesEdition.inOneBox, openAttach: openMounts }); }, apps: () => filesEdition.startApps({ session, ipcMain, app, allowed: appTopFrame, window: () => mainWindow, webTab, dialog, shell, nativeImage, screen }) });
   // Test copies driven over CDP cannot press the databases shortcut.
   if (process.env.ASAP_OPEN_DATABASES === "1" && filesEdition?.databases) {
     mainWindow.once("show", () => openMounts());

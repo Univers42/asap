@@ -94,6 +94,17 @@ const relayTo = (channel) => (listener) => {
   ipcRenderer.on(channel, relay);
   return () => ipcRenderer.removeListener(channel, relay);
 };
+// A program from this computer shown inside its pane (Linux X11, ruling PH1–PH12). close() is for a
+// tab that has left the layout: main hides the program and asks it to close (PH8).
+const programsApi = () => ({
+  available: () => ipcRenderer.invoke("programs:available"),
+  open: (tabId, appId) => ipcRenderer.invoke("programs:open", tabId, appId),
+  place: (tabId, rect) => ipcRenderer.send("programs:place", tabId, rect),
+  close: (tabId) => ipcRenderer.invoke("programs:close", tabId),
+  focus: (tabId) => ipcRenderer.invoke("programs:focus", tabId),
+  onState: relayTo("programs:state"),
+});
+
 const browserApi = () => ({
   open: (tabId, text) => ipcRenderer.invoke("browser:open", tabId, text),
   search: (tabId, template, query) => ipcRenderer.invoke("browser:search", tabId, template, query),
@@ -162,7 +173,7 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   ...(location.origin === "app://osionos" ? { windowGlass } : {}),
   ...(ptyAllowed ? { pty: localPtyApi() } : {}),
   // Places the terminal view over the panel, or asks main to show it; main decides (ADR 0097). No shell API comes with it.
-  ...(filesEdition ? { appDrop: appDropApi(), appHealth: appHealthApi(), systemApps: systemAppsApi() } : {}),
+  ...(filesEdition ? { appDrop: appDropApi(), appHealth: appHealthApi(), systemApps: systemAppsApi(), programs: programsApi() } : {}),
   ...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show"), themeTerminal: (theme) => ipcRenderer.send("terminal:theme", theme) } : {}),
   ...(localFolders ? { localFolders: true } : {}),
   // Main filters what a widget's frame may reach (ruling apps-os AO60), so the page may frame them.

@@ -141,13 +141,15 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, firstWo
   const appWritten = [];
   const { readLocalApps, appAddressReader } = await load("localApps.mjs");
   return {
-    // electron { session, ipcMain, app, allowed, window, webTab, dialog, shell, nativeImage }: the dropped-shortcut reader, the health
+    // electron { session, ipcMain, app, allowed, window, webTab, dialog, shell, nativeImage, screen }: the dropped-shortcut reader, the health
     // checks, then the apps' own views when the web tab is on (desktop-app-drop.js, desktop-app-health.js,
     // desktop-app-views.js). Resolves to the health service, null when health is off.
     startApps: async (electron) => {
       require("./desktop-app-drop").registerAppDrop({ ipcMain: electron.ipcMain, allowed: electron.allowed, nativeDir, parse: codec.parseDroppedFile });
-      // The programs on this computer: nothing is listed until the Apps desktop asks (AO113).
-      await require("./desktop-system-apps").startSystemApps({ ...electron, nativeDir, stateDir: path.join(userDataDir, "files-edition"), platform, home: require("node:os").homedir() });
+      // The programs on this computer: nothing is listed until the Apps desktop asks (AO113); on
+      // Linux X11 one opens inside its pane (ruling PH1–PH12), the X connection made on first ask.
+      const systemApps = await require("./desktop-system-apps").startSystemApps({ ...electron, nativeDir, stateDir: path.join(userDataDir, "files-edition"), platform, home: require("node:os").homedir() });
+      await require("./desktop-program-views").startProgramViews({ ...electron, systemApps, nativeDir, platform });
       const scope = `user:${registry.ownerId}`;
       const apps = { rows: () => readLocalApps(appsFile), ...appAddressReader(codec), ownPorts: reservedPorts, onWritten: (listener) => { appWritten.push(listener); } };
       const health = await require("./desktop-app-health").startAppHealth({ ...electron, nativeDir, stateFile: path.join(userDataDir, "files-edition", "app-health.json"), scope, apps });
