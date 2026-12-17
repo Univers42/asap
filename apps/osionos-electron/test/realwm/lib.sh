@@ -54,6 +54,9 @@ cleanup() {
   for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
   sleep 0.3
   sweep_run
+  # Electron's dialogs start the private bus's document portal, which mounts runtime/doc; sweep_run
+  # kills it without an unmount, and the stale mount kept the throwaway HOME from being removed.
+  [ -n "${REALWM_HOME:-}" ] && fusermount3 -u -z "$REALWM_HOME/runtime/doc" 2>/dev/null
   rm -rf "$RUN_TMP" "${REALWM_HOME:-}"
 }
 
