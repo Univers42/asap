@@ -6,7 +6,10 @@
 // the background, and provides a window whose chrome is the app's own top bar
 // (its window controls call the preload bridge; macOS keeps the system's buttons).
 // ===========================================================================
-const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain, safeStorage, screen, webFrameMain, powerMonitor, nativeImage } = require("electron");
+const { app, BrowserWindow, clipboard, ipcMain, shell, protocol, net, Menu, globalShortcut, session, utilityProcess, MessageChannelMain, safeStorage, screen, webFrameMain, powerMonitor, nativeImage } = require("electron");
+// PP7d: every ASAP box goes through one dialog, so a held program pane never hides it.
+const boxes = require("./desktop-box-cover").createBoxCover(require("electron").dialog);
+const { dialog } = boxes;
 const path = require("node:path");
 const { existsSync, readFileSync } = require("node:fs");
 const crypto = require("node:crypto");
