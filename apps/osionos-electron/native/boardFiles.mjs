@@ -8,9 +8,9 @@
 //
 // A sync client or another machine writes these files too, so a file is checked whenever it is
 // read, and the slug is the file's name, never anything inside it (EB20).
-import { mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rm, stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import { resolveInside } from "./workspaceFs.mjs";
+import { renameRetrying, resolveInside } from "./workspaceFs.mjs";
 
 export const BOARDS_DIR = ".whiteboards";
 const BOARD_EXT = ".board.json";
@@ -24,6 +24,7 @@ const statOrNull = (abs) => stat(abs).catch((error) => { if (isMissing(error)) r
 
 // Temp in the same folder, flushed, renamed over the target, then the folder flushed (POSIX):
 // a save that is cut short leaves the board that was there, whole (EB24).
+// The rename waits out a Windows reader holding the old board open (renameRetrying).
 async function writeAtomic(abs, data) {
   const tmp = `${abs}.${process.pid}.${Date.now()}${TEMP_EXT}`;
   try {
@@ -32,7 +33,7 @@ async function writeAtomic(abs, data) {
       await handle.writeFile(data);
       await handle.sync();
     } finally { await handle.close(); }
-    await rename(tmp, abs);
+    await renameRetrying(tmp, abs);
   } catch (error) {
     await rm(tmp, { force: true });
     throw error;

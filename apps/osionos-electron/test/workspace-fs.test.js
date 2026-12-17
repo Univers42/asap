@@ -101,6 +101,25 @@ describe("writes", () => {
   });
 });
 
+describe("a rename over a file another handle holds open", () => {
+  // Windows answers EPERM until the reader closes it (a board save, release run on 205ad6484);
+  // the other systems rename at once, so there this only checks the content.
+  it("lands once the reader closes it", async () => {
+    const dir = tmpRoot();
+    const target = path.join(dir, "board.json");
+    const temp = path.join(dir, "board.json.asap-tmp");
+    fs.writeFileSync(target, "old");
+    fs.writeFileSync(temp, "new");
+    const held = fs.openSync(target, "r");
+    const closing = new Promise((resolve) => setTimeout(() => { fs.closeSync(held); resolve(); }, 60));
+    await W.renameRetrying(temp, target);
+    await closing;
+    assert.equal(fs.readFileSync(target, "utf8"), "new");
+    assert.equal(fs.existsSync(temp), false);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
 describe("scan", () => {
   it("finds pages by id, survives a rename, keeps duplicates (F3, kill criterion 2)", () => {
     const root = tmpRoot();

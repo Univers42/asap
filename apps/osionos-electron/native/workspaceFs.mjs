@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, lstatSync, statSync, openSync, fchmodSync, fsyncSync, closeSync, writeFileSync, renameSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve, sep, isAbsolute } from "node:path";
+import { rename } from "node:fs/promises";
 
 const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
 const MAX_NAME = 120;
@@ -74,12 +75,27 @@ export class ConflictError extends Error {
   constructor(abs) { super(`changed outside ASAP since it was read: ${abs}`); this.code = "ECONFLICT"; }
 }
 
+// Windows refuses to rename over a file another handle holds open (a reader, the indexer, an
+// antivirus scan) with EPERM, EACCES or EBUSY; it works once that handle closes. Seen on a board
+// save in the Windows release run on 205ad6484 (2026-12-17).
+// Caveat: 9 retries 20–180 ms apart (~0.9 s in all); a handle held longer still fails the write
+// with the same error, and an EPERM that is a real refusal is reported ~0.9 s late on Windows.
 const RETRYABLE = new Set(["EBUSY", "EPERM", "EACCES"]);
+const retriesRename = (error, attempt) => process.platform === "win32" && RETRYABLE.has(error.code) && attempt < 9;
+const renamePause = (attempt) => 20 * (attempt + 1);
 function renameWithRetry(from, to) {
   for (let attempt = 0; ; attempt++) {
     try { renameSync(from, to); return; } catch (e) {
-      if (!RETRYABLE.has(e.code) || attempt >= 9 || process.platform !== "win32") throw e;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 * (attempt + 1));
+      if (!retriesRename(e, attempt)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, renamePause(attempt));
+    }
+  }
+}
+export async function renameRetrying(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try { await rename(from, to); return; } catch (e) {
+      if (!retriesRename(e, attempt)) throw e;
+      await new Promise((resolve) => setTimeout(resolve, renamePause(attempt)));
     }
   }
 }
