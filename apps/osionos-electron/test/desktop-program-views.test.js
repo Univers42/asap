@@ -17,7 +17,7 @@ const enabled = { ...session, ASAP_PROGRAM_PANES: "1" };
 const xError = "/tmp/.X11-unix/X0 cookie 0x400004";
 
 function tempDir(t) {
-  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR, "program-views-"));
+  const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "program-views-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
