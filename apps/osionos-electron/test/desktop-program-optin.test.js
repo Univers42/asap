@@ -182,3 +182,11 @@ describe("zero footprint until asked (ZF-12)", () => {
     assert.deepEqual([...globalThis.zf12Loaded].sort(), ["connect", "programPanes", "x11Wire"]);
   });
 });
+
+describe("the files edition", () => {
+  it("gives the program views a file to keep the owner's answer in", () => {
+    const source = fs.readFileSync(path.join(__dirname, "..", "desktop-files-edition.js"), "utf8");
+    const at = source.indexOf("startProgramViews(");
+    assert.match(source.slice(at, source.indexOf("\n", at)), /optInFile: path\.join\(userDataDir, "files-edition", "program-panes\.json"\)/);
+  });
+});

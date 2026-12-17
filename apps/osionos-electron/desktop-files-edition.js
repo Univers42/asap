@@ -154,7 +154,7 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, firstWo
       let appViews = null;
       const opensAs = electron.webTab ? require("./desktop-opens-as").createOpensAs({ BrowserWindow: electron.BrowserWindow, ipcMain: electron.ipcMain, file: path.join(userDataDir, "files-edition", "opens-as.json"), userData: userDataDir, scope, nativeDir, views: () => appViews, mainWindow: electron.window }) : null;
       const systemApps = await require("./desktop-system-apps").startSystemApps({ ...electron, nativeDir, stateDir: path.join(userDataDir, "files-edition"), platform, home: require("node:os").homedir(), opensAs });
-      await require("./desktop-program-views").startProgramViews({ ...electron, systemApps, nativeDir, platform, configFile: path.join(__dirname, "desktop-config.json") });
+      await require("./desktop-program-views").startProgramViews({ ...electron, systemApps, nativeDir, platform, configFile: path.join(__dirname, "desktop-config.json"), optInFile: path.join(userDataDir, "files-edition", "program-panes.json") });
       const apps = { rows: () => readLocalApps(appsFile), ...appAddressReader(codec), ownPorts: reservedPorts, onWritten: (listener) => { appWritten.push(listener); } };
       const health = await require("./desktop-app-health").startAppHealth({ ...electron, nativeDir, stateFile: path.join(userDataDir, "files-edition", "app-health.json"), scope, apps });
       if (electron.webTab) {
