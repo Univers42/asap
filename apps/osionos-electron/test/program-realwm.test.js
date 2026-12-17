@@ -60,10 +60,11 @@ function assertGreen({ run, read }, cases) {
   assert.equal(run.status, 0, `run.sh exited ${run.status} (signal ${run.signal})`);
 }
 
-// qdbus drives KWin's window switcher in pp7e (test/realwm/lib.sh switch_window).
+// qdbus drives KWin's window switcher in pp7e (test/realwm/lib.sh switch_window). xfwm4 has no
+// pp7e: its switcher never moves under XTEST on Xvfb, plain windows included.
 const MEASURED = {
-  kwin: { bins: ["kwin_x11", "qdbus"], cases: ["pp7a", "pp7b", "pp7c", "pp7e", "pp12", "pp14"] },
-  xfwm4: { bins: ["xfwm4"], cases: ["pp7a", "pp12", "pp14"] },
+  kwin: { bins: ["kwin_x11", "qdbus"], cases: ["pp7a", "pp7b", "pp7c", "pp7d", "pp7e", "pp9-dialog", "pp2-killA", "pp12", "pp14"] },
+  xfwm4: { bins: ["xfwm4"], cases: ["pp7a", "pp7b", "pp7c", "pp7d", "pp9-dialog", "pp2-killA", "pp12", "pp14"] },
 };
 
 for (const [wm, { bins, cases }] of Object.entries(MEASURED)) {
