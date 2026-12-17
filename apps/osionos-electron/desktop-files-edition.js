@@ -149,7 +149,7 @@ async function startFilesEdition({ nativeDir, userDataDir, documentsDir, firstWo
       // The programs on this computer: nothing is listed until the Apps desktop asks (AO113); on
       // Linux X11 one opens inside its pane (ruling PH1–PH12), the X connection made on first ask.
       const systemApps = await require("./desktop-system-apps").startSystemApps({ ...electron, nativeDir, stateDir: path.join(userDataDir, "files-edition"), platform, home: require("node:os").homedir() });
-      await require("./desktop-program-views").startProgramViews({ ...electron, systemApps, nativeDir, platform });
+      await require("./desktop-program-views").startProgramViews({ ...electron, systemApps, nativeDir, platform, configFile: path.join(__dirname, "desktop-config.json") });
       const scope = `user:${registry.ownerId}`;
       const apps = { rows: () => readLocalApps(appsFile), ...appAddressReader(codec), ownPorts: reservedPorts, onWritten: (listener) => { appWritten.push(listener); } };
       const health = await require("./desktop-app-health").startAppHealth({ ...electron, nativeDir, stateFile: path.join(userDataDir, "files-edition", "app-health.json"), scope, apps });

@@ -101,7 +101,6 @@ const programsApi = () => ({
   open: (tabId, appId) => ipcRenderer.invoke("programs:open", tabId, appId),
   place: (tabId, rect) => ipcRenderer.send("programs:place", tabId, rect),
   close: (tabId) => ipcRenderer.invoke("programs:close", tabId),
-  focus: (tabId) => ipcRenderer.invoke("programs:focus", tabId),
   onState: relayTo("programs:state"),
 });
 
