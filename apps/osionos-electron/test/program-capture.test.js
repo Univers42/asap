@@ -94,4 +94,12 @@ describe("program capture", XVFB, () => {
     // PP7c2 lets the WM distinguish mapping from a request for the keyboard.
     assert.deepEqual(await cardinals("_NET_WM_USER_TIME"), [0]);
   });
+
+  it("PP7e types the container as a utility window so the window switcher offers only the host", async () => {
+    rig.launching(() => rig.program());
+    assert.deepEqual(await panes.open("t1", "app"), { ok: true });
+    const [box] = await rig.containers();
+    const type = await rig.main.getProperty(box, await rig.wm.internAtom("_NET_WM_WINDOW_TYPE"), 4);
+    assert.deepEqual(type.values, [await rig.wm.internAtom("_NET_WM_WINDOW_TYPE_UTILITY")]);
+  });
 });

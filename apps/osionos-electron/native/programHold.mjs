@@ -30,6 +30,9 @@ async function makeContainer(x11, atoms, { host, ownPid }) {
     await x11.changeProperty(box, WM_TRANSIENT_FOR, XA_WINDOW, [host]);
     await x11.changeProperty(box, atoms._MOTIF_WM_HINTS, atoms._MOTIF_WM_HINTS, [2, 0, 0, 0, 0]);
     await x11.changeProperty(box, atoms._NET_WM_STATE, XA_ATOM, [atoms._NET_WM_STATE_SKIP_TASKBAR, atoms._NET_WM_STATE_SKIP_PAGER]);
+    // PP7e: an untyped transient reads as a dialog, which KWin's switcher offers: its second step
+    // activated the container (0/5 host on kwin_x11, test/realwm pp7e); typed utility, 5/5 host.
+    await x11.changeProperty(box, atoms._NET_WM_WINDOW_TYPE, XA_ATOM, [atoms._NET_WM_WINDOW_TYPE_UTILITY]);
     await x11.changeProperty(box, atoms._NET_WM_PID, XA_CARDINAL, [ownPid]);
     await x11.changeProperty(box, WM_CLASS, XA_STRING, CONTAINER_CLASS);
     // PP7c2: a time of 0 tells the window manager never to give the container the keyboard when it maps.
