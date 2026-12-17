@@ -14,4 +14,5 @@ input:not([type="radio"]), select { padding: 6px 8px; font: inherit; }
 #status { min-height: 1.5em; margin: 4px 0; }
 #error { color: #c0392b; min-height: 1.5em; margin: 4px 0; }
 button { padding: 8px 14px; font: inherit; cursor: pointer; }
+.primary { font-weight: 600; }
 :focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }

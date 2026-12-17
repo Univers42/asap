@@ -15,6 +15,8 @@ const STATE = "opensAsBox:state";
 const ANSWER = "opensAsBox:answer";
 const CANCELLED = Object.freeze({ ok: false, reason: "cancelled" });
 const UNKNOWN_APP = Object.freeze({ ok: false, reason: "unknown_app" });
+const LOCAL_OFFER = "This address is on this computer or its network. A program opens inside at a public https address only, but you can add this one to Private apps.";
+const NOT_LOCAL = "only an address on this computer or its network goes to Private apps";
 
 // Only the box's own top frame (its file: page) may call in.
 function fromBox(event, win) {
@@ -76,7 +78,7 @@ function createOpensAs({ BrowserWindow, ipcMain, file, userData, scope, nativeDi
     // A session is never torn down (OR38(b)), so main's boxes share the attached-databases box's
     // in-memory one rather than each leaving its own behind.
     const win = new BrowserWindow({
-      width: 480, height: 460, resizable: false, minimizable: false, maximizable: false, autoHideMenuBar: true, title: `Open ${name}`, ...onParent,
+      width: 480, height: 560, resizable: false, minimizable: false, maximizable: false, autoHideMenuBar: true, title: `Open ${name}`, ...onParent,
       webPreferences: { partition: "mounts-window", preload: path.join(__dirname, "opens-as-preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
     box = win;
@@ -96,12 +98,24 @@ function createOpensAs({ BrowserWindow, ipcMain, file, userData, scope, nativeDi
         return fn(...args);
       };
       ipcMain.handle(STATE, guarded(() => ({ name: String(name), current: choices.choiceOf(programId) })));
-      // A refused address is thrown back to the box, which shows why and stays open for another try.
+      // A refusal is answered to the box, which shows why and stays open for another try; only a
+      // stranger's call throws, so the owner's typo never reaches main's error log (D2).
       ipcMain.handle(ANSWER, guarded(async (answer) => {
         if (answer === "cancel") return finish(CANCELLED);
-        const result = choices.choose(programId, answer === "program" ? null : String(answer?.address ?? ""));
-        if (!result.ok) throw new Error(result.why ?? result.reason);
-        await settle(lib, choices, programId, result);
+        const typed = answer === "program" ? null : String(answer?.address ?? "");
+        // D1: a local address never becomes the program's (OR5); the page gets main's own reading
+        // of it to add to Private apps, so no address travels from the page to main.
+        const local = typed === null ? null : lib.readLocalAddress(typed);
+        if (local && answer?.private === true) return finish({ ok: true, private: { name: String(name), address: local } });
+        if (local) return { ok: false, reason: "local", why: LOCAL_OFFER, address: local };
+        if (answer?.private === true) return { ok: false, reason: "refused", why: NOT_LOCAL };
+        const result = choices.choose(programId, typed);
+        if (!result.ok) return { ok: false, reason: result.reason, why: result.why ?? result.reason };
+        try {
+          await settle(lib, choices, programId, result);
+        } catch (e) {
+          return { ok: false, reason: "not_cleared", why: e.message };
+        }
         return finish({ ok: true, opensAs: result.opensAs });
       }));
       win.on("closed", () => finish(CANCELLED));

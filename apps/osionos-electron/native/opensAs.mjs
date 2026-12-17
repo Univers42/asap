@@ -37,9 +37,11 @@ function parseUrl(text) {
 // The parser reads 2130706433, 0177.0.0.1 and 0x7f.1 as 127.0.0.1, so every host check below sees
 // the address Chromium would connect to. A name with no dot only resolves through the machine's
 // own search domains, so it is the owner's network too.
+const isLocalHost = (host) => isOwnNetworkHost(host) || (!host.startsWith("[") && !host.replace(/\.$/u, "").includes("."));
+
 function hostRefusal(host) {
-  if (host.startsWith("[")) return isOwnNetworkHost(host) ? PRIVATE_SHELF : NAME_NOT_NUMBER;
-  if (isOwnNetworkHost(host) || !host.replace(/\.$/u, "").includes(".")) return PRIVATE_SHELF;
+  if (isLocalHost(host)) return PRIVATE_SHELF;
+  if (host.startsWith("[")) return NAME_NOT_NUMBER;
   if (host.includes("*")) return NO_WILDCARD;
   if (host.endsWith(".")) return NO_TRAILING_DOT;
   return IPV4.test(host) ? NAME_NOT_NUMBER : null;
@@ -57,6 +59,17 @@ export function readHomeOrigin(text) {
   if (parsed.username !== "" || parsed.password !== "") return { reason: NO_USERINFO };
   if (parsed.port !== "") return { reason: NO_PORT };
   return { origin: parsed.origin };
+}
+
+/** D1: the http(s) address on this computer or its network that the text names, as main reads it,
+ *  or null. A program never opens as it (OR5 stands); the owner may add it to Private apps instead. */
+export function readLocalAddress(text) {
+  const typed = typeof text === "string" ? text.trim() : "";
+  if (typed === "" || typed.length > MAX_URL || UNSAFE_TEXT.test(typed)) return null;
+  const parsed = parseUrl(typed.includes("://") ? typed : `http://${typed}`);
+  if (!parsed || parsed.hostname === "" || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return null;
+  if (parsed.username !== "" || parsed.password !== "" || !isLocalHost(parsed.hostname)) return null;
+  return parsed.href.length > MAX_URL ? null : parsed.href;
 }
 
 /** OR8: the app key of a program main listed: opaque and stable, so a page holds no path or name. */

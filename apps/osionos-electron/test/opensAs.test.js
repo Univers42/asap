@@ -62,6 +62,29 @@ describe("readHomeOrigin (OR5)", () => {
   });
 });
 
+describe("readLocalAddress (OR5 kept, the Private apps offer)", () => {
+  it("reads an address on this computer or its network as the http(s) URL a Private app opens", async () => {
+    const { readLocalAddress } = await load();
+    for (const [text, address] of [
+      ["localhost:3000", "http://localhost:3000/"],
+      ["  http://127.0.0.1:8080/admin?x=1  ", "http://127.0.0.1:8080/admin?x=1"],
+      ["https://192.168.1.5/", "https://192.168.1.5/"],
+      ["http://[::1]:5173", "http://[::1]:5173/"],
+      ["printer.local", "http://printer.local/"],
+      ["intranet", "http://intranet/"],
+      ["https://2130706433/", "https://127.0.0.1/"],
+    ]) assert.equal(readLocalAddress(text), address, text);
+  });
+
+  it("is null for a public address, another scheme, a name or password, or what is not an address", async () => {
+    const { readLocalAddress } = await load();
+    for (const text of [
+      "https://app.slack.com", "slack.com", "https://8.8.8.8/", "ftp://localhost/", "file:///etc/passwd",
+      "javascript:alert(1)", "http://u:p@localhost:3000/", "http://exa mple.local/", "", null, 42, `http://localhost/${"x".repeat(2100)}`,
+    ]) assert.equal(readLocalAddress(text), null, String(text));
+  });
+});
+
 describe("programAppId (OR8)", () => {
   it("is a stable opaque key of the program id, and null for anything else", async () => {
     const { programAppId } = await load();

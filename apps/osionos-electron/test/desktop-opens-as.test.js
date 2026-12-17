@@ -113,8 +113,10 @@ describe("main's own box (OR11, OR12, OR17)", () => {
     assert.deepEqual([box.options.parent, box.options.modal], [undefined, undefined], "no app window to sit on: a window of its own");
     assert.equal(path.basename(box.file), "opens-as.html");
     assert.deepEqual(await w.call("opensAsBox:state"), { name: "Slack", current: { kind: "program" } });
-    await assert.rejects(w.call("opensAsBox:answer", { address: "http://app.slack.com" }), /only an https address/);
-    await assert.rejects(w.call("opensAsBox:answer", { address: "https://192.168.1.4" }), /Private shelf/);
+    // D2 (0.6.109): a refusal is an answer to the box, never a throw that main logs as an error.
+    const refused = await w.call("opensAsBox:answer", { address: "http://app.slack.com" });
+    assert.deepEqual([refused.ok, refused.reason], [false, "refused"]);
+    assert.match(refused.why, /only an https address/u);
     assert.equal(box.destroyed, false, "the owner can type again");
     await w.call("opensAsBox:answer", { address: "https://app.slack.com/client/T01" });
     const appId = await appIdOf(SLACK);
@@ -128,6 +130,26 @@ describe("main's own box (OR11, OR12, OR17)", () => {
     assert.deepEqual(await w.call("opensAsBox:state"), { name: "Slack", current: { kind: "web", origin: "https://app.slack.com", appId } });
     await w.call("opensAsBox:answer", "cancel");
     assert.deepEqual(await again, { ok: false, reason: "cancelled" });
+  });
+
+  it("offers a local address to Private apps and answers the page with main's own reading of it, storing nothing (D1, OR5)", async () => {
+    const w = world("local");
+    const file = path.join(w.dir, "files-edition", "opens-as.json");
+    const pending = w.glue.choose(SLACK, "Slack");
+    const box = await w.boxOpen();
+    const offer = await w.call("opensAsBox:answer", { address: " localhost:3000 " });
+    assert.deepEqual([offer.ok, offer.reason, offer.address], [false, "local", "http://localhost:3000/"]);
+    assert.match(offer.why, /Private apps/u);
+    assert.equal(box.destroyed, false, "the box shows the offer and waits for the owner");
+    // A public address never becomes a Private app, whatever the box sends.
+    const publicOne = await w.call("opensAsBox:answer", { address: "https://app.slack.com", private: true });
+    assert.deepEqual([publicOne.ok, publicOne.reason, box.destroyed], [false, "refused", false]);
+    assert.equal(fs.existsSync(file), false);
+    await w.call("opensAsBox:answer", { address: " localhost:3000 ", private: true });
+    assert.deepEqual(await pending, { ok: true, private: { name: "Slack", address: "http://localhost:3000/" } });
+    assert.deepEqual([box.destroyed, w.ipcMain.handlers.size], [true, 0]);
+    assert.equal(fs.existsSync(file), false, "a local address is never a program's opens-as (OR5)");
+    assert.equal(await w.glue.find(await appIdOf(SLACK)), null);
   });
 
   it("answers its own top frame only", async () => {
@@ -214,7 +236,9 @@ describe("what a program stored at an address (AO31, AO39, OR15)", () => {
     const first = w.partitionOf();
     const pending = w.glue.choose(SLACK, "Slack");
     const box = await w.boxOpen(2);
-    await assert.rejects(w.call("opensAsBox:answer", { address: "https://slack.com" }), /could not be emptied.*network service gone/u);
+    const failed = await w.call("opensAsBox:answer", { address: "https://slack.com" });
+    assert.deepEqual([failed.ok, failed.reason], [false, "not_cleared"]);
+    assert.match(failed.why, /could not be emptied.*network service gone/u);
     assert.equal(await w.glue.find(await appIdOf(SLACK)), null, "the new address never opens over the old one's logins");
     assert.deepEqual(calls, [[await appIdOf(SLACK), first]]);
     assert.equal(box.destroyed, false, "the box shows why and stays open");
