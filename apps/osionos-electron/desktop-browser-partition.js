@@ -131,6 +131,19 @@ function refuseEverything(ses, onReport, saves = null) {
   });
 }
 
+/** OR11: empties a partition the owner keeps (its key stays, so no second session is left behind).
+ *  One step after another in the ruling's order: the sockets close last, once nothing they could
+ *  carry back (a cookie, a login, a cached name) is left. Rejects with the first step that fails.
+ *  A page still loaded in the partition can write again as this runs, so callers close its view first. */
+async function clearPartition(ses) {
+  await ses.clearStorageData();
+  await ses.clearCache();
+  await ses.clearCodeCaches({});
+  await ses.clearAuthCache();
+  await ses.clearHostResolverCache();
+  await ses.closeAllConnections();
+}
+
 /** The hardened partition, once its proxy rule is in place. Rejects when the proxy step fails.
  *  `name` and `filters` are an app's (ruling apps-os AO32): its own partition, and its own
  *  { cancels(details): Promise<boolean>, withholds(details): boolean } in place of the web tab's
@@ -164,4 +177,4 @@ async function openPartition({ session, network, onReport, preview = null, name 
   return ses;
 }
 
-module.exports = { openPartition, PARTITION, networkHostOf, askerUrls, PRIVATE_ADDRESS, NAME_NOT_RESOLVED };
+module.exports = { openPartition, clearPartition, PARTITION, networkHostOf, askerUrls, PRIVATE_ADDRESS, NAME_NOT_RESOLVED };

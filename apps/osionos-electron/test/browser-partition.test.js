@@ -4,7 +4,7 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { openPartition, PARTITION } = require("../desktop-browser-partition");
+const { openPartition, clearPartition, PARTITION } = require("../desktop-browser-partition");
 const { createOwnNetwork } = require("../desktop-browser-network");
 const { isRetryable } = require("../desktop-browser-retry");
 const { fakeSession } = require("./support/fake-browser");
@@ -78,6 +78,40 @@ describe("openPartition", () => {
   it("leaves a direct connection alone (SB16)", async () => {
     const { ses } = await open({ proxy: "DIRECT" });
     assert.deepEqual(ses.proxies, []);
+  });
+});
+
+describe("clearPartition (ruling apps-one-runtime OR11)", () => {
+  it("empties storage, caches, logins, names and sockets, each step after the one before", async () => {
+    const steps = [];
+    const ses = {};
+    for (const name of ["clearStorageData", "clearCache", "clearCodeCaches", "clearAuthCache", "clearHostResolverCache", "closeAllConnections"]) {
+      ses[name] = async (...args) => {
+        steps.push(`${name}(${args.map((arg) => JSON.stringify(arg)).join()}) starts`);
+        await new Promise(setImmediate);
+        steps.push(`${name} ends`);
+      };
+    }
+    await clearPartition(ses);
+    assert.deepEqual(steps, [
+      "clearStorageData() starts", "clearStorageData ends",
+      "clearCache() starts", "clearCache ends",
+      "clearCodeCaches({}) starts", "clearCodeCaches ends",
+      "clearAuthCache() starts", "clearAuthCache ends",
+      "clearHostResolverCache() starts", "clearHostResolverCache ends",
+      "closeAllConnections() starts", "closeAllConnections ends",
+    ]);
+  });
+
+  it("stops at the step that fails and rejects with it", async () => {
+    const steps = [];
+    const ses = {
+      clearStorageData: async () => { steps.push("storage"); },
+      clearCache: async () => { throw new Error("disk gone"); },
+      clearCodeCaches: async () => { steps.push("code"); },
+    };
+    await assert.rejects(clearPartition(ses), /disk gone/);
+    assert.deepEqual(steps, ["storage"]);
   });
 });
 
