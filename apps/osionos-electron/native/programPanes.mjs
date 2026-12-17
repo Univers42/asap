@@ -36,6 +36,7 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
   let atoms = null;
   let watching = false;
   let hostShown = true;
+  let covers = 0;
   let queue = Promise.resolve();
   const wait = (ms) => new Promise((resolve) => timers.setTimeout(resolve, ms));
 
@@ -135,6 +136,7 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
   // Puts the container over the pane, in the root's pixels; `local` is the pane in ASAP's window.
   async function moveOver(tabId, tab) {
     if (!hostShown) return setHidden(tabId, tab, true);
+    if (covers > 0) return;
     const seq = ++tab.seq;
     const { x, y, width, height } = tab.local;
     const at = await x11.translateCoordinates(host, x11.root, x, y);
@@ -257,6 +259,20 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     }
   }
 
+  // PP7d: an ASAP box is up. Every pane hides first and a focused one hands the keyboard to ASAP,
+  // so the box gets the keys; a pane that is merely covered keeps its tab state ("held").
+  async function cover() {
+    covers += 1;
+    if (covers > 1) return;
+    await Promise.all([...tabs.values()].map((tab) => { tab.seq += 1; return hideBox(tab); }));
+  }
+
+  async function uncover() {
+    covers = Math.max(0, covers - 1);
+    if (covers > 0) return;
+    await Promise.all([...tabs].filter(([, tab]) => tab.local).map(([id, tab]) => quietly(moveOver(id, tab))));
+  }
+
   x11.onEvent((e) => {
     if (e.type === "closed") {
       for (const job of finding.values()) job.aborted = true;
@@ -277,5 +293,5 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     for (const [id, tab] of tabs) if (tab.window === e.window && e.event === tab.window) onProgramEvent(id, tab, e);
   });
 
-  return { open, place, close, releaseAll, held: () => [...tabs.keys()] };
+  return { open, place, close, releaseAll, cover, uncover, held: () => [...tabs.keys()] };
 }

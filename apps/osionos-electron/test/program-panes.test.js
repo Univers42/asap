@@ -139,6 +139,32 @@ describe("program panes", XVFB, () => {
     assert.deepEqual(requests, []);
   });
 
+  // PP7d: an ASAP box (a dialog) takes the keyboard; no pane may stay over it holding keys.
+  it("a cover hides every pane and gives a focused one's keyboard to ASAP; the last uncover puts them back", async () => {
+    const made = [];
+    rig.launching(async () => { made.push(await rig.program()); });
+    await rig.panes.open("t1", "app");
+    await rig.panes.open("t2", "app");
+    await rig.panes.place("t1", { x: 10, y: 20, width: 200, height: 100 });
+    await rig.panes.place("t2", { x: 300, y: 20, width: 200, height: 100 });
+    const boxes = await Promise.all(made.map(async (m) => (await rig.main.queryTree(m.w)).parent));
+    await rig.wm.setInputFocus(boxes[0]);
+    await until(async () => (await rig.main.getInputFocus()).focus === made[0].w, "focus on the program");
+    await rig.panes.cover();
+    await rig.panes.cover();
+    for (const box of boxes) assert.equal((await rig.main.getWindowAttributes(box)).mapped, false, "covered");
+    assert.equal((await rig.main.getInputFocus()).focus, rig.host, "keyboard back on ASAP");
+    await rig.panes.place("t1", { x: 30, y: 40, width: 200, height: 100 });
+    assert.equal((await rig.main.getWindowAttributes(boxes[0])).mapped, false, "no pane while a box is up");
+    await rig.panes.uncover();
+    assert.equal((await rig.main.getWindowAttributes(boxes[0])).mapped, false, "a second box still up");
+    await rig.panes.uncover();
+    const g = await rig.main.getGeometry(boxes[0]);
+    assert.deepEqual([g.x, g.y, (await rig.main.getWindowAttributes(boxes[0])).viewable], [95, 100, true]);
+    assert.equal((await rig.main.getWindowAttributes(boxes[1])).viewable, true);
+    assert.ok(!rig.states.some((s) => s.endsWith(":hidden")), "a cover is not a tab state");
+  });
+
   it("a close while the program starts leaves its window outside, not held", async () => {
     let made;
     rig.launching(async () => {
