@@ -67,7 +67,7 @@ function watchHost(win, session) {
   const on = (emitter, name, fn) => emitter.on(name, (...args) => { if (session.dock) void fn(...args); });
   on(win, "focus", () => session.dock.hostActive());
   on(win, "blur", () => session.dock.hostInactive());
-  on(win, "move", () => session.dock.hostMoved());
+  for (const moved of ["move", "resize"]) on(win, moved, () => session.dock.hostMoved());
   for (const away of ["minimize", "hide"]) on(win, away, () => session.dock.hostAway());
   for (const back of ["restore", "show"]) on(win, back, () => session.dock.hostBack());
   on(win.webContents, "render-process-gone", () => session.dock.releaseAll());

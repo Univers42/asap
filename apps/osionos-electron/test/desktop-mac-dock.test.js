@@ -134,6 +134,13 @@ describe("macOS docking main side (S10)", () => {
     assert.deepEqual(order.slice(-7), ["hostActive", "hostInactive", "hostMoved", "hostAway", "hostBack", "releaseAll", "client-close"]);
   });
 
+  it("MD4 a host resize asks the dock to follow, the same as a move", async (t) => {
+    const { views, calls, win } = macRig(t, { on: true });
+    await views.open("t1", "app");
+    win.emit("resize");
+    assert.deepEqual(calls.at(-1), ["hostMoved"]);
+  });
+
   it("MD15 a box covers shown programs and uncovers them after", async (t) => {
     const { views, calls } = macRig(t, { on: true });
     await (await views.coverPanes())();

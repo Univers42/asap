@@ -176,7 +176,7 @@ test("MD14: host minimised hides the shown program; back shows it", async () => 
   assert.equal(t.client.sent[0], `unhide ${PID}`);
 });
 
-test("MD4/MD19: a host move asks the helper to follow at the docked offset", async () => {
+test("MD4/MD19: a host move or resize asks the helper to follow at the docked offset and size", async () => {
   const { createMacDock } = await load();
   const t = setup();
   const dock = createMacDock(t.deps);
@@ -186,7 +186,7 @@ test("MD4/MD19: a host move asks the helper to follow at the docked offset", asy
   t.client.sent.length = 0;
   dock.hostMoved();
   dock.hostMoved();
-  assert.deepEqual(t.client.sent, [`follow 5 ${PID} 10 40`], "one follow per burst");
+  assert.deepEqual(t.client.sent, [`follow 5 ${PID} 10 40 -400 -400`], "one follow per burst; the slot is 400 px narrower and shorter than the host");
 });
 
 test("MD25: a helper death releases every tab, recovers once, then turns docking off", async () => {

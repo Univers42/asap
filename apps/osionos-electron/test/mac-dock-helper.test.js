@@ -43,7 +43,11 @@ function fakeJxa({ input = [], windows = [], polls = [] } = {}) {
     AXUIElementSetAttributeValue: (el, attr) => { calls.push(["ax-set", attr.js]); return 0; },
     AXValueCreate: () => ({}),
     AXValueGetValue: () => true,
-    poll: () => { calls.push(["poll"]); return polls.length ? polls.shift() : 1; },
+    poll: () => {
+      calls.push(["poll"]);
+      const next = polls.length ? polls.shift() : 1;
+      return typeof next === "function" ? next() : next;
+    },
   });
   const ObjC = { import() {}, bindFunction: () => {}, deepUnwrap: (x) => x, castRefToObject: (x) => x };
   const context = vm.createContext({ ObjC, $, Ref: () => [], Uint8Array, Float64Array, Object, Number, String, JSON, Array, Math, Error });
@@ -98,7 +102,7 @@ describe("macDockHelper.js command loop on a fake bridge", () => {
 
   it("MD9 refuses every pid main did not allow, before any AX or app call", () => {
     const { ask, calls } = fakeJxa();
-    for (const cmd of ["7 windows 42", "8 bind 42 0", "9 frame 42", "10 set 42 0 0 10 10", "11 hide 42", "12 unhide 42", "13 hidden 42", "14 follow 99 42 0 0", "15 drop 42"]) {
+    for (const cmd of ["7 windows 42", "8 bind 42 0", "9 frame 42", "10 set 42 0 0 10 10", "11 hide 42", "12 unhide 42", "13 hidden 42", "14 follow 99 42 0 0 0 0", "15 drop 42"]) {
       assert.equal(ask(cmd).err, "pid_not_allowed", cmd);
     }
     assert.deepEqual(calls, []);
@@ -107,7 +111,7 @@ describe("macDockHelper.js command loop on a fake bridge", () => {
   it("MD25 fuzz: bad numbers, unknown commands and garbage answer an error and never throw", () => {
     const { ask } = rig;
     const lines = ["2 set 42 NaN 0 10 10", "3 set 42 1e300 0 10 10", "4 set 42 0 0 -5 10", "5 order -1 3", "6 order 1.5 3", "7 allow 0", "8 allow 99999999999",
-      "9 nope", "10", "", "x y z", "11 set 42", "12 bind 42 5000", "13 follow 1 42 0 Infinity", "14 __proto__", "15 constructor 1", "16 toString"];
+      "9 nope", "10", "", "x y z", "11 set 42", "12 bind 42 5000", "13 follow 1 42 0 Infinity", "13 follow 1 42 0 0 0 NaN", "14 __proto__", "15 constructor 1", "16 toString"];
     for (const line of lines) {
       const res = ask(line);
       assert.equal(typeof res.err, "string", `${line} → ${JSON.stringify(res)}`);
@@ -140,10 +144,18 @@ describe("macDockHelper.js command loop on a fake bridge", () => {
   });
 
   it("MD27 a follow ticks while idle and still answers the next request", () => {
-    const { out, calls } = fakeJxa({ windows: [HOST], polls: [0, 0, 1], input: ["1 allow 42\n2 windows 42\n3 bind 42 0\n4 follow 9 42 20 30\n", "5 hide 42\n"] });
+    const { out, calls } = fakeJxa({ windows: [HOST], polls: [0, 0, 1], input: ["1 allow 42\n2 windows 42\n3 bind 42 0\n4 follow 9 42 20 30 -40 -60\n", "5 hide 42\n"] });
     assert.deepEqual(out.map((r) => [r.id, r.err ?? "ok"]), [[1, "ok"], [2, "ok"], [3, "ok"], [4, "ok"], [5, "ok"]]);
     assert.equal(calls.filter(([k]) => k === "poll").length >= 3, true, "stdin polled between ticks");
-    assert.deepEqual(calls.filter(([k]) => k === "ax-set").map(([, a]) => a), ["AXPosition"], "moved once, size untouched");
+    assert.deepEqual(calls.filter(([k]) => k === "ax-set").map(([, a]) => a), ["AXPosition", "AXSize"], "placed and sized once; a still host costs nothing more");
+  });
+
+  it("MD4 a follow sizes the program only when the host's size changes", () => {
+    const host = structuredClone(HOST);
+    const move = () => { host.kCGWindowBounds.X += 5; return 0; };
+    const grow = () => { host.kCGWindowBounds.Width += 30; return 0; };
+    const { calls } = fakeJxa({ windows: [host], polls: [0, move, grow, 1], input: ["1 allow 42\n2 windows 42\n3 bind 42 0\n4 follow 9 42 20 30 -40 -60\n"] });
+    assert.deepEqual(calls.filter(([k]) => k === "ax-set").map(([, a]) => a), ["AXPosition", "AXSize", "AXPosition", "AXPosition", "AXSize"]);
   });
 
   it("MD8 reports the one layer-0 entry of the pid with the window's exact bounds", () => {

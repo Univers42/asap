@@ -132,6 +132,8 @@ export function createMacDock(deps) {
     tab.dx = rect.x - b.x;
     tab.dy = rect.y - b.y;
     tab.size = { width: rect.width, height: rect.height };
+    tab.dw = rect.width - b.width;
+    tab.dh = rect.height - b.height;
     if (!tab.shown) await request("unhide", [tab.pid]);
     tab.shown = true;
     tab.redock = false;
@@ -224,7 +226,7 @@ export function createMacDock(deps) {
     hostMoved() {
       const tab = tabs.get(front);
       if (!tab || !tab.shown) return;
-      if (now() - lastFollow > FOLLOW_RESEND_MS) void quiet(request("follow", [host.number(), tab.pid, tab.dx, tab.dy]));
+      if (now() - lastFollow > FOLLOW_RESEND_MS) void quiet(request("follow", [host.number(), tab.pid, tab.dx, tab.dy, tab.dw, tab.dh]));
       lastFollow = now();
       align.moved();
     },

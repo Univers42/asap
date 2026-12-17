@@ -29,7 +29,7 @@ export const COMMANDS = Object.freeze({
   hide: ["pid"],
   unhide: ["pid"],
   hidden: ["pid"],
-  follow: ["window", "pid", "coord", "coord"],
+  follow: ["window", "pid", "coord", "coord", "coord", "coord"],
   unfollow: [],
 });
 

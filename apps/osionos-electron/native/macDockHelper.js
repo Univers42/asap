@@ -139,17 +139,25 @@ function hostBounds(hostN) {
 }
 
 // MD4, MD19, MD27: one tick of the follow, run between reads of stdin, so a pending order or
-// hide is answered within one tick.
+// hide is answered within one tick. The program keeps its offset (dx, dy) and its size difference
+// (dw, dh) from the host; its size is set on the first tick and whenever the host's size changes.
+// Caveat: the size follow assumes the slot stretches with the window by the same amount; a slot
+// that does not (a side panel taking the width) is off until the page's next place sets it exactly.
 function followTick() {
   const now = $.CFAbsoluteTimeGetCurrent();
   const h = hostBounds(follow.hostN);
   const el = bound[follow.pid];
   if (!h || !el) { follow = null; return; }
-  const key = h.x + "," + h.y;
-  if (key !== follow.last) {
-    follow.last = key;
+  const at = h.x + "," + h.y;
+  const size = h.w + "," + h.h;
+  if (at !== follow.last || size !== follow.size) {
+    const resized = size !== follow.size;
+    follow.last = at;
+    follow.size = size;
     follow.changed = now;
-    setFrame(el, { x: h.x + follow.dx, y: h.y + follow.dy });
+    const frame = { x: h.x + follow.dx, y: h.y + follow.dy };
+    if (resized) { frame.w = Math.max(1, h.w + follow.dw); frame.h = Math.max(1, h.h + follow.dh); }
+    setFrame(el, frame);
   }
   if (now - follow.changed > FOLLOW_IDLE_S) follow = null;
 }
@@ -202,8 +210,8 @@ const COMMANDS = {
   follow: (a) => {
     const pid = pidArg(a[1]);
     boundOf(pid);
-    const next = { hostN: windowNumber(a[0]), pid, dx: coord(a[2]), dy: coord(a[3]) };
-    follow = follow && follow.pid === pid && follow.hostN === next.hostN ? Object.assign(follow, next, { changed: $.CFAbsoluteTimeGetCurrent() }) : Object.assign(next, { last: "", changed: $.CFAbsoluteTimeGetCurrent() });
+    const next = { hostN: windowNumber(a[0]), pid, dx: coord(a[2]), dy: coord(a[3]), dw: coord(a[4]), dh: coord(a[5]) };
+    follow = follow && follow.pid === pid && follow.hostN === next.hostN ? Object.assign(follow, next, { changed: $.CFAbsoluteTimeGetCurrent() }) : Object.assign(next, { last: "", size: "", changed: $.CFAbsoluteTimeGetCurrent() });
     return { ok: true };
   },
   unfollow: () => { follow = null; return { ok: true }; },
