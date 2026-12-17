@@ -210,6 +210,7 @@ jobs:
           esac
           # No space in the Windows installer's name: GitHub serves "a b.exe" as "a.b.exe", and
           # SHA256SUMS.txt would then name a file the downloader does not have.
+          # shellcheck disable=SC2016 # ${productName}, ${version}, ${ext} are electron-builder's macros, passed unexpanded.
           npx --no-install electron-builder ${{ matrix.targets }} \
             --config.directories.output=dist-files --config.extraMetadata.version="$VERSION" \
             --config.mac.identity=- --config.mac.icon=icon.icns --config.mac.category=public.app-category.productivity \
@@ -290,6 +291,11 @@ jobs:
         timeout-minutes: 8
         run: |
           $ErrorActionPreference = 'Stop'
+          # The tour's copy (win-unpacked) can outlive its step: with it still up, the first install
+          # crashed with 0xC0000005 (run 50061473199); on a clean runner the setup installs, installs
+          # over a running copy, and restarts it with --updated --force-run (probe run 50066480932).
+          Get-Process osionos -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
           $setup = (Get-ChildItem dist-files -Filter 'osionos-Setup-*.exe' | Select-Object -First 1).FullName
           $first = Start-Process $setup -ArgumentList '/S', '/currentuser' -Wait -PassThru
           if ($first.ExitCode -ne 0) { throw "the first install stopped with exit code $($first.ExitCode)" }
