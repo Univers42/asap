@@ -113,20 +113,25 @@ case_pp7d() {
   stop_harness
 }
 
-# PP7e: the window switcher and the taskbar know only the host; the activated id is recorded.
+# PP7e: alt-tab activates the host, not the container (the ruling's test records the activated id
+# after each switcher step). From a pane with the keys, two steps reach the host and none lands on
+# the container. Programs earlier cases left at the root are fair stops on the way (alt-tab from
+# ASAP may well go to the previous app first). The taskbar half is the container's state, recorded.
 case_pp7e() {
   local n="$1" out="$2" i a0 a1 a2
   keylog_harness || { echo "run=0 FAIL setup" >>"$out"; return; }
   for i in $(seq "$n"); do
+    wmctrl -i -a "$HOST"; sleep 0.2
     click_pane
     a0="$(active_win)"
-    xdotool key alt+Tab; sleep 0.15
+    switch_window; sleep 0.4
     a1="$(active_win)"
-    xdotool key alt+Tab; sleep 0.15
+    switch_window; sleep 0.4
     a2="$(active_win)"
-    verdict "$out" "run=$i" "$([ "$a0" -eq "$HOST" ] && [ "$a1" -eq "$HOST" ] && [ "$a2" -eq "$HOST" ] && echo 1 || echo 0)" \
+    verdict "$out" "run=$i" "$([ "$a0" -eq "$BOX" ] && [ "$a1" -ne "$BOX" ] && [ "$a2" -ne "$BOX" ] && { [ "$a1" -eq "$HOST" ] || [ "$a2" -eq "$HOST" ]; } && echo 1 || echo 0)" \
       "after_click=$a0 after_tab1=$a1 after_tab2=$a2 host=$HOST box=$BOX"
   done
   echo "client_list=$(xprop -root _NET_CLIENT_LIST 2>/dev/null | cut -d'#' -f2) host=$HOST box=$BOX" >>"$out"
+  echo "box_state=$(xprop -id "$BOX" _NET_WM_STATE 2>/dev/null | cut -d'=' -f2) box_type=$(xprop -id "$BOX" _NET_WM_WINDOW_TYPE 2>/dev/null | cut -d'=' -f2)" >>"$out"
   stop_harness
 }

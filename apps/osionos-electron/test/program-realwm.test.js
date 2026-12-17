@@ -27,9 +27,9 @@ const onPath = (bin) => (process.env.PATH || "").split(path.delimiter).some((dir
   }
 });
 
-function whyNot(wmBin) {
+function whyNot(wmBins) {
   if (process.platform !== "linux") return "program panes are X11-only: not Linux";
-  const gone = [wmBin, ...TOOLS].filter((bin) => !onPath(bin));
+  const gone = [...wmBins, ...TOOLS].filter((bin) => !onPath(bin));
   if (gone.length > 0) return `not installed: ${gone.join(", ")}`;
   try {
     require("electron");
@@ -60,14 +60,15 @@ function assertGreen({ run, read }, cases) {
   assert.equal(run.status, 0, `run.sh exited ${run.status} (signal ${run.signal})`);
 }
 
+// qdbus drives KWin's window switcher in pp7e (test/realwm/lib.sh switch_window).
 const MEASURED = {
-  kwin: { bin: "kwin_x11", cases: ["pp7a", "pp7b", "pp7c", "pp12", "pp14"] },
-  xfwm4: { bin: "xfwm4", cases: ["pp7a", "pp12", "pp14"] },
+  kwin: { bins: ["kwin_x11", "qdbus"], cases: ["pp7a", "pp7b", "pp7c", "pp7e", "pp12", "pp14"] },
+  xfwm4: { bins: ["xfwm4"], cases: ["pp7a", "pp12", "pp14"] },
 };
 
-for (const [wm, { bin, cases }] of Object.entries(MEASURED)) {
+for (const [wm, { bins, cases }] of Object.entries(MEASURED)) {
   describe(`program panes under ${wm} (PP15)`, () => {
-    it(`${cases.join(", ")} pass ${RUNS} times each`, { skip: whyNot(bin), timeout: 360_000 }, (t) => {
+    it(`${cases.join(", ")} pass ${RUNS} times each`, { skip: whyNot(bins), timeout: 360_000 }, (t) => {
       assertGreen(runRig(t, wm, cases), cases);
     });
   });

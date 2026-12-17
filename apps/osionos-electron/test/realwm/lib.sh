@@ -196,8 +196,19 @@ field_len() {
 }
 
 hex_to_dec() { if [ -n "$1" ]; then echo $(($1)); else echo 0; fi; }
-active_win() { hex_to_dec "$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | grep -o '0x[0-9a-fA-F]*' | tail -1)"; }
+# xfwm4 writes _NET_ACTIVE_WINDOW as two ids (the window, then 0x0); the first is the active one.
+active_win() { hex_to_dec "$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | grep -o '0x[0-9a-fA-F]*' | head -1)"; }
 focus_win() { xdotool getwindowfocus 2>/dev/null || echo 0; }
+# One step of the WM's own window switcher, the code alt-tab runs.
+# Caveat: on kwin_x11 the rig's synthetic alt+Tab never reaches kglobalaccel's grab (control with
+# two plain windows: the active id did not move in 3/3 presses), so the switcher's own action is
+# invoked over the rig's private bus instead; the key grab itself is not exercised there.
+switch_window() {
+  case "$WM" in
+    kwin) qdbus org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut "Walk Through Windows" >/dev/null 2>&1 ;;
+    *) xdotool keydown alt; sleep 0.05; xdotool key Tab; sleep 0.1; xdotool keyup alt ;;
+  esac
+}
 root_id() { hex_to_dec "$(xwininfo -root | awk '/Window id:/ {print $4}')"; }
 
 # Position in the WM's bottom-to-top stacking list; 0 when the WM does not list the window.
