@@ -130,8 +130,25 @@ Residual risk, accepted:
 
 Not done:
 
-- No background check, no badge.
 - No downgrade.
 - No Intel Mac build.
 - No update of a Microsoft Store copy: the Store updates it.
 - No update of an all-users Windows install.
+
+## Amendment, 2026-12-17: the button shows a waiting release
+
+The owner, 2026-12-17: "each time an update has been detected from GitHub, the button shines, and
+when we click on it people can update to the new version automatically". The page now calls
+`update:check` at start and every 30 minutes (`CHECK_EVERY_MS`, osionos
+`src/widgets/top-bar/model/desktopUpdate.ts`). When the answer names a newer release, the button
+fills with the update colour, a sheen crosses it, and it reads "Update to X.Y.Z". A failed or
+unsupported check leaves it as it was and shows nothing.
+
+This changes what is fetched, not what is installed. The check is the same feed read a click
+already made, through the same IPC (UP9) and the same 60 s cache in main. Each half hour it sends
+one request to github.com, which learns the address every 30 minutes while the app is open.
+Installing still waits for a click and for the native box (UP3). Nothing is downloaded before then.
+
+Caveat: a release published just after a check shows up to 30 minutes late; a click checks again
+and finds it at once.
+
