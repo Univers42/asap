@@ -280,23 +280,48 @@ jobs:
           [ "$rc" = 0 ] || { echo "--- electron.log"; tail -50 "$SMOKE_OUT/electron.log"; }
           exit "$rc"
 
-      # Ruling UP8 / U4 (devil 2026-12-17): the in-app updater starts the release's setup with
-      # /S --updated --force-run and quits at once. Here the setup does that to a running per-user
-      # install of itself, and the app must start again, at this version, without a click.
-      # Caveat: the running copy is stopped by force, where the updater quits it gracefully, and it
-      # is the same version over itself, not N+1 over N.
-      - name: The setup updates a running per-user install and starts it again (Windows)
-        if: runner.os == 'Windows'
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tour-packaged-${{ matrix.os }}
+          path: ${{ runner.temp }}/tour
+          retention-days: 7
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installers-${{ matrix.os }}
+          path: |
+            apps/osionos-electron/dist-files/*.AppImage
+            apps/osionos-electron/dist-files/*.deb
+            apps/osionos-electron/dist-files/*.dmg
+            apps/osionos-electron/dist-files/*.zip
+            apps/osionos-electron/dist-files/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  # Ruling UP8 / U4 (devil 2026-12-17): the in-app updater starts the release's setup with
+  # /S --updated --force-run and quits at once. Here that setup does so to a running per-user
+  # install of itself on a fresh runner, as on a user's machine, and the app must start again, at
+  # this version, without a click. Its own runner: inside the package job, after the tour, the first
+  # install crashed with 0xC0000005 twice (runs 50061473199, 50067225361), where a clean runner
+  # installs and restarts the published 0.6.105 setup (probe run 50066480932).
+  # Caveat: the running copy is stopped by force, where the updater quits it gracefully, and it is
+  # the same version over itself, not N+1 over N (osionos-desktop-update-probe.yml does N to N+1).
+  windows-update:
+    name: the setup updates a running install (Windows)
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: installers-windows-latest
+          path: setup
+      - name: The setup updates a running per-user install and starts it again
         shell: pwsh
-        timeout-minutes: 8
         run: |
           $ErrorActionPreference = 'Stop'
-          # The tour's copy (win-unpacked) can outlive its step: with it still up, the first install
-          # crashed with 0xC0000005 (run 50061473199); on a clean runner the setup installs, installs
-          # over a running copy, and restarts it with --updated --force-run (probe run 50066480932).
-          Get-Process osionos -ErrorAction SilentlyContinue | Stop-Process -Force
-          Start-Sleep -Seconds 3
-          $setup = (Get-ChildItem dist-files -Filter 'osionos-Setup-*.exe' | Select-Object -First 1).FullName
+          $setup = (Get-ChildItem setup -Recurse -Filter 'osionos-Setup-*.exe' | Select-Object -First 1).FullName
           $first = Start-Process $setup -ArgumentList '/S', '/currentuser' -Wait -PassThru
           if ($first.ExitCode -ne 0) { throw "the first install stopped with exit code $($first.ExitCode)" }
           $exe = Join-Path $env:LOCALAPPDATA 'Programs\osionos\osionos.exe'
@@ -317,29 +342,10 @@ jobs:
           "the app is running again (pid $(@($again)[0].Id)) at $($listed.DisplayVersion)"
           Get-Process osionos -ErrorAction SilentlyContinue | Stop-Process -Force
 
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: tour-packaged-${{ matrix.os }}
-          path: ${{ runner.temp }}/tour
-          retention-days: 7
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: installers-${{ matrix.os }}
-          path: |
-            apps/osionos-electron/dist-files/*.AppImage
-            apps/osionos-electron/dist-files/*.deb
-            apps/osionos-electron/dist-files/*.dmg
-            apps/osionos-electron/dist-files/*.zip
-            apps/osionos-electron/dist-files/*.exe
-          if-no-files-found: error
-          retention-days: 7
-
   publish:
     # Ruling C5: only from the two branches the gates run on.
     if: inputs.publish && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
-    needs: package
+    needs: [package, windows-update]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

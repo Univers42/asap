@@ -81,7 +81,7 @@ keeps its rebuild route.
 | UP5 U1 measured 5/5 | Consequences below |
 | UP6 AppImage only as the user's own file, O_EXCL beside it | `installOf`, `installAppImage`; tests "an AppImage is replaced only when…", "AppImage: the new image replaces…" |
 | UP7 macOS same-folder renames, plist check, wait bound, `.previous` kept | `MAC_SWAP`, `installMacZip`, `clearLeftovers`; the four macOS script tests |
-| UP8 Windows per-user only, off until proven | `installOf` (per-user path check); probe run 50066480932, then release workflow step "The setup updates a running per-user install…" on every build |
+| UP8 Windows per-user only, off until proven | `installOf` (per-user path check); probe run 50066480932, then release workflow job "the setup updates a running install (Windows)" on every build, before publish |
 | UP9 IPC refusals, one install at a time, 60 s cache | `registerUpdateIpc` (`senderAllowed`); flow tests for the four refused senders, "only one install at a time", the cache |
 | UP10 ADR 0093 amended | 0093's "Reopened 2026-12-17" line; this ADR |
 
@@ -106,9 +106,10 @@ Measured:
   (2026-12-17, Linux 6.17, Kubuntu 24.04). The script is `u1-measure.sh` in the session scratch.
 - **UP8.** On a clean windows-latest runner the published 0.6.105 setup installed per-user with
   `/S /currentuser`, installed again over the running app, and with `/S --updated --force-run`
-  over the running app exited 0 and started it again (probe run 50066480932, 2026-12-17). The same
-  step in a release run crashed with 0xC0000005 while the tour's unpacked copy was still up
-  (run 50061473199); the step now stops leftovers first.
+  over the running app exited 0 and started it again (probe run 50066480932, 2026-12-17). Run
+  inside the package job after the tour, the first install crashed with 0xC0000005 twice (runs
+  50061473199, 50067225361), so the release proves it in a job of its own on a fresh runner, with
+  the setup it is about to publish, and publishes only after that job passes.
 - **Tests.** The attestation tests run against the real 0.6.105 bundle offline, and against openssl
   lookalikes (self-made CA, no issuer, signed outside validity, another workflow, a flipped byte).
   Flow and IPC tests cover a subframe, the web tab, a remote profile and the terminal, all refused
