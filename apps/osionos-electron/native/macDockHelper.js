@@ -1,0 +1,251 @@
+// The macOS docking helper (ruling S10, MD3–MD27): one long-lived `/usr/bin/osascript -l JavaScript`
+// child of main. One request per stdin line `<id> <command> <args…>`, one JSON line per answer on
+// stdout carrying the same id. stdin EOF ends the process (MD25: no orphan when main dies).
+// It reads only window numbers, pids, layers and bounds (MD7), touches only pids main allowed (MD9),
+// and sends the program no events, keys, AX actions or focus (MD17): position, size, window list,
+// trust and app hide/unhide are its whole surface. It never reads the frontmost app (MD26).
+// Caveat: JXA cannot pass a C struct by pointer, so every AXValue and the pollfd go through
+// ObjC.bindFunction with a `void *` into NSData bytes (little-endian float64 pairs, MD25). A JXA
+// build that drops bindFunction breaks docking; the bridged AXValue path crashed with exit 139.
+ObjC.import("ApplicationServices");
+ObjC.import("CoreGraphics");
+ObjC.import("AppKit");
+ObjC.bindFunction("AXValueCreate", ["id", ["unsigned int", "void *"]]);
+ObjC.bindFunction("AXValueGetValue", ["bool", ["id", "unsigned int", "void *"]]);
+ObjC.bindFunction("poll", ["int", ["void *", "unsigned int", "int"]]);
+
+const AX_POINT = 1;
+const AX_SIZE = 2;
+const ON_SCREEN = 1;
+const INCLUDING_WINDOW = 8;
+const EXCLUDE_DESKTOP = 16;
+// Caveat: 4 ms is a floor, not a period — each tick also lists the host's bounds (~0.5–3 ms).
+const FOLLOW_TICK_MS = 4;
+// MD19: the follow ends 100 ms after the host's last change.
+const FOLLOW_IDLE_S = 0.1;
+const MAX_COORD = 1e6;
+
+const allowed = {};
+const lastWindows = {};
+const bound = {};
+let follow = null;
+
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function b64enc(u) {
+  let s = "";
+  for (let i = 0; i < u.length; i += 3) {
+    const n = (u[i] << 16) | ((u[i + 1] || 0) << 8) | (u[i + 2] || 0);
+    s += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + (i + 1 < u.length ? B64[(n >> 6) & 63] : "=") + (i + 2 < u.length ? B64[n & 63] : "=");
+  }
+  return s;
+}
+function b64dec(s) {
+  const out = [];
+  for (let i = 0; i < s.length; i += 4) {
+    const v = [0, 1, 2, 3].map((k) => (s[i + k] === "=" ? 0 : B64.indexOf(s[i + k])));
+    const n = (v[0] << 18) | (v[1] << 12) | (v[2] << 6) | v[3];
+    out.push((n >> 16) & 255);
+    if (s[i + 2] !== "=") out.push((n >> 8) & 255);
+    if (s[i + 3] !== "=") out.push(n & 255);
+  }
+  return new Uint8Array(out);
+}
+const dataOf = (bytes) => $.NSMutableData.alloc.initWithBase64EncodedStringOptions($(b64enc(bytes)), 0);
+
+function axPair(type, a, b) {
+  const d = dataOf(new Uint8Array(new Float64Array([a, b]).buffer));
+  return $.AXValueCreate(type, d.bytes);
+}
+function axGetPair(el, attr, type) {
+  const r = Ref();
+  if ($.AXUIElementCopyAttributeValue(el, $(attr), r) !== 0) return null;
+  const value = ObjC.castRefToObject(r[0]);
+  const buf = $.NSMutableData.dataWithLength(16);
+  if (!$.AXValueGetValue(value, type, buf.mutableBytes)) return null;
+  return Array.from(new Float64Array(b64dec(buf.base64EncodedStringWithOptions(0).js).buffer));
+}
+function axString(el, attr) {
+  const r = Ref();
+  if ($.AXUIElementCopyAttributeValue(el, $(attr), r) !== 0) return null;
+  const o = ObjC.castRefToObject(r[0]);
+  return o && o.js !== undefined ? String(o.js) : null;
+}
+function frameOf(el) {
+  const p = axGetPair(el, "AXPosition", AX_POINT);
+  const s = axGetPair(el, "AXSize", AX_SIZE);
+  return p && s ? { x: p[0], y: p[1], w: s[0], h: s[1] } : null;
+}
+
+function windowList(options, relativeTo) {
+  return ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(options, relativeTo))) || [];
+}
+function boundsOf(e) {
+  const b = e.kCGWindowBounds;
+  return { x: b.X, y: b.Y, w: b.Width, h: b.Height };
+}
+// MD8: exact pixel equality after rounding; AX reports points, the window server points too.
+const sameBounds = (a, b) => ["x", "y", "w", "h"].every((k) => Math.round(a[k]) === Math.round(b[k]));
+
+function axWindows(pid) {
+  const r = Ref();
+  if ($.AXUIElementCopyAttributeValue($.AXUIElementCreateApplication(pid), $("AXWindows"), r) !== 0) return null;
+  const arr = ObjC.castRefToObject(r[0]);
+  const wins = [];
+  for (let i = 0; i < arr.count; i++) wins.push(arr.objectAtIndex(i));
+  return wins;
+}
+
+// MD8, MD10: each AX window of the pid with its subrole and the one layer-0 entry of that pid with
+// exactly its bounds; "none" or "ambiguous" otherwise.
+function windowsOf(pid) {
+  const wins = axWindows(pid);
+  if (!wins) return { err: "no_ax" };
+  lastWindows[pid] = wins;
+  const cg = windowList(ON_SCREEN | EXCLUDE_DESKTOP, 0).filter((e) => e.kCGWindowLayer === 0 && e.kCGWindowOwnerPID === pid).map((e) => ({ n: e.kCGWindowNumber, ...boundsOf(e) }));
+  return {
+    wins: wins.map((w, i) => {
+      const f = frameOf(w);
+      const hits = f ? cg.filter((c) => sameBounds(f, c)) : [];
+      return { i, std: axString(w, "AXSubrole") === "AXStandardWindow", frame: f, n: hits.length === 1 ? hits[0].n : 0, why: hits.length === 1 ? "ok" : hits.length ? "ambiguous" : "none" };
+    }),
+  };
+}
+
+// MD5, MD6: the window directly below the program in layer 0 (the host excluded), and the
+// topmost on-screen window with a layer below 0. A window above layer 0 is never returned.
+function orderOf(progN, hostN) {
+  const all = windowList(ON_SCREEN, 0);
+  const layer0 = all.filter((e) => e.kCGWindowLayer === 0);
+  const idx = layer0.findIndex((e) => e.kCGWindowNumber === progN);
+  const hostIdx = layer0.findIndex((e) => e.kCGWindowNumber === hostN);
+  const below = idx < 0 ? undefined : layer0.slice(idx + 1).find((e) => e.kCGWindowNumber !== hostN);
+  const desktop = all.find((e) => e.kCGWindowLayer < 0);
+  return { prog: idx >= 0, host: hostIdx >= 0, hostAbove: idx >= 0 && hostIdx >= 0 && hostIdx < idx, below: below ? below.kCGWindowNumber : 0, desktop: desktop ? desktop.kCGWindowNumber : 0 };
+}
+
+function runningApp(pid) {
+  return $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid);
+}
+
+function setFrame(el, f) {
+  const ep = $.AXUIElementSetAttributeValue(el, $("AXPosition"), axPair(AX_POINT, f.x, f.y));
+  const es = f.w === undefined ? 0 : $.AXUIElementSetAttributeValue(el, $("AXSize"), axPair(AX_SIZE, f.w, f.h));
+  return { ep, es };
+}
+
+function hostBounds(hostN) {
+  const h = windowList(INCLUDING_WINDOW, hostN).find((e) => e.kCGWindowNumber === hostN);
+  return h ? boundsOf(h) : null;
+}
+
+// MD4, MD19, MD27: one tick of the follow, run between reads of stdin, so a pending order or
+// hide is answered within one tick.
+function followTick() {
+  const now = $.CFAbsoluteTimeGetCurrent();
+  const h = hostBounds(follow.hostN);
+  const el = bound[follow.pid];
+  if (!h || !el) { follow = null; return; }
+  const key = h.x + "," + h.y;
+  if (key !== follow.last) {
+    follow.last = key;
+    follow.changed = now;
+    setFrame(el, { x: h.x + follow.dx, y: h.y + follow.dy });
+  }
+  if (now - follow.changed > FOLLOW_IDLE_S) follow = null;
+}
+
+// MD25: every number is checked here too, so a fuzzed line answers an error, never a crash.
+function num(s, min, max) {
+  const n = Number(s);
+  if (s === undefined || s === "" || !Number.isFinite(n) || n < min || n > max) throw new Error("bad_number");
+  return n;
+}
+const int = (s, min, max) => {
+  const n = num(s, min, max);
+  if (!Number.isInteger(n)) throw new Error("bad_number");
+  return n;
+};
+const windowNumber = (s) => int(s, 1, 0xffffffff);
+function pidArg(s) {
+  const pid = int(s, 1, 0x7fffffff);
+  if (!allowed[pid]) throw new Error("pid_not_allowed");
+  return pid;
+}
+const coord = (s) => num(s, -MAX_COORD, MAX_COORD);
+const extent = (s) => num(s, 1, MAX_COORD);
+function boundOf(pid) {
+  const el = bound[pid];
+  if (!el) throw new Error("not_bound");
+  return el;
+}
+
+// MD17: this table is the whole surface; the grep test reads it.
+const COMMANDS = {
+  ping: () => ({ ok: true }),
+  allow: (a) => { allowed[int(a[0], 1, 0x7fffffff)] = true; return { ok: true }; },
+  drop: (a) => { const pid = pidArg(a[0]); delete allowed[pid]; delete bound[pid]; delete lastWindows[pid]; if (follow && follow.pid === pid) follow = null; return { ok: true }; },
+  trust: (a) => ({ trusted: a[0] === "prompt" ? $.AXIsProcessTrustedWithOptions($({ AXTrustedCheckOptionPrompt: true })) : $.AXIsProcessTrusted() }),
+  windows: (a) => windowsOf(pidArg(a[0])),
+  bind: (a) => {
+    const pid = pidArg(a[0]);
+    const el = (lastWindows[pid] || [])[int(a[1], 0, 1000)];
+    if (!el) return { err: "no_window" };
+    bound[pid] = el;
+    return { frame: frameOf(el) };
+  },
+  frame: (a) => ({ frame: frameOf(boundOf(pidArg(a[0]))) }),
+  set: (a) => setFrame(boundOf(pidArg(a[0])), { x: coord(a[1]), y: coord(a[2]), w: extent(a[3]), h: extent(a[4]) }),
+  order: (a) => orderOf(windowNumber(a[0]), windowNumber(a[1])),
+  hide: (a) => { const app = runningApp(pidArg(a[0])); return app.isNil() ? { err: "gone" } : { ok: app.hide }; },
+  unhide: (a) => { const app = runningApp(pidArg(a[0])); return app.isNil() ? { err: "gone" } : { ok: app.unhide }; },
+  hidden: (a) => { const app = runningApp(pidArg(a[0])); return app.isNil() ? { err: "gone" } : { hidden: app.hidden }; },
+  follow: (a) => {
+    const pid = pidArg(a[1]);
+    boundOf(pid);
+    const next = { hostN: windowNumber(a[0]), pid, dx: coord(a[2]), dy: coord(a[3]) };
+    follow = follow && follow.pid === pid && follow.hostN === next.hostN ? Object.assign(follow, next, { changed: $.CFAbsoluteTimeGetCurrent() }) : Object.assign(next, { last: "", changed: $.CFAbsoluteTimeGetCurrent() });
+    return { ok: true };
+  },
+  unfollow: () => { follow = null; return { ok: true }; },
+};
+
+function handle(line) {
+  const parts = line.trim().split(/\s+/);
+  const id = Number(parts[0]);
+  const command = Object.prototype.hasOwnProperty.call(COMMANDS, parts[1]) ? COMMANDS[parts[1]] : null;
+  let res;
+  try {
+    res = command ? command(parts.slice(2)) : { err: "unknown" };
+  } catch (e) {
+    res = { err: String(e.message || e) };
+  }
+  res.id = Number.isInteger(id) ? id : 0;
+  return JSON.stringify(res);
+}
+
+// Caveat: the pollfd is fd 0, events POLLIN, packed little-endian; a big-endian Mac does not exist.
+const POLL_STDIN = dataOf(new Uint8Array([0, 0, 0, 0, 1, 0, 0, 0]));
+
+function run() {
+  const stdin = $.NSFileHandle.fileHandleWithStandardInput;
+  const stdout = $.NSFileHandle.fileHandleWithStandardOutput;
+  let buf = "";
+  for (;;) {
+    if (follow && $.poll(POLL_STDIN.mutableBytes, 1, FOLLOW_TICK_MS) <= 0) {
+      followTick();
+      continue;
+    }
+    const d = stdin.availableData;
+    if (d.length === 0) return "";
+    buf += $.NSString.alloc.initWithDataEncoding(d, 4).js;
+    let k;
+    while ((k = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, k);
+      buf = buf.slice(k + 1);
+      stdout.writeData($(handle(line) + "\n").dataUsingEncoding(4));
+    }
+    if (follow) followTick();
+  }
+}
+
+run();
