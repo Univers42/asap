@@ -5,6 +5,7 @@
 
 const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -24,7 +25,7 @@ after(() => fs.rmSync(root, { recursive: true, force: true }));
 class FakeWindow {
   constructor(options) {
     this.options = options;
-    this.webContents = { mainFrame: { url: "file:///app/opens-as.html" } };
+    this.webContents = Object.assign(new EventEmitter(), { mainFrame: { url: "file:///app/opens-as.html" } });
     this.closed = [];
     this.destroyed = false;
     this.focused = 0;
@@ -53,15 +54,15 @@ function fakeIpc() {
   };
 }
 
-function world(name, { views = () => null } = {}) {
+function world(name, { views = () => null, mainWindow = () => null, lib = (module) => module } = {}) {
   const dir = fs.mkdtempSync(path.join(root, `${name}-`));
   const windows = [];
   const loads = [];
   const ipcMain = fakeIpc();
   const glue = createOpensAs({
     BrowserWindow: class extends FakeWindow { constructor(options) { super(options); windows.push(this); } },
-    ipcMain, file: path.join(dir, "files-edition", "opens-as.json"), userData: dir, scope: SCOPE, nativeDir: NATIVE, views,
-    load: (file) => { loads.push(file); return import(pathToFileURL(path.join(NATIVE, file)).href); },
+    ipcMain, file: path.join(dir, "files-edition", "opens-as.json"), userData: dir, scope: SCOPE, nativeDir: NATIVE, views, mainWindow,
+    load: async (file) => { loads.push(file); return lib(await import(pathToFileURL(path.join(NATIVE, file)).href)); },
   });
   const fromBox = () => ({ sender: windows.at(-1).webContents, senderFrame: windows.at(-1).webContents.mainFrame });
   const call = (channel, ...args) => ipcMain.handlers.get(channel)(fromBox(), ...args);
@@ -107,6 +108,9 @@ describe("main's own box (OR11, OR12, OR17)", () => {
     const box = await w.boxOpen();
     assert.deepEqual([box.options.webPreferences.sandbox, box.options.webPreferences.contextIsolation, box.options.webPreferences.nodeIntegration], [true, true, false]);
     assert.match(box.options.webPreferences.partition, /^[a-z-]+$/u, "an in-memory partition: the box keeps nothing on disk");
+    // OR38 (b): a session is never torn down, so main's boxes share the attached-databases box's one.
+    assert.match(fs.readFileSync(path.join(__dirname, "..", "desktop-mounts-window.js"), "utf8"), new RegExp(`partition: "${box.options.webPreferences.partition}"`, "u"));
+    assert.deepEqual([box.options.parent, box.options.modal], [undefined, undefined], "no app window to sit on: a window of its own");
     assert.equal(path.basename(box.file), "opens-as.html");
     assert.deepEqual(await w.call("opensAsBox:state"), { name: "Slack", current: { kind: "program" } });
     await assert.rejects(w.call("opensAsBox:answer", { address: "http://app.slack.com" }), /only an https address/);
@@ -146,12 +150,23 @@ describe("main's own box (OR11, OR12, OR17)", () => {
     assert.equal(fs.existsSync(path.join(w.dir, "files-edition", "opens-as.json")), false);
   });
 
+  it("sits on the app's window, which waits for the answer, and closes when its page dies", async () => {
+    const app = { isDestroyed: () => false };
+    const w = world("modal", { mainWindow: () => app });
+    const pending = w.glue.choose(SLACK, "Slack");
+    const box = await w.boxOpen();
+    assert.deepEqual([box.options.parent, box.options.modal], [app, true]);
+    // A modal box on macOS has no close button of its own: a dead page must not leave the app window disabled.
+    box.webContents.emit("render-process-gone");
+    assert.deepEqual([await pending, box.destroyed, w.ipcMain.handlers.size], [{ ok: false, reason: "cancelled" }, true, 0]);
+  });
+
   it("answers cancelled for a closed box and for a second ask, unknown_app for an id main never made", async () => {
     const w = world("cancel");
     const first = w.glue.choose(SLACK, "Slack");
     const box = await w.boxOpen();
-    assert.deepEqual(await w.glue.choose(SLACK, "Slack"), { ok: false, reason: "cancelled" });
-    assert.deepEqual([w.windows.length, box.focused], [1, 1], "one box at a time: the open one comes forward");
+    for (let ask = 0; ask < 5; ask += 1) assert.deepEqual(await w.glue.choose(SLACK, "Slack"), { ok: false, reason: "cancelled" });
+    assert.deepEqual([w.windows.length, box.focused], [1, 0], "one box at a time, and a page that asks again moves no window");
     box.close();
     assert.deepEqual(await first, { ok: false, reason: "cancelled" });
     for (const bad of ["../x", "program-0123456789ab", "", 7]) assert.deepEqual(await w.glue.choose(bad, "x"), { ok: false, reason: "unknown_app" });
@@ -205,6 +220,18 @@ describe("what a program stored at an address (AO31, AO39, OR15)", () => {
     assert.equal(box.destroyed, false, "the box shows why and stays open");
     await w.call("opensAsBox:answer", "cancel");
     assert.deepEqual(await pending, { ok: false, reason: "cancelled" });
+  });
+
+  it("walks a program's folder once for asks that arrive together (OR15)", async () => {
+    let walks = 0;
+    const w = world("coalesce", { lib: (module) => ({ ...module, storageBytes: async (dir) => { walks += 1; await new Promise(setImmediate); return module.storageBytes(dir); } }) });
+    await chooseThrough(w, SLACK, { address: "https://app.slack.com" });
+    fs.mkdirSync(w.folderOf(w.partitionOf()), { recursive: true });
+    fs.writeFileSync(path.join(w.folderOf(w.partitionOf()), "Cookies"), Buffer.alloc(7));
+    const answers = await Promise.all(Array.from({ length: 10 }, () => w.glue.storageOf(SLACK)));
+    assert.deepEqual([walks, answers], [1, Array.from({ length: 10 }, () => ({ ok: true, bytes: 7 }))]);
+    assert.deepEqual(await w.glue.storageOf(SLACK), { ok: true, bytes: 7 });
+    assert.equal(walks, 2, "a later ask walks again");
   });
 
   it("removes the folder itself when no app view runs, and forgets a program the owner removed", async () => {

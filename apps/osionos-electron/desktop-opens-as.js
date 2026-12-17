@@ -24,11 +24,12 @@ function fromBox(event, win) {
 
 /** file: main's opens-as JSON. views(): the app views once started, which close the program's open
  *  view as they empty or drop its partition; null before, when no session holds one and the folder
- *  is removed directly. */
-function createOpensAs({ BrowserWindow, ipcMain, file, userData, scope, nativeDir, views = () => null,
+ *  is removed directly. mainWindow(): the app's window the box sits on, null when there is none. */
+function createOpensAs({ BrowserWindow, ipcMain, file, userData, scope, nativeDir, views = () => null, mainWindow = () => null,
   load = (name) => import(pathToFileURL(path.join(nativeDir, name)).href) }) {
   let opened = null;
   let box = null;
+  const measuring = new Map();
   const store = () => (opened ??= load("opensAs.mjs").then((lib) => ({ lib, choices: lib.openOpensAs({ file }) })));
   const used = () => opened !== null || fs.existsSync(file);
   const dirOf = (partition) => partitionDir(userData, programPartition(scope, partition));
@@ -68,10 +69,15 @@ function createOpensAs({ BrowserWindow, ipcMain, file, userData, scope, nativeDi
   async function choose(programId, name) {
     const { lib, choices } = await store();
     if (!lib.programAppId(programId)) return UNKNOWN_APP;
-    if (box) { box.focus(); return CANCELLED; }
+    // A page that asks again while the box is open moves no window: only the owner's own action does.
+    if (box) return CANCELLED;
+    const parent = mainWindow();
+    const onParent = parent && !parent.isDestroyed() ? { parent, modal: true } : {};
+    // A session is never torn down (OR38(b)), so main's boxes share the attached-databases box's
+    // in-memory one rather than each leaving its own behind.
     const win = new BrowserWindow({
-      width: 480, height: 460, resizable: false, minimizable: false, maximizable: false, autoHideMenuBar: true, title: `Open ${name}`,
-      webPreferences: { partition: "opens-as-box", preload: path.join(__dirname, "opens-as-preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
+      width: 480, height: 460, resizable: false, minimizable: false, maximizable: false, autoHideMenuBar: true, title: `Open ${name}`, ...onParent,
+      webPreferences: { partition: "mounts-window", preload: path.join(__dirname, "opens-as-preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
     box = win;
     return new Promise((resolve) => {
@@ -99,6 +105,9 @@ function createOpensAs({ BrowserWindow, ipcMain, file, userData, scope, nativeDi
         return finish({ ok: true, opensAs: result.opensAs });
       }));
       win.on("closed", () => finish(CANCELLED));
+      // A modal box on macOS is a sheet with no close button: a dead page must not leave the app's
+      // window waiting on it.
+      win.webContents.on("render-process-gone", () => finish(CANCELLED));
       win.loadFile(path.join(__dirname, "opens-as.html"));
     });
   }
@@ -107,12 +116,18 @@ function createOpensAs({ BrowserWindow, ipcMain, file, userData, scope, nativeDi
   const find = async (appId) => (used() ? (await store()).choices.find(appId) : null);
   const partitions = async () => (used() ? (await store()).choices.partitions() : []);
 
-  /** OR15: the bytes the program stored at its chosen address on this device. */
-  async function storageOf(programId) {
-    if (!used()) return { ok: true, bytes: 0 };
+  async function measure(programId) {
     const { lib, choices } = await store();
     const chosen = choices.find(lib.programAppId(programId));
     return { ok: true, bytes: chosen?.programId === programId ? await lib.storageBytes(dirOf(chosen.partition)) : 0 };
+  }
+
+  /** OR15: the bytes the program stored at its chosen address on this device. Asks that arrive
+   *  while the folder is being walked share that one walk. */
+  async function storageOf(programId) {
+    if (!used()) return { ok: true, bytes: 0 };
+    if (!measuring.has(programId)) measuring.set(programId, measure(programId).finally(() => measuring.delete(programId)));
+    return measuring.get(programId);
   }
 
   /** AO39: the program left the shelf; its address and what it stored there go too. */
