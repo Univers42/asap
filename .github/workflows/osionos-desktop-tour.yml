@@ -154,6 +154,11 @@ jobs:
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
 
+      # The web page menu step (ADR 0129) picks its item with the OS's own keys; X11 needs xdotool.
+      - name: Key tool for the page menu (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends xdotool
+
       - name: Sign in and tour
         env:
           ASAP_LOCAL_STORE: files
@@ -163,7 +168,12 @@ jobs:
           set -euo pipefail
           mkdir -p "$SMOKE_OUT"
           launch=(npx --no-install electron . --remote-debugging-port=9222)
-          [ "$RUNNER_OS" = Linux ] && launch=(xvfb-run -a -s "-screen 0 1440x900x24" "${launch[@]}")
+          # Display :99 and the cookie file named, not -a's private ones, so the driver's xdotool
+          # (page menu step) is let into the same X server.
+          if [ "$RUNNER_OS" = Linux ]; then
+            export DISPLAY=:99 XAUTHORITY="$RUNNER_TEMP/xauth"
+            launch=(xvfb-run -n 99 -f "$XAUTHORITY" -s "-screen 0 1440x900x24" "${launch[@]}")
+          fi
           "${launch[@]}" >"$SMOKE_OUT/electron.log" 2>&1 &
           rc=0
           node test/smoke/files-smoke.mjs || rc=$?

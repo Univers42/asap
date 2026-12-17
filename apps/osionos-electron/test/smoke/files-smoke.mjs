@@ -14,6 +14,7 @@ import { cdp, pageTarget, pick, report, sleep } from "./smoke-cdp.mjs";
 import { checkTerminalView } from "./terminal-view-check.mjs";
 import { checkWebTab } from "./web-tab-check.mjs";
 import { checkWebTabPreview } from "./web-tab-preview-check.mjs";
+import { checkWebTabMenu } from "./web-tab-menu-check.mjs";
 import { page } from "./machines-page.mjs";
 import { frames } from "./machines-frames.mjs";
 import { boxes } from "./machines-boxes.mjs";
@@ -200,6 +201,7 @@ verdicts.push(`INFO terminal-focused-on-open — ${focused}`);
 // which must not see the web check's two loopback servers: checkWebTab stops them in its finally.
 verdicts.push(...(await checkWebTab(verdict, c)));
 verdicts.push(...(await checkWebTabPreview(verdict, c)));
+verdicts.push(...(await checkWebTabMenu(verdict, c)));
 
 // Every TCP listener in this container, except the debugging port this driver uses.
 const listeners = ["tcp", "tcp6"].flatMap((f) => { try { return readFileSync(`/proc/net/${f}`, "utf8").trim().split("\n").slice(1); } catch { return []; } })
