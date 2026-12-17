@@ -67,6 +67,11 @@ computer** shows the folders searched, the way a command is found on a PATH: add
 folder of your own and it joins the shelf; hide a program you never use. The list is kept on
 disk and read again only for a folder that changed, so the shelf is there at once. Windows Store
 apps are not listed yet.
+The switch at the top of Apps also shows every app as a card of a database, grouped by where
+it is (yours, your workspace's, this computer's, installed, public) or by the network it is on,
+with its address and whether it answers. A card opens its app the way its tile does. The cards
+cannot be edited, and the tiles stay the default: with a few hundred apps the cards take longer
+to show than the tiles.
 
 **Install with one command.** It finds the newest release, checks the download against
 `SHA256SUMS.txt` and installs it:

@@ -240,3 +240,38 @@ Not here:
 
 - Windows Store (UWP) apps. Listing them runs PowerShell (`Get-StartApps`), which AO112 forbids.
 - A program added to the path is not added to the OS's own menu: the path is ASAP's.
+
+## As built: S8, the apps as cards of a database (2026-12-17)
+
+Why: the owner asked (2026-12-16, relayed by another session) for the apps to be another view of the database system: clickable cards with properties such as the name, grouped and filtered the way any table of the kit is. Ruling apps-os S8, AO121 to AO132.
+
+What changed (osionos `085212273`, kit `ff2d76a9`):
+
+- A Tiles / Database switch in the Apps header (`appsDesktopLook.ts`, remembered on this device). Tiles stay the default (AO131).
+- The rows are computed on this device from the lists the desktop already holds: own apps, the workspace's, installed, public, and the programs of this computer. One row per app, with name, where, address, network, health and maker as title, select and text properties only. A row holds no address to open (`appsDatabaseModel.ts`).
+- The database is read-only, locked and owned by the host. It has two gallery views, by shelf and by network, and no table: the kit's table still offers editors on a database that takes no write. It has no automation, button, link, file or picture to load (AO121, AO124, AO125). The kit gets exactly two host adapters: records are read-only, and no foreign URL may load (AO122). It is mounted by the Apps desktop only and is no page block's or picker's source (AO126).
+- A card opens through the opener its tile uses (`openApp.ts`), which looks the app up by id at the click (AO127, AO128). Middle-click and Ctrl/Cmd-click open in the background. A program's tile and its card start it by the id the desktop listed. Program rows came in once S7 was on develop (AO130 lifted).
+- Health is read from the device's own store and never asked for (AO129). Any number of changes between two frames costs one reload (`readOnlyLiveAdapter.ts`, AO131). The adapter is shared, for the next read-only database.
+- Kit fixes found on the way, for every database: a card of a database that takes no write offers no editor (before, the editor opened and dropped what was typed). A locked view's groups fold again, for the reader and the visit only, saved nowhere. A count shown on a group header or on Filter, Sort or Automations is in its accessible name (axe label-content-name-mismatch, WCAG 2.5.3 level A).
+
+Measured (osionos `085212273`, Chromium, functional project, dev build):
+
+- A forged `nds:dbmeta:osionos-apps` entry (unlocked, writable, with a webhook automation and a `cardClick`), a planted `cardClick` and a stored view id: the database stays locked and read-only, a card click opens the app's own address once, and 0 requests go to any app's host. A page block naming the database shows none of the apps.
+- Opening the look: 0 apps opened, 0 health checks, 0 requests to any app's host, 0 `img`, `iframe` or `a[href]` in the cards. One click: 1 open and 1 health check. A health change or a fold opens nothing.
+- axe WCAG 2.2 AA on the surface: 0 violations. Text on the switch and the cards is at least 4.5:1 after a live switch to every shipped theme (at least 18 texts measured per theme; the caveat is `tests/e2e/support/themeContrast.mjs`).
+- Time from a click or a health change to the painted frame, median / worst of 8 (this method reads no lower than 33 ms, one frame at the harness's frame rate):
+
+| apps | show the database look | show the tiles | health redraw |
+|---|---|---|---|
+| 10 | 33 / 33 ms | 33 / 33 | 33 / 33 |
+| 50 | 33 / 43 | 33 / 40 | 33 / 42 |
+| 200 | 86 / 147 | 32 / 55 | 33 / 35 |
+
+A first, coarser probe of the same build at 2 000 apps: 2.3 s to show the look and 1.0 s to redraw on a health change.
+
+Gives up:
+
+- The database look is over 20 ms to show at a few hundred apps: the kit's grouped gallery draws every card. It is not the default until a windowed gallery measures 20 ms or less at 200 apps on the release build, Linux and the Mac (AO131).
+- No saved view edits (sort, filter, a new view) and no table view. Each needs the view sanitizer and the kit flag the ruling names.
+- These numbers come from the dev build. The production harness does not take the bridge stubs, so the release-build numbers AO131 asks for are not measured yet.
+
