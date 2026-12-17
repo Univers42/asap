@@ -161,6 +161,12 @@ export function createSystemApps({ file, cacheFile, iconDir, platform, env, home
       const app = await byId(id);
       return app?.kind === "desktop" ? app.wmClass ?? null : null;
     },
+    /** Main only, never sent to the page: a macOS bundle's folder, which the docking backend
+     *  needs to tell the launched process from others (S10 QC5); null for any other kind. */
+    async bundlePath(id) {
+      const app = await byId(id);
+      return app?.kind === "bundle" && !app.missing ? app.path : null;
+    },
     async icon(id) {
       const app = await byId(id);
       return app ? iconFor(app, { iconDir, platform, env, home, platformIcon, shares }) : null;

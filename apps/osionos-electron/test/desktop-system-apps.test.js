@@ -184,6 +184,8 @@ describe("macOS and Windows listing folders", () => {
     const probe = (await apps.list()).apps.find((a) => a.name === "Asap Probe");
     await apps.launch(probe.id);
     assert.deepEqual(ran[0], ["/usr/bin/open", ["-a", path.join(dir, "Asap Probe.app")]]);
+    assert.equal(await apps.bundlePath(probe.id), path.join(dir, "Asap Probe.app"), "the docking backend's process match (S10 QC5)");
+    assert.equal(await apps.bundlePath("d0000000000000000"), null);
   });
 
   it("Windows: Start Menu shortcuts, uninstallers left out, opened by Explorer", async () => {

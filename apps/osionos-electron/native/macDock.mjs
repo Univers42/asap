@@ -105,7 +105,7 @@ export function createMacDock(deps) {
   async function dock(tabId, appId) {
     const refusal = await deps.refusal();
     if (refusal) return launchOutside(appId, refusal);
-    const bundle = deps.bundlePath(appId);
+    const bundle = await deps.bundlePath(appId);
     if (!bundle) return launchOutside(appId, "opened_outside");
     const started = await records.launch(appId, bundle, () => deps.launch(appId));
     if (!started.ok) return { ok: false, reason: "launch_failed" };
