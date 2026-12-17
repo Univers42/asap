@@ -99,6 +99,12 @@ function launch(dir, fakeUi) {
   if (process.env.SMOKE_NO_SANDBOX === "1") flags.push("--no-sandbox");
   const env = { ...process.env, HOME: join(dir, "home"), XDG_CONFIG_HOME: join(dir, "config"), ASAP_DOCUMENTS_DIR: join(dir, "documents"), ASAP_LOCAL_STORE: "files" };
   delete env.DBUS_SESSION_BUS_ADDRESS;
+  // macOS finds Library through Foundation, which ignores HOME: without this the copy shares the
+  // owner's profile and single-instance lock. The mock keychain keeps the login keychain closed.
+  if (platform() === "darwin") {
+    env.CFFIXED_USER_HOME = env.HOME;
+    flags.push("--use-mock-keychain", `--user-data-dir=${join(dir, "data")}`);
+  }
   for (const made of [env.HOME, env.XDG_CONFIG_HOME, env.ASAP_DOCUMENTS_DIR]) mkdirSync(made, { recursive: true });
   const args = packaged ? flags : [".", ...flags];
   const [command, argv] = platform() === "linux" ? ["xvfb-run", ["-a", "-s", "-screen 0 1440x900x24", electron, ...args]] : [electron, args];
