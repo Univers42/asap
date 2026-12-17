@@ -6,6 +6,7 @@ const { applyProxyBypass } = require("./desktop-proxy");
 const { PREVIEW_SCHEME, FONT_SCHEME, sameToken, fontUrlOf, previewUrlOf } = require("./desktop-browser-preview");
 const { noteMainFrameRequest, isRetryable } = require("./desktop-browser-retry");
 const { safeFileName } = require("./desktop-page-actions");
+const { installPermissionDefault } = require("./desktop-permissions");
 
 const PARTITION = "persist:osionos-browser";
 const NETWORK_SCHEMES = new Set(["http:", "https:", "ws:", "wss:"]);
@@ -118,9 +119,7 @@ const askedUrlOf = (item) => {
 };
 
 function refuseEverything(ses, onReport, saves = null) {
-  ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  ses.setPermissionCheckHandler(() => false);
-  ses.setDevicePermissionHandler(() => false);
+  installPermissionDefault(ses);
   ses.setSpellCheckerEnabled(false);
   ses.on("will-download", (event, item, contents) => {
     if (saves && saves.take(contents, askedUrlOf(item))) {

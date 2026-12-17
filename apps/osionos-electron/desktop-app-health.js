@@ -6,6 +6,7 @@
 
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { installPermissionDefault } = require("./desktop-permissions");
 
 // No "persist:" prefix: both sessions live in memory and keep no cookie or storage. An address
 // that resolves anywhere but the public internet goes out on the direct one, which never asks a
@@ -43,9 +44,7 @@ const withoutCookies = (headers) => Object.fromEntries(Object.entries(headers ||
 function harden(ses, certificates) {
   const asked = new Map();
   const answers = new Map();
-  ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  ses.setPermissionCheckHandler(() => false);
-  ses.setDevicePermissionHandler(() => false);
+  installPermissionDefault(ses);
   ses.on("will-download", (event) => event.preventDefault());
   // Fail closed: anything that is not a URL being asked right now is cancelled.
   ses.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !asked.has(details.url) }));

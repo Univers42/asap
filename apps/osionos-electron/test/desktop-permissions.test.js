@@ -161,6 +161,11 @@ test("main.js guards every session before ready, with the app origin and the cho
   assert.match(main.slice(guard, main.indexOf("\n", guard)), /\{ app, session \}, \["app:\/\/osionos", PROFILE\.origin\]/);
 });
 
+test("the permission handlers are set in one place only", () => {
+  const setters = sources().filter(([, text]) => /setPermission(Request|Check)Handler|setDevicePermissionHandler|setDisplayMediaRequestHandler/.test(text)).map(([f]) => f);
+  assert.deepEqual(setters, ["desktop-permissions.js"]);
+});
+
 test("every named partition in the sources is one the guard test covers", () => {
   const covered = new Set(CONSTRUCTION_SITES.map(([, name]) => name));
   const named = new Set();
