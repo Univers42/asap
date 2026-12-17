@@ -48,6 +48,9 @@ function runRig(t, wm, cases) {
     timeout: 300_000,
   });
   const read = (name) => fs.readFileSync(path.join(results, wm, `${name}.txt`), "utf8");
+  // PP16: a green record counts only for the commit it names.
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: __dirname, encoding: "utf8" }).stdout.trim();
+  assert.match(read("wm"), new RegExp(`^commit=${head} dirty=[01]$`, "m"), "wm.txt names the measured commit");
   return { run, read };
 }
 

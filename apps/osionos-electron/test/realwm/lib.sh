@@ -116,6 +116,8 @@ record_wm() {
     echo "focus_policy=$policy"
     echo "compositor=off display=$DISPLAY screen=$(xdpyinfo 2>/dev/null | awk '/dimensions:/ {print $2}')"
     echo "electron=$(cd "$APP_DIR" && node -p 'require("electron/package.json").version') date=$(date -u +%FT%TZ)"
+    # PP16: a green record counts only for the commit it names; dirty=1 means it names none.
+    echo "commit=$(git -C "$APP_DIR" rev-parse HEAD) dirty=$(git -C "$APP_DIR" status --porcelain --untracked-files=no -- . | grep -q . && echo 1 || echo 0)"
   } >"$OUT_DIR/wm.txt"
 }
 
