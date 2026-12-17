@@ -223,3 +223,79 @@ describe("the channel (AO109, AO117)", POSIX_ONLY, () => {
     assert.equal(dialogs.length, 1, "the page's argument is ignored: main asks its own dialog");
   });
 });
+
+// A stand-in for desktop-opens-as.js: main's box is its own suite (desktop-opens-as.test.js).
+function fakeOpensAs() {
+  const calls = [];
+  const chosen = new Map();
+  const web = { kind: "web", origin: "https://example.com", appId: "program-0123456789ab" };
+  return {
+    calls,
+    choose: async (...args) => { calls.push(["choose", ...args]); chosen.set(args[0], web); return { ok: true, opensAs: web }; },
+    decorate: async (view) => ({ ...view, apps: view.apps.map((app) => (chosen.has(app.id) ? { ...app, opensAs: chosen.get(app.id) } : app)) }),
+    storageOf: async (...args) => { calls.push(["storageOf", ...args]); return { ok: true, bytes: 42 }; },
+    forget: async (...args) => { calls.push(["forget", ...args]); },
+  };
+}
+
+async function channelWith(name, { opensAs, picked = null }) {
+  const at = linuxHome(name);
+  put(path.join(at.sys, "a.desktop"), entry("Alpha"));
+  const handlers = {};
+  const sent = [];
+  const gate = { allow: false };
+  const win = { isDestroyed: () => false, webContents: { send: (channel, message) => sent.push([channel, message]) } };
+  await startSystemApps({
+    ipcMain: { handle: (channel, fn) => { handlers[channel] = fn; } }, allowed: () => gate.allow, window: () => win,
+    dialog: { showOpenDialog: async () => (picked ? { canceled: false, filePaths: [picked] } : { canceled: true, filePaths: [] }) },
+    app: {}, nativeImage: {}, nativeDir: NATIVE, stateDir: path.join(at.home, "state"),
+    platform: "linux", env: at.env, home: at.home, opensAs,
+  });
+  return { at, handlers, sent, gate };
+}
+
+describe("where a program opens (ruling apps-one-runtime OR11, OR15, OR17)", POSIX_ONLY, () => {
+  it("asks main's box with the listed name, never takes an address from the page, and lists the choice after", async () => {
+    const opensAs = fakeOpensAs();
+    const { handlers, sent, gate } = await channelWith("opens1", { opensAs });
+    assert.deepEqual(await handlers["systemApps:chooseOpensAs"]({}, "d0123456789abcdef"), { ok: false, reason: "off" });
+    assert.deepEqual(await handlers["systemApps:storageOf"]({}, "d0123456789abcdef"), { ok: false, reason: "off" });
+    gate.allow = true;
+    const { id } = (await handlers["systemApps:list"]({})).apps[0];
+    for (const bad of ["https://example.com", { id }, `${id}0`, null]) {
+      assert.deepEqual(await handlers["systemApps:chooseOpensAs"]({}, bad), { ok: false, reason: "off" });
+      assert.deepEqual(await handlers["systemApps:storageOf"]({}, bad), { ok: false, reason: "off" });
+    }
+    assert.deepEqual(await handlers["systemApps:chooseOpensAs"]({}, "d0123456789abcdef"), { ok: false, reason: "unknown_app" });
+    assert.deepEqual(opensAs.calls, [], "nothing reaches the box for a refused or unknown id");
+    const answer = await handlers["systemApps:chooseOpensAs"]({}, id, "https://evil.example", { origin: "https://evil.example" });
+    assert.deepEqual(answer, { ok: true, opensAs: { kind: "web", origin: "https://example.com", appId: "program-0123456789ab" } });
+    assert.deepEqual(opensAs.calls, [["choose", id, "Alpha"]], "the page's extra arguments never reach main's box");
+    const [channel, listed] = sent.at(-1);
+    assert.equal(channel, "systemApps:changed");
+    assert.equal(listed.apps[0].opensAs.origin, "https://example.com");
+    assert.equal((await handlers["systemApps:list"]({})).apps[0].opensAs.kind, "web");
+    assert.deepEqual(await handlers["systemApps:storageOf"]({}, id), { ok: true, bytes: 42 });
+  });
+
+  it("forgets where a program opened once the owner takes it off the shelf, and nothing for a refused removal", async () => {
+    const opensAs = fakeOpensAs();
+    const program = put(path.join(root, "opens2-bin", "tool"), "#!/bin/sh\n");
+    const { handlers, gate } = await channelWith("opens2", { opensAs, picked: program });
+    gate.allow = true;
+    assert.deepEqual(await handlers["systemApps:add-program"]({}), { ok: true });
+    const added = (await handlers["systemApps:list"]({})).apps.find((app) => app.name === "tool");
+    assert.deepEqual(await handlers["systemApps:remove"]({}, "/etc/passwd"), { ok: false, reason: "unknown" });
+    assert.deepEqual(opensAs.calls, []);
+    assert.deepEqual(await handlers["systemApps:remove"]({}, added.id), { ok: true });
+    assert.deepEqual(opensAs.calls, [["forget", added.id]]);
+  });
+
+  it("answers off for both channels where no app view can show a program inside", async () => {
+    const { handlers, gate } = await channelWith("opens3", { opensAs: null });
+    gate.allow = true;
+    const { id } = (await handlers["systemApps:list"]({})).apps[0];
+    assert.deepEqual(await handlers["systemApps:chooseOpensAs"]({}, id), { ok: false, reason: "off" });
+    assert.deepEqual(await handlers["systemApps:storageOf"]({}, id), { ok: false, reason: "off" });
+  });
+});

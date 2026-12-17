@@ -70,6 +70,9 @@ const systemAppsApi = () => ({
   addProgram: () => ipcRenderer.invoke("systemApps:add-program"),
   addFolder: () => ipcRenderer.invoke("systemApps:add-folder"),
   remove: (entry) => ipcRenderer.invoke("systemApps:remove", entry),
+  // Main's own box asks for the address (ruling apps-one-runtime OR11, OR17): the page sends only the id.
+  chooseOpensAs: (id) => ipcRenderer.invoke("systemApps:chooseOpensAs", id),
+  storageOf: (id) => ipcRenderer.invoke("systemApps:storageOf", id),
   onChange: relayTo("systemApps:changed"),
 });
 

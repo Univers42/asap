@@ -91,6 +91,8 @@ describe("before the owner asks (the owner's 2026-12-17 condition)", () => {
     const view = { apps: [{ id: SLACK, name: "Slack" }] };
     assert.equal(await w.glue.decorate(view), view);
     assert.equal(await w.glue.find("program-0123456789ab"), null);
+    // The app views' start sweep asks this at every launch.
+    assert.deepEqual(await w.glue.partitions(), []);
     assert.deepEqual(await w.glue.storageOf(SLACK), { ok: true, bytes: 0 });
     await w.glue.forget(SLACK);
     assert.deepEqual([w.loads, w.windows.length, w.ipcMain.handlers.size], [[], 0, 0]);
