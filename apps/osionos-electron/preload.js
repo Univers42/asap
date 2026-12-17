@@ -106,6 +106,9 @@ const programsApi = () => ({
 
 const browserApi = () => ({
   open: (tabId, text) => ipcRenderer.invoke("browser:open", tabId, text),
+  // A link or a search the page menu offered (WM1): main opens only what it granted itself.
+  openLink: (tabId, fromTabId, url) => ipcRenderer.invoke("browser:open-link", tabId, fromTabId, url),
+  onMenuOpen: relayTo("browser:menu-open"),
   search: (tabId, template, query) => ipcRenderer.invoke("browser:search", tabId, template, query),
   openPreview: (tabId, url, options) => ipcRenderer.invoke("browser:preview", tabId, url, { live: options?.live === true }),
   refreshPreview: (tabId) => ipcRenderer.invoke("browser:preview-refresh", tabId),

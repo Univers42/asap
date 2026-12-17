@@ -13,7 +13,9 @@ const { viewBounds } = require("./desktop-view-bounds");
 const { createPreviewRegistry } = require("./desktop-browser-preview");
 const { previewServers } = require("./desktop-browser-preview-serve");
 const { createPreviewLive } = require("./desktop-preview-live");
-const { createPreviewMenu } = require("./desktop-preview-menu");
+const { createPageMenu } = require("./desktop-page-menu");
+const { appHooksOnce } = require("./desktop-browser-app-hooks");
+const { createOneShotGrants } = require("./desktop-one-shot");
 
 // Caveat (WM2): each live view is a renderer process; 3 is the ceiling WM5's 250 MB per simple
 // page allows, not a measure of a heavy page. A fourth closes the least recently shown, which
@@ -83,31 +85,19 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   const live = createPreviewLive({ previews, contentsOf: liveContents, timers, now, watch });
   const reloadTab = (tab) => { if (live.reload(tab)) return; if (tab.asked && tab.problem?.retryable) load(tab, tab.asked); else liveContents(tab)?.reload(); };
   const electronUi = ui || { get Menu() { return require("electron").Menu; }, get clipboard() { return require("electron").clipboard; }, get dialog() { return require("electron").dialog; } };
-  const menu = createPreviewMenu({ previews, ui: electronUi, toPage, reload: reloadTab, win });
+  // The page menu's one-shot grants (WM1, WM6): a link it offered to open, a save it started.
+  const links = createOneShotGrants({ now });
+  const saves = createOneShotGrants({ now });
+  const menu = createPageMenu({ previews, ui: electronUi, toPage, reload: reloadTab, win, isWebLane: (tab) => tab.lane === webLane, isOwnNetwork: network.isOwnNetwork, saves, links, shell });
 
-  // BM4: with no handler Electron hands a site the first client certificate the owner holds. The
-  // web tab answers with none; every other window's prompt stays the app's. Once per main: a
-  // failed partition retries, and a second listener would answer twice.
-  let certificatesRefused = false;
-  const refuseClientCertificates = () => {
-    if (certificatesRefused) return;
-    certificatesRefused = true;
-    const electronApp = app || require("electron").app;
-    electronApp.on("select-client-certificate", (event, contents, _url, _list, callback) => {
-      if (!ownsContents(contents)) return;
-      event.preventDefault();
-      callback();
-    });
-    // LP9. Caveat: a crash or a kill skips before-quit; the tokens die with the process, but what a
-    // preview left in its origin's storage stays on disk until the partition is next cleared.
-    electronApp.on("before-quit", previews.killAll);
-  };
+  const refuseClientCertificates = appHooksOnce({ app, ownsContents: (contents) => ownsContents(contents), killPreviews: () => previews.killAll() });
 
   const ensurePartition = () => {
     partition = partition || openPartition({
       session,
       network,
       onReport,
+      saves,
       preview: {
         ...previewServers({ entryOf: previews.entryOf }),
         boundHere: (contents, url) => { const tab = tabOf(contents); return Boolean(tab) && previews.isBoundTo(url, tab.id); },
@@ -179,7 +169,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
   }
 
   // open and search share everything past their own check: one partition, one view, one load.
-  async function openUrl(tabId, url, isPreview = false, lane = webLane) {
+  async function openUrl(tabId, url, isPreview = false, lane = webLane, admit = true) {
     let ses;
     try {
       ses = await lane.session();
@@ -197,9 +187,16 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     if (!tab.view) build(tab, w, ses);
     // Only the owner's own open or search reaches here, so only their names gain the LAN; a page's
     // window.open and a redirect go through load alone and never do. A preview names no host (LP8).
-    if (!isPreview) await lane.admit(url, tab);
+    if (!isPreview && admit) await lane.admit(url, tab);
     // Another lane may have taken the tab during the wait: its view is not this lane's to load.
     return tab.lane === lane && load(tab, url, isPreview ? previews : null) ? { ok: true, url } : OFF;
+  }
+
+  // WM1, WM3: a link the page menu offered opens in a new web tab as the page's own window.open
+  // would: only with the grant main made for it, and its host never joins the owner's network.
+  async function openLink(tabId, fromTabId, url) {
+    if (!isTabId(tabId) || !links.take(fromTabId, url)) return OFF;
+    return openUrl(tabId, url, false, webLane, false);
   }
 
   async function open(tabId, text) {
@@ -294,7 +291,7 @@ function createBrowserTabs({ mainWindow, session, shell, View = null, now = Date
     report: (tab, patch = {}) => { if (tabs.get(tab.id) === tab) report(tab, patch); }, adopt, onReport,
   };
 
-  return { open, search, openPreview, refreshPreview, mintPreview: previews.mint, reservePreview: previews.reserve, mintPreviewSource: previews.mintSource, machineSaved: live.saved, place, act, close, ownsContents, lanes };
+  return { open, openLink, search, openPreview, refreshPreview, mintPreview: previews.mint, reservePreview: previews.reserve, mintPreviewSource: previews.mintSource, machineSaved: live.saved, place, act, close, ownsContents, lanes };
 }
 
 module.exports = { createBrowserTabs, OFF, MAX_LIVE, IDLE_MS, WEB_IDLE_MS };

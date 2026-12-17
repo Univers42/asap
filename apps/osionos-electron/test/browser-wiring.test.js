@@ -101,7 +101,7 @@ describe("web tab wiring", () => {
 
   it("contract: open, search and openPreview invoke, place/act/close send, on the browser channels", async () => {
     const { api, calls } = runPreload({ argv: ["--osionos-web-tab"], origin: "app://osionos" });
-    assert.deepEqual(Object.keys(api.browser).sort(), ["act", "close", "onChord", "onPreviewFile", "onState", "open", "openPreview", "place", "refreshPreview", "search"]);
+    assert.deepEqual(Object.keys(api.browser).sort(), ["act", "close", "onChord", "onMenuOpen", "onPreviewFile", "onState", "open", "openLink", "openPreview", "place", "refreshPreview", "search"]);
     await api.browser.open("t1", "example.com");
     await api.browser.search("t1", "https://s.example/?q={query}", "x");
     await api.browser.openPreview("t1", "asap-preview://pabc/x.html");

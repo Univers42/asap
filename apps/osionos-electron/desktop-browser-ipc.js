@@ -13,6 +13,7 @@ function webTabFor(edition, { remote, noSandbox }) {
 /** The contract of 2026-12-14; allowed(event) is the C12 check (main window top frame, app page). */
 function registerBrowserIpc(ipcMain, tabs, allowed) {
   ipcMain.handle("browser:open", async (event, tabId, text) => (allowed(event) ? tabs.open(tabId, text) : OFF));
+  ipcMain.handle("browser:open-link", async (event, tabId, fromTabId, url) => (allowed(event) ? tabs.openLink(tabId, fromTabId, url) : OFF));
   ipcMain.handle("browser:search", async (event, tabId, template, query) => (allowed(event) ? tabs.search(tabId, template, query) : OFF));
   ipcMain.handle("browser:preview", async (event, tabId, url, options) => (allowed(event) ? tabs.openPreview(tabId, url, { live: options?.live === true }) : OFF));
   ipcMain.handle("browser:preview-refresh", async (event, tabId) => allowed(event) && tabs.refreshPreview(tabId));

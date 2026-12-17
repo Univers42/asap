@@ -99,15 +99,15 @@ describe("the live preview and the page menu in the web tabs", () => {
     assert.equal(files.watched[0].watcher.closed, true);
   });
 
-  it("builds the page menu for the preview tab and none for a web page (HL11, HL12)", async () => {
+  it("builds the page menu with the file items on the preview tab and without them on a web page (HL11, HL12)", async () => {
     const { w, wc, menu } = await opened();
     wc.emit("context-menu", {}, { linkURL: "file:///etc/passwd" });
     for (let i = 0; i < 100 && menu.built.length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
-    assert.deepEqual(menu.built[0].map((item) => item.label).filter(Boolean), ["Copy Link Address", "Reload", "Show Source", "Reveal in Explorer"]);
+    assert.deepEqual(menu.built[0].map((item) => item.label).filter(Boolean), ["Copy Link Address", "Back", "Forward", "Reload", "Show Source", "Reveal in Explorer", "Inspect"]);
     await w.tabs.open("t2", "https://example.com/");
     w.made[1].webContents.emit("context-menu", {}, {});
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(menu.built.length, 1);
+    for (let i = 0; i < 100 && menu.built.length === 1; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.deepEqual(menu.built[1].map((item) => item.label).filter(Boolean), ["Back", "Forward", "Reload", "Save Page As…", "Select All", "Inspect"]);
   });
 });
 

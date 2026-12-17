@@ -169,7 +169,7 @@ describe("the desktop tree opens no path (WB6)", () => {
   // which opens only https *.composio.dev links (isComposioLink). The fifth is Open in Browser (ADR 0117
   // HL14): the file URL of a realpath hostFsActions checked as an HTML page in a local root. The sixth is a
   // live server's own http://127.0.0.1 address (ADR 0122), refused unless it has that exact shape.
-  it("has no shell.openPath, and openExternal only at the two link handlers every contents shares, Composio's sign-in, the web tab's one and Open in Browser", () => {
+  it("has no shell.openPath, and openExternal only at the two link handlers every contents shares, Composio's sign-in, the web tab's one, the page menu's one and Open in Browser", () => {
     const hits = [];
     for (const file of sources(root)) {
       fs.readFileSync(file, "utf8").split("\n").forEach((line, index) => {
@@ -197,6 +197,12 @@ describe("the desktop tree opens no path (WB6)", () => {
       "openInBrowser: (real) => shell.openExternal(pathToFileURL(real).href),",
       "openServed: (url) => (SERVED_URL.test(url) ? shell.openExternal(url) : Promise.reject(new Error(\"not a live server address\"))),",
     ]);
-    assert.deepEqual(hits.filter((hit) => !external.includes(hit) && !links.includes(hit) && !webTab.includes(hit) && !page.includes(hit)), []);
+    // The page menu's "Open Link in System Browser": public http(s) only, throttled (devil WM5).
+    const menu = hits.filter((hit) => hit.startsWith("openExternal desktop-page-actions.js:"));
+    const menuLines = fs.readFileSync(path.join(root, "desktop-page-actions.js"), "utf8").split("\n");
+    assert.deepEqual(menu.map((hit) => menuLines[Number(hit.split(":").at(-1)) - 1].trim()), [
+      "\"open-external\": (url) => { if (can().external(url) && throttle.allow()) shell.openExternal(url); },",
+    ]);
+    assert.deepEqual(hits.filter((hit) => !external.includes(hit) && !links.includes(hit) && !webTab.includes(hit) && !page.includes(hit) && !menu.includes(hit)), []);
   });
 });

@@ -5,6 +5,7 @@
 const { applyProxyBypass } = require("./desktop-proxy");
 const { PREVIEW_SCHEME, FONT_SCHEME, sameToken, fontUrlOf, previewUrlOf } = require("./desktop-browser-preview");
 const { noteMainFrameRequest, isRetryable } = require("./desktop-browser-retry");
+const { safeFileName } = require("./desktop-page-actions");
 
 const PARTITION = "persist:osionos-browser";
 const NETWORK_SCHEMES = new Set(["http:", "https:", "ws:", "wss:"]);
@@ -105,12 +106,27 @@ function previewAnswer(details, preview) {
   return details.resourceType === "font" ? { redirectURL: fontUrlOf(url) } : { cancel: false };
 }
 
-function refuseEverything(ses, onReport) {
+// BD15 as amended by the page menu's ruling (WM6): the one download admitted is a save the owner
+// chose in the menu, matched on the webContents and the URL main asked for (the first of the
+// chain, so a redirect still matches), once; Electron then asks the owner where it goes.
+const askedUrlOf = (item) => {
+  try {
+    return item.getURLChain()[0];
+  } catch {
+    return null;
+  }
+};
+
+function refuseEverything(ses, onReport, saves = null) {
   ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   ses.setPermissionCheckHandler(() => false);
   ses.setDevicePermissionHandler(() => false);
   ses.setSpellCheckerEnabled(false);
-  ses.on("will-download", (event, _item, contents) => {
+  ses.on("will-download", (event, item, contents) => {
+    if (saves && saves.take(contents, askedUrlOf(item))) {
+      item.setSaveDialogOptions({ defaultPath: safeFileName(item.getFilename(), "download") });
+      return;
+    }
     event.preventDefault();
     onReport(contents, { problem: { kind: "blocked", detail: "download" } });
   });
@@ -120,9 +136,9 @@ function refuseEverything(ses, onReport) {
  *  `name` and `filters` are an app's (ruling apps-os AO32): its own partition, and its own
  *  { cancels(details): Promise<boolean>, withholds(details): boolean } in place of the web tab's
  *  own-network pair. Everything else is the same hardening, and an app gets no preview. */
-async function openPartition({ session, network, onReport, preview = null, name = PARTITION, filters = null }) {
+async function openPartition({ session, network, onReport, preview = null, name = PARTITION, filters = null, saves = null }) {
   const ses = session.fromPartition(name);
-  refuseEverything(ses, onReport);
+  refuseEverything(ses, onReport, saves);
   // LP7: the scheme answers in this partition alone; a retry after a failed proxy step reuses it.
   if (preview && !ses.protocol.isProtocolHandled(PREVIEW_SCHEME)) ses.protocol.handle(PREVIEW_SCHEME, preview.serve);
   if (preview && !ses.protocol.isProtocolHandled(FONT_SCHEME)) ses.protocol.handle(FONT_SCHEME, preview.serveFont);
