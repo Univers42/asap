@@ -15,12 +15,15 @@ const { session, tempDir, rig } = require("./support/program-views-rig");
 const OFF = { available: false, reason: "off" };
 const choose = (optInFile, on) => fs.writeFileSync(optInFile, JSON.stringify({ on }));
 
-function optInRig(t, { answer = true, ...more } = {}) {
+// The rig builds an admitted gate by default; `admitted: false` is a release that has not admitted it.
+function optInRig(t, { answer = true, admitted = true, ...more } = {}) {
   const dir = tempDir(t);
+  const configFile = path.join(dir, "desktop-config.json");
+  if (admitted) fs.writeFileSync(configFile, JSON.stringify({ programPanesAdmitted: true }));
   const boxes = [];
   const confirmOptIn = async () => { boxes.push("box"); return typeof answer === "function" ? answer() : answer; };
   const optInFile = path.join(dir, "files-edition", "program-panes.json");
-  return { ...rig({ env: session, optInFile, confirmOptIn, configFile: path.join(dir, "desktop-config.json"), ...more }), boxes, optInFile, dir };
+  return { ...rig({ env: session, optInFile, confirmOptIn, configFile, ...more }), boxes, optInFile, dir };
 }
 
 describe("the owner's choice (PP16)", () => {
@@ -33,11 +36,11 @@ describe("the owner's choice (PP16)", () => {
 
   it("PP16 the owner's file beats the shipped config, and the environment beats both", async (t) => {
     const { views, optInFile, options } = optInRig(t);
-    fs.writeFileSync(options.configFile, JSON.stringify({ programPanes: true }));
+    fs.writeFileSync(options.configFile, JSON.stringify({ programPanesAdmitted: true, programPanes: true }));
     fs.mkdirSync(path.dirname(optInFile));
     choose(optInFile, false);
     assert.deepEqual(await views.available(), OFF);
-    fs.writeFileSync(options.configFile, JSON.stringify({ programPanes: false }));
+    fs.writeFileSync(options.configFile, JSON.stringify({ programPanesAdmitted: true, programPanes: false }));
     choose(optInFile, true);
     assert.deepEqual(await views.available(), { available: true });
     const forcedOff = optInRig(t, { env: { ...session, ASAP_PROGRAM_PANES: "0" } });
@@ -100,6 +103,22 @@ describe("the owner's choice (PP16)", () => {
     assert.deepEqual(await views.available(), OFF);
   });
 
+  it("PP16 a release that has not admitted the gate shows no box and ignores the owner's file", async (t) => {
+    const { views, boxes, optInFile, calls, loads } = optInRig(t, { admitted: false });
+    assert.deepEqual(await views.chooseOptIn(), { ok: false, reason: "not_admitted" });
+    assert.deepEqual([boxes, fs.existsSync(optInFile)], [[], false]);
+    fs.mkdirSync(path.dirname(optInFile));
+    choose(optInFile, true);
+    assert.deepEqual(await views.available(), OFF, "an opt-in file from an admitted build turns nothing on");
+    assert.deepEqual([calls, loads], [[], []]);
+  });
+
+  it("PP16 the developer's variable admits the box without a shipped flag", async (t) => {
+    const { views, boxes } = optInRig(t, { admitted: false, env: { ...session, ASAP_PROGRAM_PANES: "0" } });
+    assert.deepEqual(await views.chooseOptIn(), { ok: true, on: false });
+    assert.equal(boxes.length, 1);
+  });
+
   it("PP16 a refused sender gets no box", async (t) => {
     const handlers = new Map();
     const { views, boxes } = optInRig(t);
@@ -124,6 +143,22 @@ function stubNative(dir) {
 }
 
 describe("zero footprint until asked (ZF-12)", () => {
+  it("ZF-12 an unadmitted release answers not_admitted through IPC and imports nothing", async (t) => {
+    globalThis.zf12Loaded = [];
+    t.after(() => { delete globalThis.zf12Loaded; });
+    const { options, optInFile, dir } = optInRig(t, { admitted: false });
+    const nativeDir = path.join(dir, "native");
+    fs.mkdirSync(nativeDir);
+    stubNative(nativeDir);
+    const handlers = new Map();
+    const app = Object.assign(new EventEmitter(), { commandLine: { getSwitchValue: () => "x11" } });
+    startProgramViews({ ...options, modules: undefined, nativeDir, optInFile, dialog: { showMessageBox: async () => ({ response: 1 }) }, app,
+      allowed: () => true, ipcMain: { handle: (n, fn) => handlers.set(n, fn), on: (n, fn) => handlers.set(n, fn) }, screen: {} });
+    assert.deepEqual(await handlers.get("programs:chooseOptIn")({}), { ok: false, reason: "not_admitted" });
+    assert.deepEqual(await handlers.get("programs:available")({}), OFF);
+    assert.deepEqual(globalThis.zf12Loaded, []);
+  });
+
   it("ZF-12 starting imports neither X module and opens no connection; the first ask after Turn on does", async (t) => {
     globalThis.zf12Loaded = [];
     t.after(() => { delete globalThis.zf12Loaded; });

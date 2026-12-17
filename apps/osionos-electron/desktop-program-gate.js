@@ -12,14 +12,22 @@ const MEASURED_WMS = new Set(["KWin"]);
 // Caveat: a larger file at the path reads as no choice, so programs stay off until the box is answered again.
 const MAX_OPT_IN_BYTES = 64;
 
+// PP16: Flipping the gate needs every admission condition green on one commit, so a release
+// carries programPanesAdmitted only once that commit exists. Until then the owner's switch is
+// refused and an opt-in file left by an admitted build counts for nothing; the developer's
+// variable admits the box for measuring.
+const isAdmitted = (env, configFile) => Boolean(env.ASAP_PROGRAM_PANES) || configOf(configFile).programPanesAdmitted === true;
+
 // PP16: Even a measured desktop needs the owner's opt-in. The environment is the developer's
 // override, then the owner's own choice, then the shipped config.
 function chosenOptIn(optInFile) {
   const { on } = (optInFile && readOwnerFile(optInFile, fs, MAX_OPT_IN_BYTES)) || {};
   return typeof on === "boolean" ? on : undefined;
 }
-const wantsProgramPanes = (env, configFile, optInFile) =>
-  flagOf(env.ASAP_PROGRAM_PANES, chosenOptIn(optInFile) ?? configOf(configFile).programPanes, false);
+function wantsProgramPanes(env, configFile, optInFile) {
+  const chosen = isAdmitted(env, configFile) ? chosenOptIn(optInFile) : undefined;
+  return flagOf(env.ASAP_PROGRAM_PANES, chosen ?? configOf(configFile).programPanes, false);
+}
 
 function saveOptIn(optInFile, on) {
   const paths = { file: optInFile, temp: `${optInFile}.${process.pid}.tmp` };
@@ -71,4 +79,4 @@ async function managerRefusal(panesModule, x11, env) {
   return usesClickToFocus(env) ? null : "focus_policy_not_measured";
 }
 
-module.exports = { wantsProgramPanes, saveOptIn, sessionReason, unavailableReason, managerRefusal };
+module.exports = { isAdmitted, wantsProgramPanes, saveOptIn, sessionReason, unavailableReason, managerRefusal };

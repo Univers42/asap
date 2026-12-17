@@ -7,7 +7,7 @@
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createConfirms } = require("./desktop-confirms");
-const { wantsProgramPanes, saveOptIn, sessionReason, unavailableReason, managerRefusal } = require("./desktop-program-gate");
+const { isAdmitted, wantsProgramPanes, saveOptIn, sessionReason, unavailableReason, managerRefusal } = require("./desktop-program-gate");
 const { viewBounds } = require("./desktop-view-bounds");
 const { isTabId } = require("./desktop-browser-tab-state");
 
@@ -120,7 +120,7 @@ async function paneReply(action) {
 // program back and closes X, the same way out as a closed window.
 async function chooseOptIn(options, views) {
   const { env, configFile, optInFile, confirmOptIn } = options;
-  const reason = sessionReason(options);
+  const reason = sessionReason(options) ?? (isAdmitted(env, configFile) ? null : "not_admitted");
   if (reason) return { ok: false, reason };
   const saved = Boolean(optInFile) && saveOptIn(optInFile, await confirmOptIn());
   const on = wantsProgramPanes(env, configFile, optInFile);
