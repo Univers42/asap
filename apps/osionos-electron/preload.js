@@ -156,6 +156,20 @@ const windowGlass = {
 };
 if (glassSupported) glassMode().then(showGlass);
 
+// The top bar's Update button: main picks the version, asks the user in its own box and re-checks
+// the sender on every call (devil ruling 2026-12-17, UP3, UP9).
+function updateApi() {
+  return {
+    check: () => ipcRenderer.invoke("update:check"),
+    install: (version) => ipcRenderer.invoke("update:install", version),
+    onProgress: (listener) => {
+      const relay = (_event, p) => listener({ phase: String(p && p.phase), percent: p && typeof p.percent === "number" ? p.percent : null });
+      ipcRenderer.on("update:progress", relay);
+      return () => ipcRenderer.removeListener("update:progress", relay);
+    },
+  };
+}
+
 contextBridge.exposeInMainWorld("osionosDesktop", {
   minimize: () => ipcRenderer.send("win:minimize"),
   // Said by the top frame just before it opens a window or an outside link: main gives a machine
@@ -172,7 +186,7 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   ...(location.origin === "app://osionos" ? { windowGlass } : {}),
   ...(ptyAllowed ? { pty: localPtyApi() } : {}),
   // Places the terminal view over the panel, or asks main to show it; main decides (ADR 0097). No shell API comes with it.
-  ...(filesEdition ? { appDrop: appDropApi(), appHealth: appHealthApi(), systemApps: systemAppsApi(), programs: programsApi() } : {}),
+  ...(filesEdition ? { appDrop: appDropApi(), appHealth: appHealthApi(), systemApps: systemAppsApi(), programs: programsApi(), update: updateApi() } : {}),
   ...(filesEdition ? { onPagesChanged, placeTerminal: (rect) => ipcRenderer.send("terminal:place", rect), showTerminal: () => ipcRenderer.send("terminal:show"), themeTerminal: (theme) => ipcRenderer.send("terminal:theme", theme) } : {}),
   ...(localFolders ? { localFolders: true } : {}),
   // Main filters what a widget's frame may reach (ruling apps-os AO60), so the page may frame them.

@@ -105,6 +105,8 @@ guardEveryContents({ app, ipcMain, shell, allowed: appTopFrame, skip: (contents)
   mainContents: () => mainWindow && mainWindow.webContents, isSameOrigin, filesFrame: LOCAL_FOLDERS, isPrivateHost: ownNetwork.isOwnNetwork });
 const glass = require("./desktop-window-glass").createWindowGlass({ platform: process.platform, fs: require("node:fs"), userData: app.getPath("userData") });
 registerWindowIpc(ipcMain, { allowed: appTopFrame, current: () => mainWindow, workAreaOf, glass });
+// The top bar's Update button installs the newest release the release workflow signed (devil ruling 2026-12-17, UP1–UP10).
+if (IS_FILES && !PROFILE.origin) require("./desktop-update-ipc").startUpdates({ app, ipcMain, net, dialog, allowed: appTopFrame, window: () => mainWindow });
 // The local terminal (devil verdict 2026-10-31): FULL in the app's panel (C2); FILES in a view on
 // app://terminal over it (ADR 0097): the page holds no pty, it only places, shows or themes the view.
 // Shells run in a utilityProcess (C6); the broker re-checks create and kill (C5, T4); each pty's I/O has its own MessageChannelMain (ADR 0039).

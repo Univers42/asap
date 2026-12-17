@@ -100,6 +100,15 @@ corrupted, not where it came from.
 | Debian 12+, Ubuntu 22.04+ (x64) | `*.deb` | `sudo apt install ./osionos-desktop_<version>_amd64.deb` |
 | Other Linux (x64, glibc 2.35 or newer) | `*.AppImage` | `chmod +x osionos-*.AppImage && ./osionos-*.AppImage` |
 
+**Update from the app.** Once a version with it is installed, the **Update** button in the top
+bar finds the newest release and asks before it does anything. It checks that this repository's
+release workflow built the file (the same attestation as above, checked inside the app), installs
+it and restarts. On Linux the `.deb` update needs PackageKit and asks for your password in a box
+titled "Install untrusted local file"; an AppImage is replaced in place. On a Mac the new
+version may ask again for its keychain item. On Windows the button tells you to run the install
+command again, until the silent update is proven there. A copy from the Microsoft Store is
+updated by the Store.
+
 **Windows 11 with Smart App Control on:** Smart App Control only runs apps signed with a
 certificate Windows trusts, and it has no "run anyway". These builds are unsigned, so it blocks
 the installer and the app. Until a signed build exists, ASAP Local runs on such a PC only while
