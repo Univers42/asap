@@ -1,15 +1,13 @@
 "use strict";
-// The program panes' main side (ruling PH1–PH12): where a program can be shown inside ASAP, the
-// channels the page uses, and every way out that hands the programs back to the desktop. The X
-// modules load and the X connection opens on the first ask after the owner turned it on, never at
-// boot (ZF-12).
+// The program panes' main side (ruling PH1–PH12): the channels the page uses, and every way out
+// that hands the programs back to the desktop. Where a program can be held is desktop-program-gate.js.
+// The X modules load and the X connection opens on the first ask after the owner turned it on, never
+// at boot (ZF-12).
 
-const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { configOf, flagOf } = require("./desktop-git");
 const { createConfirms } = require("./desktop-confirms");
-const { readOwnerFile, replaceOwnerFile, discardTemp } = require("./desktop-owner-file");
+const { wantsProgramPanes, saveOptIn, sessionReason, unavailableReason, managerRefusal } = require("./desktop-program-gate");
 const { viewBounds } = require("./desktop-view-bounds");
 const { isTabId } = require("./desktop-browser-tab-state");
 
@@ -17,68 +15,6 @@ const OFF = { ok: false, reason: "not_available" };
 const MIN_SIZE = { width: 40, height: 40 };
 const APP_ID_MAX = 64;
 const isAppId = (id) => typeof id === "string" && id.length > 0 && id.length <= APP_ID_MAX;
-const MEASURED_WMS = new Set(["KWin"]);
-// Caveat: a larger file at the path reads as no choice, so programs stay off until the box is answered again.
-const MAX_OPT_IN_BYTES = 64;
-
-// PP16: Even a measured desktop needs the owner's opt-in. The environment is the developer's
-// override, then the owner's own choice, then the shipped config.
-function chosenOptIn(optInFile) {
-  const { on } = (optInFile && readOwnerFile(optInFile, fs, MAX_OPT_IN_BYTES)) || {};
-  return typeof on === "boolean" ? on : undefined;
-}
-const wantsProgramPanes = (env, configFile, optInFile) =>
-  flagOf(env.ASAP_PROGRAM_PANES, chosenOptIn(optInFile) ?? configOf(configFile).programPanes, false);
-
-function saveOptIn(optInFile, on) {
-  const paths = { file: optInFile, temp: `${optInFile}.${process.pid}.tmp` };
-  try {
-    fs.mkdirSync(path.dirname(optInFile), { recursive: true });
-    replaceOwnerFile(paths, { on }, fs);
-    return true;
-  } catch (e) {
-    discardTemp(paths.temp, fs);
-    console.error("[programs] opt-in:", e.message);
-    return false;
-  }
-}
-
-// PP12: Forcing Electron onto X11 cannot turn a Wayland session into a native X11 session. A session
-// that can never hold a program is named before "off", so the page never offers a switch for it.
-function sessionReason({ platform, ozone, env }) {
-  if (platform !== "linux") return "not_linux";
-  if (env.WAYLAND_DISPLAY !== undefined || ozone === "wayland") return "wayland";
-  return env.XDG_SESSION_TYPE === "x11" ? null : "not_x11_session";
-}
-
-const unavailableReason = (options) => sessionReason(options) ?? (options.parseDisplay(options.env.DISPLAY) ? null : "no_display");
-
-// PP12: KWin defaults to ClickToFocus when the owner has no override in [Windows].
-function usesClickToFocus(env) {
-  const dir = env.XDG_CONFIG_HOME || (env.HOME && path.join(env.HOME, ".config"));
-  if (!dir) return true;
-  let contents;
-  try {
-    contents = fs.readFileSync(path.join(dir, "kwinrc"), "utf8");
-  } catch (e) {
-    return e.code === "ENOENT";
-  }
-  let windows = false;
-  let policy = "ClickToFocus";
-  for (const line of contents.split(/\r?\n/)) {
-    if (line.trimStart().startsWith("[")) windows = line.trim() === "[Windows]";
-    const setting = windows && line.match(/^\s*FocusPolicy\s*=(.*)$/);
-    if (setting) policy = setting[1].trim();
-  }
-  return policy === "ClickToFocus";
-}
-
-async function managerRefusal(panesModule, x11, env) {
-  const name = await panesModule.readWindowManager(x11);
-  if (name === null) return "no_wm";
-  if (!MEASURED_WMS.has(name)) return "wm_not_measured";
-  return usesClickToFocus(env) ? null : "focus_policy_not_measured";
-}
 
 function createPanes({ panesModule, systemApps, scaleOf }, win, x11) {
   return panesModule.createProgramPanes({

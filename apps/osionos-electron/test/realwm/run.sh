@@ -20,7 +20,7 @@ mkdir -p "$RUN_TMP"
 ELECTRON="$(electron_bin)"
 export ASAP_PROGRAM_PANES=1
 
-# Mirrors MEASURED_WMS in desktop-program-views.js: main's own wiring refuses any other WM, so its
+# Mirrors MEASURED_WMS in desktop-program-gate.js: main's own wiring refuses any other WM, so its
 # views-wiring cases are recorded as SKIP there rather than as a failure of the WM.
 ADMITTED_WMS="kwin"
 ALL_CASES="pp7a pp7b pp7c pp7c2 pp7d pp7e pp9-dialog pp9-raise pp2-killA pp2-killB pp2-kill9 pp10 pp13 minimize pp3-crash pp3-reload pp3-closeWindow pp3-quit pp3-listeners pp14 pp12"
