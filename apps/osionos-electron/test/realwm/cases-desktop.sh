@@ -5,19 +5,23 @@
 # Caveat: "kate keeps its unsaved text" is read from the "*" kate puts in its title for a modified
 # document; a kate that stopped marking modified documents would read as a FAIL, never as a PASS.
 
-# PP9: a dialog of ASAP's own stacks above the container.
+# PP9: a dialog of ASAP's own stacks above the container, or the panes hid before it showed (PP7d:
+# main's boxes go through the cover, so here the container is unmapped and out of the stacking).
 case_pp9_dialog() {
-  local n="$1" out="$2" i dlg bp dp
+  local n="$1" out="$2" i dlg bp dp bv back
   keylog_harness || { echo "run=0 FAIL setup" >>"$out"; return; }
   for i in $(seq "$n"); do
     send dialog
     sleep 0.25
     dlg="$(xdotool search --name "ASAP Dialog" 2>/dev/null | tail -1)"
     bp="$(stacking_pos "$BOX")"; dp="$(stacking_pos "${dlg:-0}")"
+    bv=0; is_viewable "$BOX" && bv=1
     [ "$i" -eq 1 ] && shot "pp9-dialog-1.png"
-    verdict "$out" "run=$i" "$([ "$dp" -gt "$bp" ] && [ "$bp" -gt 0 ] && echo 1 || echo 0)" "dialog_pos=$dp box_pos=$bp"
     xdotool key Escape
     sleep 0.15
+    back=0; is_viewable "$BOX" && back=1
+    verdict "$out" "run=$i" "$([ "$dp" -gt 0 ] && [ "$back" -eq 1 ] && { [ "$bv" -eq 0 ] || [ "$dp" -gt "$bp" ]; } && echo 1 || echo 0)" \
+      "dialog_pos=$dp box_pos=$bp box_viewable=$bv box_back=$back"
   done
   stop_harness
 }
