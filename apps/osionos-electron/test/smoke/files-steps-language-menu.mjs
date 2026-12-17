@@ -6,10 +6,14 @@
 // Caveat: items are matched by their English labels; a Monaco that renames a label reads FAIL here
 // (the detail lists every label it saw), never a false PASS.
 import { until } from "./machines-page.mjs";
-import { openFile } from "./files-problems-probe.mjs";
+import { activeTab, openFile } from "./files-problems-probe.mjs";
 import { BROKEN_JSON, TS_FILES } from "./files-problems-fixture.mjs";
 
-const SHOWN_PANE = `[...document.querySelectorAll('iframe[title^="File on "]')].find((el) => el.checkVisibility() && el.getBoundingClientRect().width > 0)`;
+// File panes; the one in front is the only one visible (a tab kept behind is hidden by visibility,
+// which checkVisibility() alone passes).
+const PANES = `iframe[title^="File on "]`;
+const SHOWN = `[...document.querySelectorAll('${PANES}')].map((el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && el.getBoundingClientRect().width > 0)`;
+const paneAt = (index) => `document.querySelectorAll('${PANES}')[${index}]`;
 const SYMBOL_ITEMS = ["Go to Definition", "Go to References", "Peek", "Rename Symbol"];
 const FORMAT_ITEM = "Format Document";
 
@@ -19,7 +23,8 @@ const MENU_LABELS = `(() => {
   return roots.flatMap((root) => [...root.querySelectorAll(".monaco-menu .action-label")])
     .map((el) => (el.getAttribute("aria-label") || el.textContent).replace(/&&/g, "").trim()).filter(Boolean);
 })()`;
-const RENAME_BOX = `Boolean(document.querySelector(".rename-box input"))`;
+// Monaco hides the rename widget on Escape and keeps it in the DOM, so only a visible one counts.
+const RENAME_BOX = `[...document.querySelectorAll(".rename-box input")].some((el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))`;
 
 // The middle of the first drawn occurrence of `word`: Monaco merges neighbouring tokens into one
 // span, so the word's own box comes from a Range on the span's text, not from the span.
@@ -37,36 +42,56 @@ const wordPoint = (word) => `(() => {
   return null;
 })()`;
 
-async function pressWord(ctx, pane, word, buttonName) {
-  const spot = await until(() => ctx.fr.pointIn(pane, SHOWN_PANE, wordPoint(word)), Boolean, 8000);
-  if (spot) await ctx.p.clickAt(spot.x, spot.y, 1, buttonName);
-  return Boolean(spot);
+// The frame behind the one visible pane, matched by DevTools frame id (an out-of-process frame's
+// target id is its frame id): openFile's probe also matches a copy of the tab kept behind.
+async function shownPane(ctx) {
+  const { p, fr } = ctx;
+  const shown = await p.evaluate(SHOWN);
+  const index = shown?.indexOf(true) ?? -1;
+  if (index < 0 || shown.lastIndexOf(true) !== index) return { index, why: `${shown?.filter(Boolean).length ?? 0} visible panes` };
+  const { root } = (await p.send("DOM.getDocument")).result;
+  const { nodeIds } = (await p.send("DOM.querySelectorAll", { nodeId: root.nodeId, selector: PANES })).result;
+  const { node } = (await p.send("DOM.describeNode", { nodeId: nodeIds[index] })).result;
+  const pane = (await fr.live()).find((frame) => frame.id === node.frameId) ?? null;
+  return { index, pane, why: pane ? "one visible pane" : `no frame target ${node.frameId}` };
 }
 
-async function menuAt(ctx, pane, word) {
-  const pressed = await pressWord(ctx, pane, word, "right");
-  const labels = pressed ? await until(() => ctx.fr.evaluate(pane, MENU_LABELS), (seen) => seen?.length > 0, 5000) : null;
+// `name`'s tab in front, then a press on `word` in the frame it draws in, which must take the focus.
+async function caretOn(ctx, name, word) {
+  const { p, fr } = ctx;
+  const opened = await openFile(ctx, name);
+  const front = opened.pane && await until(() => p.evaluate(activeTab), (tabs) => tabs?.includes(name), 8000);
+  const lastTry = () => shownPane(ctx).catch((error) => ({ why: `pane lookup threw ${error?.message}` }));
+  const { index, pane, why } = front ? (await until(() => shownPane(ctx), (found) => found?.pane, 5000)) ?? (await lastTry()) : { why: "tab not in front" };
+  const spot = pane && await until(() => fr.pointIn(pane, paneAt(index), wordPoint(word)), Boolean, 8000);
+  if (spot) await p.clickAt(spot.x, spot.y);
+  const focused = spot && await until(() => fr.evaluate(pane, "document.hasFocus()"), Boolean, 3000);
+  return { pane, spot, focused: Boolean(focused), seen: `front ${Boolean(front)}, ${why}, word ${spot ? "pressed" : "not found"}, focused ${Boolean(focused)}` };
+}
+
+async function menuAt(ctx, name, word) {
+  const at = await caretOn(ctx, name, word);
+  if (at.focused) await ctx.p.clickAt(at.spot.x, at.spot.y, 1, "right");
+  const labels = at.focused ? await until(() => ctx.fr.evaluate(at.pane, MENU_LABELS), (seen) => seen?.length > 0, 5000) : null;
   await ctx.p.key("Escape");
-  return { pressed, labels: labels ?? [] };
+  return { ...at, labels: labels ?? [] };
 }
 
 export async function stepsLanguageMenu(ctx) {
   const { p, fr, say } = ctx;
-  const ts = await openFile(ctx, TS_FILES[0]);
-  const tsMenu = ts.pane ? await menuAt(ctx, ts.pane, "Item1") : { pressed: false, labels: [] };
-  const missing = [...SYMBOL_ITEMS, FORMAT_ITEM].filter((item) => !tsMenu.labels.includes(item));
-  say("editor-ts-menu-offers-language-actions", missing.length === 0, `missing ${JSON.stringify(missing)}; pressed ${tsMenu.pressed}, labels ${JSON.stringify(tsMenu.labels)}`);
+  const ts = await menuAt(ctx, TS_FILES[0], "Item1");
+  const missing = [...SYMBOL_ITEMS, FORMAT_ITEM].filter((item) => !ts.labels.includes(item));
+  say("editor-ts-menu-offers-language-actions", missing.length === 0, `missing ${JSON.stringify(missing)}; ${ts.seen}, labels ${JSON.stringify(ts.labels)}`);
 
-  const placed = ts.pane && await pressWord(ctx, ts.pane, "Item1", "left");
-  if (placed) await p.key("F2");
-  const box = placed && await until(() => fr.evaluate(ts.pane, RENAME_BOX), Boolean, 10_000);
+  const caret = await caretOn(ctx, TS_FILES[0], "Item1");
+  if (caret.focused) await p.key("F2");
+  const box = caret.focused && await until(() => fr.evaluate(caret.pane, RENAME_BOX), Boolean, 10_000);
   await p.key("Escape");
-  const closed = box && await until(() => fr.evaluate(ts.pane, `!${RENAME_BOX}`), Boolean, 3000);
-  say("editor-ts-f2-opens-the-rename-box", Boolean(box && closed), `cursor placed ${Boolean(placed)}, rename box ${Boolean(box)}, closed by Escape ${Boolean(closed)}`);
+  const closed = box && await until(() => fr.evaluate(caret.pane, `!${RENAME_BOX}`), Boolean, 3000);
+  say("editor-ts-f2-opens-the-rename-box", Boolean(box && closed), `${caret.seen}, rename box ${Boolean(box)}, closed by Escape ${Boolean(closed)}`);
 
-  const json = await openFile(ctx, BROKEN_JSON);
-  const jsonMenu = json.pane ? await menuAt(ctx, json.pane, "name") : { pressed: false, labels: [] };
-  const offered = SYMBOL_ITEMS.filter((item) => jsonMenu.labels.includes(item));
-  const formats = jsonMenu.labels.includes(FORMAT_ITEM);
-  say("editor-json-menu-has-no-symbol-actions", jsonMenu.labels.length > 0 && offered.length === 0 && formats, `symbol items shown ${JSON.stringify(offered)}, ${FORMAT_ITEM} ${formats}; labels ${JSON.stringify(jsonMenu.labels)}`);
+  const json = await menuAt(ctx, BROKEN_JSON, "name");
+  const offered = SYMBOL_ITEMS.filter((item) => json.labels.includes(item));
+  const formats = json.labels.includes(FORMAT_ITEM);
+  say("editor-json-menu-has-no-symbol-actions", json.labels.length > 0 && offered.length === 0 && formats, `symbol items shown ${JSON.stringify(offered)}, ${FORMAT_ITEM} ${formats}; ${json.seen}, labels ${JSON.stringify(json.labels)}`);
 }
