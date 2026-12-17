@@ -56,6 +56,8 @@ test("each install picks the release file it came from", () => {
   assert.equal(deb.launcher, "/opt/osionos/osionos");
   assert.equal(deb.pkcon, "/usr/bin/pkcon");
   assert.equal(deb.asset("0.6.106"), "osionos-desktop_0.6.106_amd64.deb");
+  // A Windows host describing Linux still gets Linux paths (desktop CI on windows-latest, 2026-12-17).
+  assert.equal(of({ platform: "linux", arch: "x64", execPath: "/opt/osionos/osionos.bin" }, path.win32).launcher, "/opt/osionos/osionos");
   const env = { APPIMAGE: "/home/a/.local/bin/osionos", APPDIR: "/tmp/.mount_osioXYZ" };
   const image = of({ platform: "linux", arch: "x64", execPath: "/tmp/.mount_osioXYZ/osionos.bin", env });
   assert.equal(image.kind, "appimage");

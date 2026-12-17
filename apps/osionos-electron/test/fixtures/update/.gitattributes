@@ -1,0 +1,2 @@
+# Byte-exact: their sha256 is what the release attestation signed, and a CRLF checkout changes it.
+* -text

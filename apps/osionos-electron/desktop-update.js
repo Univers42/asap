@@ -59,7 +59,9 @@ const releaseUrl = (version, name) => `https://github.com/${REPO}/releases/downl
 
 // How this copy was installed, from where it runs; the asset names are the release's (install.sh).
 // probe: { isOwnFile(p), canWrite(dir) } over the real file system.
-function installOf({ platform, arch, execPath, env, windowsStore, packaged }, path, probe) {
+function installOf({ platform, arch, execPath, env, windowsStore, packaged }, hostPath, probe) {
+  // The path rules of the platform described, not of the host running this (a test describes all three).
+  const path = platform === "win32" ? hostPath.win32 : hostPath.posix;
   if (!packaged) return { reason: "This copy runs from source; updates apply to an installed ASAP Local." };
   if (platform === "win32") {
     if (windowsStore) return { reason: "This copy comes from the Microsoft Store, which updates it." };
