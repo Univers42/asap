@@ -45,9 +45,10 @@ re-reads its list when you come back to it.
 small dot: drag there and every pane that meets at that point resizes in one move, and the sizes
 are saved once when you let go. When you drag a tab, the place where it will land is one rounded
 shape that stretches the way you move and settles in the gap, glass under the Liquid Glass look;
-the tab you drop swells into place and one light crosses it. Dropping on a pane shows a glass area
-with a light under the pointer. **Tab dragging: Line** in Settings, Motion keeps the thin bar, and
-reduced motion turns the movement off.
+the tab you drop swells into place and one light crosses it. Dropping a tab or a page on a pane
+shows a card in the place it will take, naming what you carry (glass with a light under the
+pointer under Liquid Glass); dropped on an edge, that card becomes the new pane. **Tab dragging:
+Line** in Settings, Motion keeps the thin bar, and reduced motion turns the movement off.
 
 **Apps.** Home has an Apps desktop: add a web app by its address (a site, a device on your
 network, a port on this computer) or drop a link on it, and its tile says whether the address
