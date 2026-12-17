@@ -30,8 +30,10 @@ function fakeWindow() {
   return win;
 }
 
-function rig({ env = enabled, configFile, platform = "linux", ozone = "x11", wm = "KWin", failOnce = false, openFails = false, release, held = ["t1"] } = {}) {
+function rig({ env = enabled, configFile, optInFile, confirmOptIn, platform = "linux", ozone = "x11", wm = "KWin", failOnce = false, openFails = false, release,
+  held = ["t1"] } = {}) {
   const calls = [];
+  const loads = [];
   const win = fakeWindow();
   const x11Events = [];
   const wire = {
@@ -61,8 +63,9 @@ function rig({ env = enabled, configFile, platform = "linux", ozone = "x11", wm 
       };
     },
   };
-  const options = { window: () => win, systemApps: {}, scaleOf: () => 1, wire, panesModule, platform, ozone, env, configFile };
-  return { views: createProgramViews(options), calls, win, options, drop: () => x11Events.at(-1)({ type: "closed" }) };
+  const modules = async () => { loads.push("x11"); return { wire, panesModule }; };
+  const options = { window: () => win, systemApps: {}, scaleOf: () => 1, modules, platform, ozone, env, configFile, optInFile, confirmOptIn };
+  return { views: createProgramViews(options), calls, loads, win, options, drop: () => x11Events.at(-1)({ type: "closed" }) };
 }
 
 module.exports = { parseDisplay, session, enabled, xError, tempDir, rig };

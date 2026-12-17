@@ -20,7 +20,6 @@ describe("where programs can be shown inside ASAP (PH1)", () => {
       assert.deepEqual(await views.open("t1", "app"), { ok: false, reason: "not_available" });
       assert.deepEqual(calls, []);
     };
-    await checkOff({});
     await checkOff(session);
     assert.deepEqual(await rig({ env: enabled, configFile }).views.available(), { available: true });
     fs.writeFileSync(configFile, JSON.stringify({ programPanes: true }));

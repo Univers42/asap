@@ -98,9 +98,11 @@ const relayTo = (channel) => (listener) => {
   return () => ipcRenderer.removeListener(channel, relay);
 };
 // A program from this computer shown inside its pane (Linux X11, ruling PH1–PH12). close() is for a
-// tab that has left the layout: main hides the program and asks it to close (PH8).
+// tab that has left the layout: main hides the program and asks it to close (PH8). chooseOptIn()
+// asks the owner in main's own box (PP16); the page only learns { ok, on }.
 const programsApi = () => ({
   available: () => ipcRenderer.invoke("programs:available"),
+  chooseOptIn: () => ipcRenderer.invoke("programs:chooseOptIn"),
   open: (tabId, appId) => ipcRenderer.invoke("programs:open", tabId, appId),
   place: (tabId, rect) => ipcRenderer.send("programs:place", tabId, rect),
   close: (tabId) => ipcRenderer.invoke("programs:close", tabId),

@@ -1,12 +1,15 @@
 "use strict";
 // The program panes' main side (ruling PH1–PH12): where a program can be shown inside ASAP, the
 // channels the page uses, and every way out that hands the programs back to the desktop. The X
-// connection opens on the first ask, never at boot.
+// modules load and the X connection opens on the first ask after the owner turned it on, never at
+// boot (ZF-12).
 
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { configOf, flagOf } = require("./desktop-git");
+const { createConfirms } = require("./desktop-confirms");
+const { readOwnerFile, replaceOwnerFile, discardTemp } = require("./desktop-owner-file");
 const { viewBounds } = require("./desktop-view-bounds");
 const { isTabId } = require("./desktop-browser-tab-state");
 
@@ -15,17 +18,40 @@ const MIN_SIZE = { width: 40, height: 40 };
 const APP_ID_MAX = 64;
 const isAppId = (id) => typeof id === "string" && id.length > 0 && id.length <= APP_ID_MAX;
 const MEASURED_WMS = new Set(["KWin"]);
+// Caveat: a larger file at the path reads as no choice, so programs stay off until the box is answered again.
+const MAX_OPT_IN_BYTES = 64;
 
-// PP16: Even a measured desktop needs the owner's opt-in.
-const wantsProgramPanes = (env, configFile) => flagOf(env.ASAP_PROGRAM_PANES, configOf(configFile).programPanes, false);
+// PP16: Even a measured desktop needs the owner's opt-in. The environment is the developer's
+// override, then the owner's own choice, then the shipped config.
+function chosenOptIn(optInFile) {
+  const { on } = (optInFile && readOwnerFile(optInFile, fs, MAX_OPT_IN_BYTES)) || {};
+  return typeof on === "boolean" ? on : undefined;
+}
+const wantsProgramPanes = (env, configFile, optInFile) =>
+  flagOf(env.ASAP_PROGRAM_PANES, chosenOptIn(optInFile) ?? configOf(configFile).programPanes, false);
 
-// PP12: Forcing Electron onto X11 cannot turn a Wayland session into a native X11 session.
-function unavailableReason({ platform, ozone, env, parseDisplay }) {
+function saveOptIn(optInFile, on) {
+  const paths = { file: optInFile, temp: `${optInFile}.${process.pid}.tmp` };
+  try {
+    fs.mkdirSync(path.dirname(optInFile), { recursive: true });
+    replaceOwnerFile(paths, { on }, fs);
+    return true;
+  } catch (e) {
+    discardTemp(paths.temp, fs);
+    console.error("[programs] opt-in:", e.message);
+    return false;
+  }
+}
+
+// PP12: Forcing Electron onto X11 cannot turn a Wayland session into a native X11 session. A session
+// that can never hold a program is named before "off", so the page never offers a switch for it.
+function sessionReason({ platform, ozone, env }) {
   if (platform !== "linux") return "not_linux";
   if (env.WAYLAND_DISPLAY !== undefined || ozone === "wayland") return "wayland";
-  if (env.XDG_SESSION_TYPE !== "x11") return "not_x11_session";
-  return parseDisplay(env.DISPLAY) ? null : "no_display";
+  return env.XDG_SESSION_TYPE === "x11" ? null : "not_x11_session";
 }
+
+const unavailableReason = (options) => sessionReason(options) ?? (options.parseDisplay(options.env.DISPLAY) ? null : "no_display");
 
 // PP12: KWin defaults to ClickToFocus when the owner has no override in [Windows].
 function usesClickToFocus(env) {
@@ -102,15 +128,28 @@ async function connect(options, session, current) {
   }
 }
 
+// The owner's choice is read on every ask, so the box takes effect without a restart.
+async function loadedFor(options) {
+  const { env, configFile, optInFile, modules } = options;
+  const reason = sessionReason(options) ?? (wantsProgramPanes(env, configFile, optInFile) ? null : "off");
+  if (reason) return { reason };
+  let loaded;
+  try {
+    loaded = await modules();
+  } catch (e) {
+    return x11Failure(e);
+  }
+  return loaded.wire.parseDisplay(env.DISPLAY) ? { loaded } : { reason: "no_display" };
+}
+
 function programConnection(options) {
-  const { platform, ozone, env, wire, configFile, window } = options;
-  const reason = wantsProgramPanes(env, configFile) ? unavailableReason({ platform, ozone, env, parseDisplay: wire.parseDisplay }) : "off";
   const watched = new WeakSet();
   let current = null;
 
-  function ready() {
-    if (reason) return { reason };
-    const win = window();
+  async function ready() {
+    const { loaded, reason } = await loadedFor(options);
+    if (!loaded) return { reason };
+    const win = options.window();
     if (!win) return { reason: "no_window" };
     if (current?.win === win) return current.ready;
     if (!watched.has(win)) {
@@ -127,7 +166,7 @@ function programConnection(options) {
       x11?.close();
     };
     session.releaseAll = async () => (await session.ready).panes?.releaseAll();
-    session.ready = connect(options, session, () => current);
+    session.ready = connect({ ...options, ...loaded }, session, () => current);
     return session.ready;
   }
   return { ready, current: () => current };
@@ -141,9 +180,29 @@ async function paneReply(action) {
   }
 }
 
+// PP16: The box is main's own, so a page cannot turn programs on. Turning them off hands every
+// program back and closes X, the same way out as a closed window.
+async function chooseOptIn(options, views) {
+  const { env, configFile, optInFile, confirmOptIn } = options;
+  const reason = sessionReason(options);
+  if (reason) return { ok: false, reason };
+  const saved = Boolean(optInFile) && saveOptIn(optInFile, await confirmOptIn());
+  const on = wantsProgramPanes(env, configFile, optInFile);
+  if (!on) {
+    try {
+      await views.releaseAll();
+    } catch (e) {
+      x11Failure(e);
+    }
+    views.disconnect();
+  }
+  return saved ? { ok: true, on } : { ok: false, reason: "not_saved", on };
+}
+
 function createProgramViews(options) {
   const { ready, current } = programConnection(options);
-  return {
+  let asking = null;
+  const views = {
     async available() {
       const { panes, reason } = await ready();
       return panes ? { available: true } : { available: false, reason };
@@ -170,7 +229,10 @@ function createProgramViews(options) {
     releaseAll: () => current()?.closing ?? current()?.releaseAll(),
     holding: () => Boolean(current()?.panes?.held().length),
     disconnect: () => current()?.disconnect(),
+    // Two clicks before the first answer share one box and one answer.
+    chooseOptIn: () => asking ??= chooseOptIn(options, views).finally(() => { asking = null; }),
   };
+  return views;
 }
 
 // PP7h: Pane placement and lifetime are the only controls exposed to the page.
@@ -179,6 +241,7 @@ function registerProgramViewsIpc(ipcMain, views, allowed) {
   ipcMain.handle("programs:open", (event, tabId, appId) => (allowed(event) ? views.open(tabId, appId) : OFF));
   ipcMain.on("programs:place", (event, tabId, rect) => { if (allowed(event)) void views.place(tabId, rect); });
   ipcMain.handle("programs:close", (event, tabId) => (allowed(event) ? views.close(tabId) : { released: true }));
+  ipcMain.handle("programs:chooseOptIn", (event) => (allowed(event) ? views.chooseOptIn() : { ok: false, reason: "refused" }));
 }
 
 function releaseOnQuit(app, views, quitBoundMs) {
@@ -203,19 +266,28 @@ function releaseOnQuit(app, views, quitBoundMs) {
   });
 }
 
-async function startProgramViews({ ipcMain, app, allowed, window, systemApps, nativeDir, screen, configFile, wire, panesModule,
-  platform = process.platform, env = process.env, quitBoundMs = 2000 }) {
+// ZF-12: Neither X module is imported until the first ask after the owner turned programs on.
+function nativeModules(nativeDir) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);
+  // Caveat: a failed import stays failed until ASAP restarts; every ask then answers x11_failed.
+  let loading = null;
+  return () => loading ??= Promise.all([load("x11Wire.mjs"), load("programPanes.mjs")])
+    .then(([wire, panesModule]) => ({ wire, panesModule }));
+}
+
+function startProgramViews({ ipcMain, app, allowed, window, dialog, systemApps, nativeDir, screen, configFile, optInFile, modules,
+  platform = process.platform, env = process.env, quitBoundMs = 2000 }) {
   const views = createProgramViews({
     window,
     systemApps,
     scaleOf: (win) => screen.getDisplayMatching(win.getBounds()).scaleFactor,
-    wire: wire ?? await load("x11Wire.mjs"),
-    panesModule: panesModule ?? await load("programPanes.mjs"),
+    modules: modules ?? nativeModules(nativeDir),
+    confirmOptIn: createConfirms({ dialog, window }).confirmProgramPanes,
     platform,
     ozone: app.commandLine.getSwitchValue("ozone-platform"),
     env,
     configFile,
+    optInFile,
   });
   registerProgramViewsIpc(ipcMain, views, allowed);
   releaseOnQuit(app, views, quitBoundMs);

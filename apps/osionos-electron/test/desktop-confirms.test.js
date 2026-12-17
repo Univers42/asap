@@ -63,6 +63,19 @@ describe("desktop confirms", () => {
     assert.match(shown[1].at(-1).detail, /ssh_host_ecdsa_key\.pub/);
   });
 
+  it("PP16 the programs box says Keep off first, and names X11, the tab, the typing and the hand-back", async () => {
+    const win = { isDestroyed: () => false };
+    const accepted = rig({ response: 1, win });
+    assert.equal(await accepted.confirms.confirmProgramPanes(), true);
+    const [parent, box] = accepted.shown[0];
+    assert.equal(parent, win);
+    assert.deepEqual([box.buttons, box.defaultId, box.cancelId, box.noLink], [["Keep off", "Turn on"], 0, 0, true]);
+    for (const said of [/X11/, /inside an ASAP tab/, /what you type goes to that program/, /hands every program back to the desktop/]) {
+      assert.match(box.detail, said);
+    }
+    assert.equal(await rig({ response: 0 }).confirms.confirmProgramPanes(), false);
+  });
+
   it("a box sits on the main window while it lives, and on nothing once it is destroyed", async () => {
     const win = { destroyed: false, isDestroyed() { return this.destroyed; } };
     const live = rig({ win });

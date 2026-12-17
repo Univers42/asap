@@ -1,7 +1,8 @@
 "use strict";
-// The native boxes the page's requests wait on. Each is the owner's only way to say yes: Cancel is
-// first, the default and the Escape answer, so a page script, a stray Enter or a closed box all say
-// no. The texts live here together so one reading shows everything ASAP asks.
+// The native boxes the page's requests wait on. Each is the owner's only way to say yes: the
+// refusal (Cancel, Keep off) is first, the default and the Escape answer, so a page script, a stray
+// Enter or a closed box all say no. The texts live here together so one reading shows everything
+// ASAP asks.
 
 /**
  * Every box main asks the owner with, machine and files-frame alike (MS47): `buttons` is
@@ -67,6 +68,12 @@ function createConfirms({ dialog, window = () => null }) {
       message: `Trust this key for the machine "${label}"?`,
       detail: [fingerprint, type, `Answered on: ${routes.join(", ")}`,
         `Compare with \`ssh-keygen -lf /etc/ssh/ssh_host_${keyFile(type)}_key.pub\` on that machine.`].join("\n"),
+    }),
+    // Programs inside a tab (ruling PP16): the three things that change once it is on.
+    confirmProgramPanes: () => yes(dialog, onWindow, {
+      buttons: ["Keep off", "Turn on"], title: "Programs inside ASAP",
+      message: "Open programs inside a tab?",
+      detail: "On this X11 session, a program you open from Apps shows inside an ASAP tab. While that tab is active, what you type goes to that program. Turning this off hands every program back to the desktop, still running.",
     }),
   };
 }
