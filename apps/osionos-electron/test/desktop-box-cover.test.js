@@ -50,3 +50,22 @@ describe("box cover (PP7d)", () => {
     assert.deepEqual(order, [["box", {}], ["save"]]);
   });
 });
+
+// Caveat: a text census; a Sync box reached through a renamed alias of `dialog` is not seen.
+describe("uncovered boxes (PP7d)", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  // The only boxes that block main's loop, so no X round trip can hide a pane first.
+  const KNOWN = new Map([
+    ["main.js", "launch: the workspace folders failed before any pane can exist"],
+    ["desktop-update-ipc.js", "quit: a failed update, while will-quit hands every program back"],
+  ]);
+
+  it("PP7d no runtime file shows a Sync box or an error box beyond the known two", () => {
+    const root = path.join(__dirname, "..");
+    const sources = [...fs.readdirSync(root).filter((f) => f.endsWith(".js")),
+      ...fs.readdirSync(path.join(root, "native")).filter((f) => /\.m?js$/.test(f)).map((f) => path.join("native", f))];
+    const callers = sources.filter((file) => /\bshow\w*Sync\s*\(|\bshowErrorBox\s*\(/.test(fs.readFileSync(path.join(root, file), "utf8")));
+    assert.deepEqual(callers.sort(), [...KNOWN.keys()].sort());
+  });
+});
