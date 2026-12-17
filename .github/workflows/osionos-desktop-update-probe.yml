@@ -1,0 +1,140 @@
+name: osionos desktop update probe
+
+# The top bar's Update button, end to end on a fresh machine (ADR 0128): install release `from`,
+# start its in-app update the way the button does, answer the confirm box, and the app must come
+# back by itself at `expect`, the newest published release. Windows: the per-user setup. Linux:
+# the .deb through PackageKit. macOS is probed on a real Mac (an ad-hoc app's box needs assistive
+# access a hosted runner does not grant).
+# Caveat: the app is driven over the debugging port and the box is answered by UI automation, not
+# by a person's click on the top bar; the button's own call into osionosDesktop.update is covered by
+# osionos tests/canvas/desktop-update-button.test.ts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "Installed first; must carry the updater (0.6.106 or later)"
+        required: true
+      expect:
+        description: "The newest published release, which the update must install"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: probe (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      FROM: ${{ inputs.from }}
+      EXPECT: ${{ inputs.expect }}
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        working-directory: apps/osionos-electron
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/osionos-electron/test/smoke
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: Inputs are versions
+        shell: bash
+        run: |
+          [[ "$FROM" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$EXPECT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "from and expect must be X.Y.Z"; exit 1; }
+
+      # The runner has no polkit agent to ask for a password: the rule stands in for the owner's
+      # answer to PackageKit's "Install untrusted local file" prompt, for this user only.
+      - name: Install ${{ inputs.from }} (.deb) and start it
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo install -d -m 755 /etc/polkit-1/rules.d
+          printf '%s\n' 'polkit.addRule(function (action, subject) {' \
+            '  if (subject.user == "runner" && action.id.indexOf("org.freedesktop.packagekit.package-install") == 0) return polkit.Result.YES;' \
+            '});' | sudo tee /etc/polkit-1/rules.d/49-update-probe.rules >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq packagekit packagekit-tools xvfb xdotool >/dev/null
+          gh release download "asap-local-v$FROM" -R "$GITHUB_REPOSITORY" -p "osionos-desktop_${FROM}_amd64.deb" -D "$RUNNER_TEMP"
+          sudo apt-get install -y -qq "$RUNNER_TEMP/osionos-desktop_${FROM}_amd64.deb" >/dev/null
+          [ "$(dpkg-query -W -f '${Version}' osionos-desktop)" = "$FROM" ]
+          Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          sleep 2
+          DISPLAY=:99 nohup /opt/osionos/osionos --remote-debugging-port=9222 >"$RUNNER_TEMP/electron.log" 2>&1 &
+          echo "started pid $!"
+
+      - name: Install ${{ inputs.from }} (per-user setup) and start it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download "asap-local-v$env:FROM" -R $env:GITHUB_REPOSITORY -p "osionos-Setup-$env:FROM.exe" -D $env:RUNNER_TEMP
+          $setup = Join-Path $env:RUNNER_TEMP "osionos-Setup-$env:FROM.exe"
+          $first = Start-Process $setup -ArgumentList '/S', '/currentuser' -Wait -PassThru
+          if ($first.ExitCode -ne 0) { throw "the install stopped with exit code $($first.ExitCode)" }
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\osionos\osionos.exe'
+          $app = Start-Process $exe -ArgumentList '--remote-debugging-port=9222' -PassThru
+          "started pid $($app.Id)"
+
+      - name: Click Update in ${{ inputs.from }}
+        shell: bash
+        env:
+          PROBE_EXPECT: ${{ inputs.expect }}
+        run: node test/smoke/update-probe.mjs
+
+      - name: Answer the box, and the app comes back at ${{ inputs.expect }} (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          # The main process only: renderers and helpers carry --type=.
+          mains() { pgrep -af '^/opt/osionos/osionos.bin' | grep -v -- '--type=' | cut -d' ' -f1 || true; }
+          before=$(mains | tr '\n' ' ')
+          bash test/smoke/box-answer-linux.sh yes
+          for _ in $(seq 1 120); do
+            sleep 3
+            [ "$(dpkg-query -W -f '${Version}' osionos-desktop)" = "$EXPECT" ] || continue
+            for pid in $(mains); do
+              case " $before " in *" $pid "*) ;; *) echo "PASS osionos-desktop $EXPECT installed and running again (pid $pid)"; exit 0 ;; esac
+            done
+          done
+          echo "FAIL installed $(dpkg-query -W -f '${Version}' osionos-desktop), running: $(mains | tr '\n' ' ')"
+          tail -40 "$RUNNER_TEMP/electron.log"
+          exit 1
+
+      - name: Answer the box, and the app comes back at ${{ inputs.expect }} (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\osionos\osionos.exe'
+          $since = Get-Date
+          $buttons = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Button)
+          $deadline = (Get-Date).AddMinutes(2)
+          do {
+            $yes = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttons) |
+              Where-Object { $_.Current.Name -eq 'Update and restart' } | Select-Object -First 1
+            if (-not $yes) { Start-Sleep -Seconds 1 }
+          } until ($yes -or (Get-Date) -gt $deadline)
+          if (-not $yes) { throw "no confirm box with an 'Update and restart' button within 2 minutes" }
+          $yes.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+          $deadline = (Get-Date).AddMinutes(6)
+          do {
+            Start-Sleep -Seconds 3
+            $listed = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -like 'osionos*' }).DisplayVersion
+            $again = Get-Process osionos -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe -and $_.StartTime -gt $since }
+          } until (($listed -eq $env:EXPECT -and $again) -or (Get-Date) -gt $deadline)
+          $file = (Get-Item $exe).VersionInfo.ProductVersion
+          if ($listed -ne $env:EXPECT -or -not $again) { throw "Windows lists osionos $listed (file $file), running again: $([bool]$again)" }
+          "PASS osionos $listed installed (file $file) and running again (pid $(@($again)[0].Id))"
