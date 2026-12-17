@@ -1,0 +1,4 @@
+this_wm=xfwm4 PASS want=wm_not_measured got=wm_not_measured
+opt_in_off PASS want=off got=off
+session_type_wayland PASS want=not_x11_session got=not_x11_session
+wayland_display_set PASS want=wayland got=wayland

@@ -1,0 +1,5 @@
+wm=kwin name=KWin version=kwin 5.27.11
+focus_policy=ClickToFocus (KWin default: no kwinrc in the throwaway HOME)
+compositor=off display=:300 screen=1400x900
+electron=44.8.0 date=2026-12-17T18:49:30Z
+commit=2e6b4f448d0bbe925d6521bdc0d9e3a86ee141a9 dirty=0

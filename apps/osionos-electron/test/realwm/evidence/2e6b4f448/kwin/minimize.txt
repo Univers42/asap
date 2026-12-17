@@ -1,0 +1,40 @@
+minimized run=1 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=1 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=2 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=2 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=3 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=3 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=4 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=4 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=5 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=5 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=6 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=6 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=7 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=7 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=8 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=8 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=9 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=9 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=10 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=10 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=11 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=11 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=12 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=12 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=13 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=13 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=14 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=14 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=15 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=15 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=16 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=16 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=17 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=17 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=18 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=18 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=19 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=19 PASS got=200,148,600x400 want=200,148,600x400
+minimized run=20 PASS box_viewable=0 hidden_states=1 program_keys=0
+restored run=20 PASS got=200,148,600x400 want=200,148,600x400

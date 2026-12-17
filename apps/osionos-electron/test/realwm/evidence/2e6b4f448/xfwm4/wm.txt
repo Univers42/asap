@@ -1,0 +1,5 @@
+wm=xfwm4 name=Xfwm4 version=	This is xfwm4 version 4.18.0 (revision 7e7473c5b) for Xfce 4.18
+focus_policy=click_to_focus=true (xfwm4 default: no xfconf in the throwaway HOME)
+compositor=off display=:300 screen=1400x900
+electron=44.8.0 date=2026-12-17T19:02:07Z
+commit=2e6b4f448d0bbe925d6521bdc0d9e3a86ee141a9 dirty=0

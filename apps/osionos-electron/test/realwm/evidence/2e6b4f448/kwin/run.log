@@ -1,0 +1,53 @@
+dbus-daemon[137347]: [session uid=1000 pid=137347] Activating service name='org.kde.kglobalaccel' requested by ':1.0' (uid=1000 pid=137447 comm="kwin_x11 --replace" label="unconfined")
+dbus-daemon[137347]: [session uid=1000 pid=137347] Successfully activated service 'org.kde.kglobalaccel'
+dbus-daemon[137347]: [session uid=1000 pid=137347] Activating service name='org.kde.KSplash' requested by ':1.0' (uid=1000 pid=137447 comm="kwin_x11 --replace" label="unconfined")
+dbus-daemon[137347]: [session uid=1000 pid=137347] Activating service name='org.a11y.Bus' requested by ':1.5' (uid=1000 pid=137635 comm="/home/dlesieur/Documents/groot/apps/osionos-electr" label="unconfined")
+dbus-daemon[137347]: [session uid=1000 pid=137347] Successfully activated service 'org.a11y.Bus'
+dbus-daemon[137762]: Activating service name='org.a11y.atspi.Registry' requested by ':1.0' (uid=1000 pid=137635 comm="/home/dlesieur/Documents/groot/apps/osionos-electr" label="unconfined")
+dbus-daemon[137762]: Successfully activated service 'org.a11y.atspi.Registry'
+SpiRegistry daemon is running with well-known name - org.a11y.atspi.Registry
+dbus-daemon[137347]: [session uid=1000 pid=137347] Activating service name='org.freedesktop.portal.Desktop' requested by ':1.4' (uid=1000 pid=137635 comm="/home/dlesieur/Documents/groot/apps/osionos-electr" label="unconfined")
+dbus-daemon[137347]: [session uid=1000 pid=137347] Activating service name='org.freedesktop.portal.Documents' requested by ':1.8' (uid=1000 pid=137836 comm="/usr/libexec/xdg-desktop-portal" label="unconfined")
+dbus-daemon[137347]: [session uid=1000 pid=137347] Activating service name='org.freedesktop.impl.portal.PermissionStore' requested by ':1.9' (uid=1000 pid=137844 comm="/usr/libexec/xdg-document-portal" label="unconfined")
+dbus-daemon[137347]: [session uid=1000 pid=137347] Successfully activated service 'org.freedesktop.impl.portal.PermissionStore'
+dbus-daemon[137347]: [session uid=1000 pid=137347] Successfully activated service 'org.freedesktop.portal.Documents'
+Ignoring invalid max threads value 4294967295 > max (100000).
+
+(/usr/libexec/xdg-desktop-portal:137836): xdg-desktop-portal-WARNING **: 19:49:30.411: Choosing gtk.portal for org.freedesktop.impl.portal.Lockdown as a last-resort fallback
+
+(/usr/libexec/xdg-desktop-portal:137836): xdg-desktop-portal-WARNING **: 19:49:30.411: The preferred method to match portal implementations to desktop environments is to use the portals.conf(5) configuration file
+dbus-daemon[137347]: [session uid=1000 pid=137347] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.8' (uid=1000 pid=137836 comm="/usr/libexec/xdg-desktop-portal" label="unconfined")
+dbus-daemon[137347]: [session uid=1000 pid=137347] Successfully activated service 'org.freedesktop.impl.portal.desktop.gtk'
+dbus-daemon[137347]: [session uid=1000 pid=137347] Activating service name='org.freedesktop.impl.portal.desktop.kde' requested by ':1.8' (uid=1000 pid=137836 comm="/usr/libexec/xdg-desktop-portal" label="unconfined")
+Could not find color scheme "WhiteSurDark" falling back to BreezeLight
+dbus-daemon[137347]: [session uid=1000 pid=137347] Successfully activated service 'org.freedesktop.impl.portal.desktop.kde'
+
+(/usr/libexec/xdg-desktop-portal:137836): xdg-desktop-portal-WARNING **: 19:49:30.536: Failed connect to PipeWire: Couldn't connect to PipeWire
+dbus-daemon[137347]: [session uid=1000 pid=137347] Successfully activated service 'org.freedesktop.portal.Desktop'
+pp7a: 50 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp7a.txt
+org.kde.knotifications: WaitForName: Service was not registered within timeout
+dbus-daemon[137347]: [session uid=1000 pid=137347] Activated service 'org.kde.KSplash' failed: Process org.kde.KSplash exited with status 1
+pp7b: 50 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp7b.txt
+pp7c: 50 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp7c.txt
+pp7c2: 50 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp7c2.txt
+pp7d: 50 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp7d.txt
+pp7e: 50 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp7e.txt
+pp9-dialog: 50 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp9-dialog.txt
+pp9-raise: 50 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp9-raise.txt
+dbus-daemon[137347]: [session uid=1000 pid=137347] Activating service name='org.kde.ActivityManager' requested by ':1.135' (uid=1000 pid=207932 comm="kate -n" label="unconfined")
+dbus-daemon[137347]: [session uid=1000 pid=137347] Successfully activated service 'org.kde.ActivityManager'
+pp2-killA: 20 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp2-killA.txt
+pp2-killB: 20 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp2-killB.txt
+pp2-kill9: 20 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp2-kill9.txt
+pp10: 15 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp10.txt
+pp13: 82 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp13.txt
+minimize: 40 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/minimize.txt
+pp3-crash: 10 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp3-crash.txt
+pp3-reload: 10 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp3-reload.txt
+pp3-closeWindow: 10 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp3-closeWindow.txt
+pp3-quit: 10 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp3-quit.txt
+pp3-listeners: 1 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp3-listeners.txt
+pp14: 50 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp14.txt
+pp12: 5 PASS, 0 FAIL -> /mnt/storage/dlesieur/research/program-panes/realwm/2e6b4f448/kwin/kwin/pp12.txt
+dbus-run-session: dbus-daemon terminated by signal 9
+kwin exit 0

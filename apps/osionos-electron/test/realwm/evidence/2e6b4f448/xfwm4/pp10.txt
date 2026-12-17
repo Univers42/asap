@@ -1,0 +1,16 @@
+ignore run=1 PASS viewable=1 parent=2241272 box=266338304
+ignore run=2 PASS viewable=1 parent=2242111 box=266338304
+ignore run=3 PASS viewable=1 parent=2242950 box=266338304
+ignore run=4 PASS viewable=1 parent=2243789 box=266338304
+ignore run=5 PASS viewable=1 parent=2244628 box=266338304
+ignore run=6 PASS viewable=1 parent=2245467 box=266338304
+ignore run=7 PASS viewable=1 parent=2246306 box=266338304
+ignore run=8 PASS viewable=1 parent=2247145 box=266338304
+ignore run=9 PASS viewable=1 parent=2247984 box=266338304
+ignore run=10 PASS viewable=1 parent=2248823 box=266338304
+control no_asap visible_windows before=2 prompt=2 escapes=1
+kate run=1 PASS visible_windows before=1 prompt=2 escapes=2 title=Untitled * — Kate parent=2250512 box=268435456
+kate run=2 PASS visible_windows before=1 prompt=2 escapes=2 title=Untitled * — Kate parent=2252104 box=268435456
+kate run=3 PASS visible_windows before=1 prompt=2 escapes=2 title=Untitled * — Kate parent=2253696 box=268435456
+kate run=4 PASS visible_windows before=1 prompt=2 escapes=2 title=Untitled * — Kate parent=2255338 box=268435456
+kate run=5 PASS visible_windows before=1 prompt=2 escapes=2 title=Untitled * — Kate parent=2256930 box=268435456
