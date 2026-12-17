@@ -48,9 +48,12 @@ function stampFrame({ url, frame, requestHeaders }) {
 function filesFrameKey(key, { fromId, mainFrame }) {
   const match = typeof key === "string" && mainFrame ? FRAME_KEY.exec(key) : null;
   if (!match) return null;
-  let frame = null;
-  try { frame = fromId(Number(match[1]), Number(match[2])); } catch { return null; }
-  if (!frame || frame.origin !== "app://files" || !isFilesPage(frame.url) || frame.parent !== mainFrame) return null;
+  // A frame whose renderer died throws on every property read ("Render frame was disposed"), not
+  // only on fromId; the sweep runs in main, where a throw is a modal error box (NV0 S5).
+  try {
+    const frame = fromId(Number(match[1]), Number(match[2]));
+    if (!frame || frame.origin !== "app://files" || !isFilesPage(frame.url) || frame.parent !== mainFrame) return null;
+  } catch { return null; }
   return key;
 }
 

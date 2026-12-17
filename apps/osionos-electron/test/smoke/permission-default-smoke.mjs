@@ -12,7 +12,7 @@
 // Caveat: only the default session's pages and the web tab are probed; the web tab is off without the
 // sandbox (SKIP), and the other partitions rest on test/desktop-permissions.test.js.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:https";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -88,6 +88,11 @@ async function frameServer(dir) {
 // owner's files, keyring or portal.
 function launch(dir, fakeUi) {
   const packaged = process.argv[2];
+  // A source run with no built page fails every case the same way a refusal would (ERR_FILE_NOT_FOUND).
+  if (!packaged && !existsSync(join(APP_DIR, "renderer/index.html"))) {
+    console.log("SKIP permission default smoke: renderer/index.html is not built");
+    process.exit(2);
+  }
   const electron = packaged ?? join(APP_DIR, "node_modules/electron/dist/electron");
   const flags = [`--remote-debugging-port=${new URL(CDP_HTTP).port}`, "--ignore-certificate-errors", "--use-fake-device-for-media-stream"];
   if (fakeUi) flags.push("--use-fake-ui-for-media-stream");

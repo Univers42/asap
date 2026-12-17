@@ -20,6 +20,9 @@ function originOf(url) {
 // Measured on Electron 44.8.0: getUserMedia({audio:true}) asks "media" with mediaTypes ["audio"]; a
 // desktop or screen capture, with or without audio, asks with []. A desktop capture of audio alone
 // never reaches a handler: Chromium ends the renderer first (bad IPC, reason 263).
+// Caveat: "audio" is any audio input, so a trusted main frame that names a PulseAudio/PipeWire
+// ".monitor" source by deviceId records what the speakers play. Electron has no device filter for
+// getUserMedia; only the app page and the chosen server can ask. Unreproduced (no monitor input here).
 const isMicrophoneOnly = (mediaTypes) => Array.isArray(mediaTypes) && mediaTypes.length === 1 && mediaTypes[0] === "audio";
 
 function grants(allowed, { permission, isMainFrame, origin, media }) {

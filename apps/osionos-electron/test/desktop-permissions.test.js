@@ -151,7 +151,10 @@ test("every session made after the guard is installed gets the default, and the 
 // session-created listener left out of main.js; a session made some other way (a Session object
 // passed in) is still covered at run time by session-created, but is not listed here.
 const ROOT = path.join(__dirname, "..");
-const sources = () => fs.readdirSync(ROOT).filter((f) => f === "main.js" || /^desktop-.*\.js$/.test(f)).map((f) => [f, fs.readFileSync(path.join(ROOT, f), "utf8")]);
+const SOURCE_DIRS = ["", "native"];
+const sources = () => SOURCE_DIRS.flatMap((dir) => fs.readdirSync(path.join(ROOT, dir))
+  .filter((f) => /\.(c|m)?js$/.test(f))
+  .map((f) => [path.join(dir, f), fs.readFileSync(path.join(ROOT, dir, f), "utf8")]));
 
 test("main.js guards every session before ready, with the app origin and the chosen server", () => {
   const main = fs.readFileSync(path.join(ROOT, "main.js"), "utf8");
