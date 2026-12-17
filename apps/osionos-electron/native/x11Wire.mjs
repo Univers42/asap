@@ -1,6 +1,8 @@
-// A minimal X11 client for main: the requests a program pane needs (hold a program's window inside
-// the ASAP window, place it, give it the keyboard) and the events it watches. Local displays only
-// (a Unix socket); a network DISPLAY is refused. No dependency: the wire format is X11R7 core.
+// A minimal X11 client for main: the requests a program pane needs (hold a program's window in a
+// container main owns, place that container over ASAP's window, pass the keyboard the window
+// manager gives the container on to the program) and the events it watches. No pointer or
+// keyboard grab, no raw input, no screen read (devil ruling S9 PP8). Local displays only (a Unix
+// socket); a network DISPLAY is refused. No dependency: the wire format is X11R7 core.
 //
 // Caveat: sequence numbers are 16 bits on the wire and widened against the last request sent; a
 // reply more than 65 535 requests late would be paired with the wrong request. Requests here are
@@ -12,7 +14,7 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 
 const ERROR_NAMES = ["", "BadRequest", "BadValue", "BadWindow", "BadPixmap", "BadAtom", "BadCursor", "BadFont", "BadMatch", "BadDrawable", "BadAccess", "BadAlloc", "BadColormap", "BadGContext", "BadIDChoice", "BadName", "BadLength", "BadImplementation"];
-export const EVENT_MASK = { enterWindow: 0x10, leaveWindow: 0x20, structure: 0x20000, substructureNotify: 0x80000, substructureRedirect: 0x100000, focus: 0x200000, property: 0x400000 };
+export const EVENT_MASK = { structure: 0x20000, substructureNotify: 0x80000, substructureRedirect: 0x100000, focus: 0x200000, property: 0x400000 };
 const pad4 = (b) => Buffer.concat([b, Buffer.alloc((4 - (b.length % 4)) % 4)]);
 const u32s = (...n) => { const b = Buffer.alloc(4 * n.length); n.forEach((v, i) => b.writeUInt32LE(v >>> 0, 4 * i)); return b; };
 
@@ -49,7 +51,6 @@ function decodeEvent(p) {
   const code = p[0] & 0x7f;
   const at = (o) => p.readUInt32LE(o);
   switch (code) {
-    case 7: case 8: return { type: code === 7 ? "enter" : "leave", detail: p[1], window: at(12), child: at(16) };
     case 9: case 10: return { type: code === 9 ? "focusIn" : "focusOut", detail: p[1], window: at(4), mode: p[8] };
     case 17: return { type: "destroy", event: at(4), window: at(8) };
     case 18: return { type: "unmap", event: at(4), window: at(8) };
@@ -244,7 +245,7 @@ function wireClient(socket, setup, leftover) {
     setInputFocus: (window, revertTo = 2) => act(42, revertTo, u32s(window, 0)),
     async getWindowAttributes(window) {
       const r = await send(3, 0, u32s(window), true);
-      return { mapped: r[26] !== 0, viewable: r[26] === 2 };
+      return { mapped: r[26] !== 0, viewable: r[26] === 2, yourEventMask: r.readUInt32LE(36) };
     },
     async translateCoordinates(from, to, x = 0, y = 0) {
       const at = Buffer.alloc(4);

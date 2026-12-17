@@ -1,132 +1,159 @@
-// A program from this computer, shown inside its pane (Linux X11, ruling PH1–PH12): main launches it
-// by id, takes the one new window the window manager lists, and reparents it into a borderless
-// container that main's own X connection owns: a top-level kept above ASAP (WM_TRANSIENT_FOR) and
-// moved over the pane. The container is never inside ASAP's own window: a crash of ASAP destroys
-// that window and everything in it, while the save-set gives a container's program back to the
-// desktop (measured 2026-12-17: kate kept its unsaved text after kill -9 of ASAP).
+// A program from this computer, shown inside its pane (Linux X11; groot ruling PH1–PH12 and devil
+// ruling S9 PP1–PP16): main launches it by id, takes the one new window of the entry's class
+// (programWindow.mjs), holds it in a container main's own connection owns (programHold.mjs), and
+// keeps that container over the pane. The window manager decides who has the keyboard: main only
+// passes the focus it gives a container on to the program, and gives it to ASAP before a focused
+// pane hides (PP7c). One place moves the keyboard (giveKeyboard, PP7g).
 //
-// Caveat: the window is told apart by appearing in _NET_CLIENT_LIST after the launch, as a normal
-// window not owned by ASAP, with the entry's class when one is known. A program that opens two
-// normal windows at once, or one whose class matches neither name while another window appears in
-// the same span, is left outside ("opened_outside") rather than guessed.
 // Caveat: the container follows ASAP's window from its ConfigureNotify; during a drag it trails by
-// the time main takes to answer one event (5 ms measured for a single move, kwin).
+// the time main takes to answer one event.
+// Caveat: a placement is read back for up to PLACE_CHECK_MS; a window manager slower than that to
+// apply a move gets the pane hidden ("hidden") until the next move places it.
 
 import { EVENT_MASK } from "./x11Wire.mjs";
+import { clientList, findNewWindow, internAtoms } from "./programWindow.mjs";
+import { holdWindow, releaseWindow } from "./programHold.mjs";
+
+export { readWindowManager } from "./programWindow.mjs";
 
 const FIND_MS = 15000;
 // Caveat: a program that takes longer than this to close (a slow save on exit) comes back to the
 // desktop for the rest of it; it is never killed, only shown again.
 const CLOSE_GRACE_MS = 1500;
+const PLACE_CHECK_MS = 100;
+// Caveat: a program that resizes itself more than this many times in a second is taken for one
+// fighting the pane and hidden; a program animating its own size legitimately is hidden too.
+const FIGHT_LIMIT = 3;
 const NOTIFY_INFERIOR = 2;
-const WM_TRANSIENT_FOR = 68;
 const WM_NORMAL_HINTS = 40;
 const WM_SIZE_HINTS = 41;
-const clampExtent = (n) => (Number.isInteger(n) ? Math.min(Math.max(n, 0), 64) : 0);
-const ATOM_NAMES = ["_NET_CLIENT_LIST", "_NET_WM_PID", "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_NORMAL", "_GTK_FRAME_EXTENTS", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_MOTIF_WM_HINTS", "_NET_WM_STATE", "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER", "_NET_ACTIVE_WINDOW"];
+const OWN_SIZES_KEPT = 8;
+const quietly = (p) => p.catch(() => undefined);
 
-export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onState, scale = () => 1, timers = globalThis, findMs = FIND_MS, closeGraceMs = CLOSE_GRACE_MS }) {
+export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onState, scale = () => 1, timers = globalThis, findMs = FIND_MS, closeGraceMs = CLOSE_GRACE_MS, placeCheckMs = PLACE_CHECK_MS }) {
   const tabs = new Map();
   const finding = new Map();
   let atoms = null;
+  let watching = false;
+  let queue = Promise.resolve();
+  const wait = (ms) => new Promise((resolve) => timers.setTimeout(resolve, ms));
 
-  async function setUp() {
-    if (atoms) return;
-    const ids = await Promise.all(ATOM_NAMES.map((n) => x11.internAtom(n)));
-    atoms = Object.fromEntries(ATOM_NAMES.map((n, i) => [n, ids[i]]));
-    await x11.changeWindowAttributes(x11.root, { eventMask: EVENT_MASK.property });
-    await x11.changeWindowAttributes(host, { eventMask: EVENT_MASK.structure });
+  // PP14: the root and ASAP's window are watched only while a tab holds or finds a program.
+  async function watch(on) {
+    if (on === watching) return;
+    watching = on;
+    await quietly(x11.changeWindowAttributes(x11.root, { eventMask: on ? EVENT_MASK.property : 0 }));
+    await quietly(x11.changeWindowAttributes(host, { eventMask: on ? EVENT_MASK.structure : 0 }));
   }
-  const clients = async () => {
-    const list = await x11.getProperty(x11.root, atoms._NET_CLIENT_LIST, 33);
-    return list.format === 32 ? list.values : [];
-  };
-  const quietly = (p) => p.catch(() => undefined);
+  const settleWatch = () => watch(tabs.size > 0 || finding.size > 0);
 
-  async function isCandidate(w, cls) {
-    const [pid, type, wmClass] = await Promise.all([
-      x11.getProperty(w, atoms._NET_WM_PID, 6),
-      x11.getProperty(w, atoms._NET_WM_WINDOW_TYPE, 4),
-      x11.getProperty(w, 67 /* WM_CLASS */, 31),
-    ]).catch(() => [null, null, null]);
-    if (!pid || pid.values[0] === ownPid) return false;
-    if (type.values.length && !type.values.includes(atoms._NET_WM_WINDOW_TYPE_NORMAL)) return false;
-    if (!cls) return true;
-    return Buffer.from(wmClass.values).toString("latin1").toLowerCase().split("\0").includes(cls.toLowerCase());
-  }
-
-  // Resolves the one new window, or null when none or several came within the deadline.
-  function findNew(before, cls, job) {
-    return new Promise((resolve) => {
-      let busy = false;
-      let again = false;
-      const finish = (w) => { off(); timers.clearTimeout(timer); job.done = true; resolve(w); };
-      // A change that lands while a check runs is checked again right after it, never dropped.
-      const check = async () => {
-        if (job.done) return;
-        if (busy) return void (again = true);
-        busy = true;
-        const fresh = (await clients().catch(() => [])).filter((w) => !before.has(w));
-        const ok = [];
-        for (const w of fresh) if (await isCandidate(w, cls)) ok.push(w);
-        busy = false;
-        if (job.done) return;
-        if (job.aborted) finish(null);
-        else if (ok.length === 1) finish(ok[0]);
-        else if (ok.length > 1) finish(null);
-        else if (again) { again = false; void check(); }
-      };
-      const off = x11.onEvent((e) => { if (e.type === "property" && e.window === x11.root && e.atom === atoms._NET_CLIENT_LIST) void check(); });
-      const timer = timers.setTimeout(() => finish(null), findMs);
-      void check();
-    });
+  // PP7g: the one place main moves the keyboard. `activate` also asks the window manager to make
+  // the target the active window, the way a pager does.
+  async function giveKeyboard(target, activate = false) {
+    if (activate) {
+      const event = Buffer.alloc(32);
+      event[0] = 33;
+      event[1] = 32;
+      event.writeUInt32LE(target, 4);
+      event.writeUInt32LE(atoms._NET_ACTIVE_WINDOW, 8);
+      event.writeUInt32LE(2, 12);
+      await quietly(x11.sendEvent(x11.root, EVENT_MASK.substructureNotify | EVENT_MASK.substructureRedirect, event));
+    }
+    await quietly(x11.setInputFocus(target));
   }
 
-  async function hold(tabId, window) {
-    const ext = (await x11.getProperty(window, atoms._GTK_FRAME_EXTENTS, 6).catch(() => ({ values: [] }))).values;
-    const extents = { left: clampExtent(ext[0]), right: clampExtent(ext[1]), top: clampExtent(ext[2]), bottom: clampExtent(ext[3]) };
-    const box = await x11.createWindow({ parent: x11.root, x: 0, y: 0, width: 1, height: 1, eventMask: EVENT_MASK.focus });
-    await x11.changeProperty(box, WM_TRANSIENT_FOR, 33, [host]);
-    await x11.changeProperty(box, atoms._MOTIF_WM_HINTS, atoms._MOTIF_WM_HINTS, [2, 0, 0, 0, 0]);
-    await x11.changeProperty(box, atoms._NET_WM_STATE, 4, [atoms._NET_WM_STATE_SKIP_TASKBAR, atoms._NET_WM_STATE_SKIP_PAGER]);
-    await x11.changeSaveSet(window, true);
-    await x11.reparentWindow(window, box, -extents.left, -extents.top);
-    await x11.mapWindow(window);
-    await x11.changeWindowAttributes(window, { eventMask: EVENT_MASK.structure });
-    tabs.set(tabId, { window, box, extents, shown: false, local: null });
+  async function keyboardIn(tab) {
+    let w = (await x11.getInputFocus()).focus;
+    for (let depth = 0; w > 1 && depth < 16; depth += 1) {
+      if (w === tab.box || w === tab.window) return true;
+      w = (await x11.queryTree(w)).parent;
+    }
+    return false;
+  }
+
+  // PP7c: a pane that has the keyboard hands it to ASAP before it disappears, so the keys never
+  // fall to the root and from there to whatever window is under the pointer.
+  async function hideBox(tab) {
+    if (!tab.shown) return;
+    tab.shown = false;
+    if (await keyboardIn(tab).catch(() => false)) await giveKeyboard(host, true);
+    await quietly(x11.unmapWindow(tab.box));
+  }
+
+  function setHidden(tabId, tab, hidden) {
+    if (tab.hidden === hidden) return;
+    tab.hidden = hidden;
+    onState(tabId, hidden ? "hidden" : "held");
+  }
+
+  async function openNow(tabId, appId, job) {
+    atoms ??= await internAtoms(x11);
+    await watch(true);
+    const cls = await windowClass(appId).catch(() => null);
+    if (job.aborted) return { ok: false, reason: "closed" };
+    // PP4: a program whose entry names no window class is never held; it starts on the desktop.
+    if (!cls) {
+      const started = await launch(appId);
+      return { ok: false, reason: started?.ok ? "no_class" : started?.reason ?? "launch_failed" };
+    }
+    const before = new Set(await clientList(x11, atoms));
+    const started = await launch(appId);
+    if (!started?.ok) return { ok: false, reason: started?.reason ?? "launch_failed" };
+    const rules = { cls, ownPid, isHeld: (w) => [...tabs.values()].some((t) => t.window === w) };
+    const window = job.aborted ? null : await findNewWindow({ x11, atoms, before, rules, job, timers, deadlineMs: findMs });
+    if (!window || job.aborted) return { ok: false, reason: job.aborted ? "closed" : "opened_outside" };
+    const held = await holdWindow(x11, atoms, { window, host, ownPid }).catch(() => null);
+    if (!held) return { ok: false, reason: "hold_failed" };
+    tabs.set(tabId, { window, ...held, shown: false, hidden: false, local: null, seq: 0, want: null, ownSizes: [], fights: [] });
     onState(tabId, "held");
+    return { ok: true };
   }
 
+  // PP4: one find at a time across all tabs, so two programs started together are each told
+  // apart from a client list that already holds the other.
   async function open(tabId, appId) {
     if (tabs.has(tabId) || finding.has(tabId)) return { ok: false, reason: "busy" };
-    await setUp();
-    // The job exists before the launch, so a close that comes while the program starts is seen.
     const job = { done: false, aborted: false };
     finding.set(tabId, job);
+    const turn = queue.then(() => openNow(tabId, appId, job));
+    queue = turn.catch(() => undefined);
     try {
-      const before = new Set(await clients());
-      const cls = await windowClass(appId).catch(() => null);
-      const started = await launch(appId);
-      if (!started?.ok) return { ok: false, reason: started?.reason ?? "launch_failed" };
-      const window = job.aborted ? null : await findNew(before, cls, job);
-      if (!window || job.aborted) return { ok: false, reason: job.aborted ? "closed" : "opened_outside" };
-      await hold(tabId, window);
-      return { ok: true };
+      return await turn;
     } finally {
       finding.delete(tabId);
+      await settleWatch();
     }
   }
 
+  // PP13: each placement is read back; one the window manager put elsewhere hides the pane.
+  async function confirmPlacement(tabId, tab, seq, want) {
+    const current = () => tab.seq === seq && tabs.get(tabId) === tab;
+    for (let waited = 0; current(); waited += 10) {
+      const [at, size] = await Promise.all([x11.translateCoordinates(tab.box, x11.root), x11.getGeometry(tab.box)]);
+      if (at.x === want.x && at.y === want.y && size.width === want.width && size.height === want.height) return setHidden(tabId, tab, false);
+      if (waited >= placeCheckMs) break;
+      await wait(10);
+    }
+    if (!current()) return;
+    await hideBox(tab);
+    setHidden(tabId, tab, true);
+  }
+
   // Puts the container over the pane, in the root's pixels; `local` is the pane in ASAP's window.
-  async function moveOver(tab) {
+  async function moveOver(tabId, tab) {
+    const seq = ++tab.seq;
     const { x, y, width, height } = tab.local;
     const at = await x11.translateCoordinates(host, x11.root, x, y);
     const e = tab.extents;
+    const want = { x: at.x, y: at.y, width, height };
+    tab.want = { x: -e.left, y: -e.top, width: width + e.left + e.right, height: height + e.top + e.bottom };
+    tab.ownSizes = [...tab.ownSizes.slice(1 - OWN_SIZES_KEPT), tab.want];
     if (!tab.shown) await x11.changeProperty(tab.box, WM_NORMAL_HINTS, WM_SIZE_HINTS, [3, at.x, at.y, width, height, ...new Array(13).fill(0)]);
-    await x11.configureWindow(tab.box, { x: at.x, y: at.y, width, height });
-    await x11.configureWindow(tab.window, { x: -e.left, y: -e.top, width: width + e.left + e.right, height: height + e.top + e.bottom });
+    await x11.configureWindow(tab.box, want);
+    await x11.configureWindow(tab.window, tab.want);
     if (!tab.shown) await x11.mapWindow(tab.box);
     tab.shown = true;
+    await confirmPlacement(tabId, tab, seq, want);
   }
 
   async function place(tabId, bounds) {
@@ -134,31 +161,27 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     if (!tab) return;
     if (!bounds) {
       tab.local = null;
-      if (tab.shown) {
-        tab.shown = false;
-        await quietly(x11.unmapWindow(tab.box));
-      }
+      tab.seq += 1;
+      await hideBox(tab);
       return;
     }
     const s = scale();
     tab.local = { x: Math.round(bounds.x * s), y: Math.round(bounds.y * s), width: Math.max(1, Math.round(bounds.width * s)), height: Math.max(1, Math.round(bounds.height * s)) };
-    await quietly(moveOver(tab));
+    await quietly(moveOver(tabId, tab));
   }
 
   async function release(tabId, state = "released") {
     const tab = tabs.get(tabId);
     if (!tab) return;
     tabs.delete(tabId);
-    const at = await x11.translateCoordinates(tab.box, x11.root).catch(() => ({ x: 0, y: 0 }));
-    await quietly(x11.changeWindowAttributes(tab.window, { eventMask: 0 }));
-    await quietly(x11.reparentWindow(tab.window, x11.root, at.x, at.y));
-    await quietly(x11.changeSaveSet(tab.window, false));
-    await quietly(x11.destroyWindow(tab.box));
+    if (tab.shown && (await keyboardIn(tab).catch(() => false))) await giveKeyboard(host, true);
+    await releaseWindow(x11, tab);
     onState(tabId, state);
+    await settleWatch();
   }
 
-  // PH8: the tab has gone. The program is hidden and asked to close; one still running after the
-  // grace (it asked to save, or ignored the ask) goes back to the desktop. Never killed, never
+  // PH8/PP10: the tab has gone. The program is hidden and asked to close; one still running after
+  // the grace (it asked to save, or ignored the ask) goes back to the desktop. Never killed, never
   // left hidden without a tab.
   async function close(tabId) {
     const job = finding.get(tabId);
@@ -173,9 +196,9 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
       await release(tabId);
       return { released: true };
     }
-    tab.shown = false;
     tab.local = null;
-    await quietly(x11.unmapWindow(tab.box));
+    tab.seq += 1;
+    await hideBox(tab);
     const event = Buffer.alloc(32);
     event[0] = 33;
     event[1] = 32;
@@ -189,28 +212,46 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
 
   const releaseAll = () => Promise.all([...tabs.keys()].map((id) => release(id)));
 
-  // PH5: the keyboard reaches a program through the window manager. A focused slot asks it to
-  // activate the container as a pager would (EWMH source 2), which focus-stealing rules allow.
-  async function focus(tabId) {
-    const tab = tabs.get(tabId);
-    if (!tab?.shown) return false;
-    const event = Buffer.alloc(32);
-    event[0] = 33;
-    event[1] = 32;
-    event.writeUInt32LE(tab.box, 4);
-    event.writeUInt32LE(atoms._NET_ACTIVE_WINDOW, 8);
-    event.writeUInt32LE(2, 12);
-    event.writeUInt32LE(host, 20);
-    await x11.sendEvent(x11.root, EVENT_MASK.substructureNotify | EVENT_MASK.substructureRedirect, event);
-    return true;
-  }
-
   // A program that exits unmaps its window and then destroys it. The destroy is already queued
   // before a sync's answer, so a tab still held after one round trip was only hidden (to a tray):
   // that one goes back to the desktop.
   async function releaseUnlessDestroyed(id, tab) {
     await quietly(x11.sync());
     if (tabs.get(id) === tab) await release(id);
+  }
+
+  // PP6: a program that took its window out of the container has left; nothing to give back.
+  async function leftByItself(id, tab) {
+    tabs.delete(id);
+    await quietly(x11.changeWindowAttributes(tab.window, { eventMask: 0 }));
+    await quietly(x11.changeSaveSet(tab.window, false));
+    await quietly(x11.destroyWindow(tab.box));
+    onState(id, "released");
+    await settleWatch();
+  }
+
+  // PP6: a program that resizes or moves itself inside the pane is put back; one that keeps at it
+  // is hidden. Sizes main itself asked for are not the program's doing.
+  async function holdToPane(id, tab, e) {
+    if (!tab.want || tab.ownSizes.some((s) => s.x === e.x && s.y === e.y && s.width === e.width && s.height === e.height)) return;
+    const now = Date.now();
+    tab.fights = [...tab.fights.filter((at) => now - at < 1000), now];
+    if (tab.fights.length > FIGHT_LIMIT) {
+      await hideBox(tab);
+      return setHidden(id, tab, true);
+    }
+    await quietly(x11.configureWindow(tab.window, tab.want));
+  }
+
+  function onProgramEvent(id, tab, e) {
+    if (e.type === "destroy") {
+      tabs.delete(id);
+      void quietly(x11.destroyWindow(tab.box));
+      onState(id, "closed");
+      void settleWatch();
+    } else if (e.type === "unmap") void releaseUnlessDestroyed(id, tab);
+    else if (e.type === "reparent" && e.parent !== tab.box) void leftByItself(id, tab);
+    else if (e.type === "configure") void holdToPane(id, tab, e);
   }
 
   x11.onEvent((e) => {
@@ -220,24 +261,16 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
       return;
     }
     if (e.window === host && e.event === host) {
-      if (e.type === "configure") for (const tab of tabs.values()) if (tab.shown && tab.local) void quietly(moveOver(tab));
+      if (e.type === "configure") for (const [id, tab] of tabs) if (tab.local && (tab.shown || tab.hidden)) void quietly(moveOver(id, tab));
       if (e.type === "destroy") void releaseAll();
       return;
     }
     if (e.type === "focusIn" && e.detail !== NOTIFY_INFERIOR) {
-      for (const tab of tabs.values()) if (tab.box === e.window) void quietly(x11.setInputFocus(tab.window));
+      for (const tab of tabs.values()) if (tab.box === e.window) void giveKeyboard(tab.window);
       return;
     }
-    if (e.type !== "destroy" && e.type !== "unmap") return;
-    for (const [id, tab] of tabs) {
-      if (tab.window !== e.window || e.event !== tab.window) continue;
-      if (e.type === "destroy") {
-        tabs.delete(id);
-        void quietly(x11.destroyWindow(tab.box));
-        onState(id, "closed");
-      } else void releaseUnlessDestroyed(id, tab);
-    }
+    for (const [id, tab] of tabs) if (tab.window === e.window && e.event === tab.window) onProgramEvent(id, tab, e);
   });
 
-  return { open, place, close, focus, releaseAll, held: () => [...tabs.keys()] };
+  return { open, place, close, releaseAll, held: () => [...tabs.keys()] };
 }
