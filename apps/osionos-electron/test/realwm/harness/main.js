@@ -5,7 +5,8 @@
 // HARNESS_WIRING=panes drives native/programPanes.mjs directly, so a window manager ASAP has not
 // measured can be measured. HARNESS_WIRING=views drives main's own wiring (desktop-program-views.js:
 // opt-in, window-manager gate, crash, reload, close and quit hooks), as ASAP runs it.
-const { app, BrowserWindow, Menu, dialog, ipcMain, screen } = require("electron");
+const electron = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, screen } = electron;
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -18,6 +19,9 @@ const XA_STRING = 31;
 const APP_DIR = path.resolve(__dirname, "../../..");
 const NATIVE_DIR = path.join(APP_DIR, "native");
 const TAB = "t1";
+// PP7d: boxes go through the same cover main.js puts on Electron's dialog.
+const boxes = require(path.join(APP_DIR, "desktop-box-cover.js")).createBoxCover(electron.dialog);
+const { dialog } = boxes;
 
 const emit = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
 
@@ -76,6 +80,7 @@ async function panesWiring(x11, win, host) {
     x11, host, ownPid: process.pid, ...systemApps,
     onState: (tab, state) => emit({ ev: "state", tab, state }),
   });
+  boxes.coverWith(async () => { await panes.cover(); return () => panes.uncover(); });
   return {
     available: async () => ({ available: true }),
     open: () => panes.open(TAB, "app1"),
@@ -94,7 +99,7 @@ function viewsWiring(win) {
   };
   const { startProgramViews } = require(path.join(APP_DIR, "desktop-program-views.js"));
   const views = startProgramViews({
-    ipcMain, app, allowed: () => true, window: () => (win.isDestroyed() ? null : win), dialog, systemApps,
+    ipcMain, app, allowed: () => true, window: () => (win.isDestroyed() ? null : win), dialog, coverWith: boxes.coverWith, systemApps,
     nativeDir: NATIVE_DIR, screen, configFile: path.join(app.getPath("userData"), "none.json"),
     optInFile: path.join(app.getPath("userData"), "program-panes.json"),
   });
