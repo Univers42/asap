@@ -1,9 +1,9 @@
-// Starts the in-app update of a running packaged app the way the top bar's Update button does
-// (osionosDesktop.update.check, then install of the newest; groot ADR 0128), for the update probe
+// Presses the top bar's Update button in a running packaged app, after checking that the app
+// offers PROBE_EXPECT (osionosDesktop.update.check; groot ADR 0128), for the update probe
 // on each OS (workflow osionos-desktop-update-probe.yml). The confirm box is native and the page
 // cannot press it, by design: the caller answers it, then checks which version is installed and
-// running. PROBE_EXPECT is the version the update must offer.
-// Caveat: the install call is left pending here. The app restarts without the debugging port, so
+// running.
+// Caveat: the button's install call is left pending here. The app restarts without the debugging port, so
 // whether the update landed is the caller's check (installed version, new process), not this one.
 import { cdp, pageTarget, sleep } from "./smoke-cdp.mjs";
 
@@ -24,9 +24,16 @@ if (!state?.supported || state.latest !== expect || !state.available) {
   console.error(`FAIL the app does not offer ${expect}`);
   process.exit(1);
 }
-await evaluate(`(() => {
-  window.osionosDesktop.update.install(${JSON.stringify(expect)});
+// The top bar's own button, so the shipped renderer's click handler is what asks for the update.
+const pressed = await evaluate(`(() => {
+  const button = document.querySelector('button[aria-label="Update ASAP Local to the newest release"]');
+  if (!button) return false;
+  button.click();
   return true;
 })()`);
-console.log(`PASS the update to ${expect} started; the confirm box is the caller's to answer`);
+if (!pressed) {
+  console.error("FAIL the top bar shows no desktop Update button");
+  process.exit(1);
+}
+console.log(`PASS Update pressed for ${expect}; the confirm box is the caller's to answer`);
 c.close();

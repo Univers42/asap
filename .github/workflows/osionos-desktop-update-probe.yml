@@ -5,9 +5,9 @@ name: osionos desktop update probe
 # back by itself at `expect`, the newest published release. Windows: the per-user setup. Linux:
 # the .deb through PackageKit. macOS is probed on a real Mac (an ad-hoc app's box needs assistive
 # access a hosted runner does not grant).
-# Caveat: the app is driven over the debugging port and the box is answered by UI automation, not
-# by a person's click on the top bar; the button's own call into osionosDesktop.update is covered by
-# osionos tests/canvas/desktop-update-button.test.ts.
+# Caveat: the top bar's button is pressed by a DOM click over the debugging port and the box is
+# answered by UI automation, not by a person's pointer: a button covered by something else would
+# still take the click.
 
 on:
   workflow_dispatch:
