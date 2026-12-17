@@ -45,7 +45,8 @@ function arm(view, { freezeFails = () => false, picture = () => ({ isEmpty: () =
   wc.capturePage = async () => { wc.captures += 1; wc.lifecycle.push("capture"); return picture(); };
 }
 
-function appWorld({ rows = [], hosts = {}, ownPorts = () => [], userData = "/nowhere", files, freezeFails, picture, history = null } = {}) {
+// programs: appId -> { programId, origin, partition }, the owner's opens-as choices (native/opensAs.mjs).
+function appWorld({ rows = [], hosts = {}, ownPorts = () => [], userData = "/nowhere", files, freezeFails, picture, history = null, programs = new Map() } = {}) {
   const sessions = new Map();
   const win = fakeWindow();
   const { View, made } = fakeViewClass();
@@ -73,9 +74,10 @@ function appWorld({ rows = [], hosts = {}, ownPorts = () => [], userData = "/now
     apps: { find: (appId) => table.find((row) => row._id === appId) ?? null, endpointsOf: (row) => row.endpoints, classOf: CLASS_OF, classesOf, ownPorts },
     pinsOf: (appId) => ({ get: (at) => pins.get(`${appId} ${at.id}`), set: (at, word) => pins.set(`${appId} ${at.id}`, word) }),
     toPage: (channel, payload) => win.webContents.send(channel, payload),
+    programs: { find: async (appId) => programs.get(appId) ?? null },
   });
   const sent = (channel) => win.webContents.sent.filter((m) => m.channel === channel).map((m) => m.payload);
-  return { sessions, sessionFor, hosts, win, made, clock, app, tabs, views, pins, table, sent };
+  return { sessions, sessionFor, hosts, win, made, clock, app, tabs, views, pins, table, programs, sent };
 }
 
 module.exports = { appWorld, endpoint, idOf, OWNER, SCOPE, CLASS_OF, classesOf };

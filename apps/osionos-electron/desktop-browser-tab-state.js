@@ -29,6 +29,8 @@ function stateOf(tab) {
     ...(wc && tab.paused ? { paused: true } : {}),
     // Additive, 2026-12-16: present only while the view is closed for idleness or room.
     ...(!wc && tab.retired ? { retired: tab.retired } : {}),
+    // Additive, 2026-12-17: present only on a program's app, so the page names it at home (OR7).
+    ...(tab.lane?.homeOrigin ? { homeOrigin: tab.lane.homeOrigin } : {}),
   };
 }
 

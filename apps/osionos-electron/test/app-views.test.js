@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { MAX_LIVE, IDLE_MS } = require("../desktop-browser");
-const { partitionDir } = require("../desktop-app-views");
+const { partitionDir, programPartition } = require("../desktop-app-views");
 const { PARTITION } = require("../desktop-browser-partition");
 const { fakeEvent } = require("./support/fake-browser");
 const { appWorld, endpoint, idOf, OWNER } = require("./support/app-views-world");
@@ -263,6 +263,109 @@ describe("createAppViews", () => {
       assert.deepEqual(fs.readdirSync(partitions).sort(), names.filter((name) => name !== names[1]).sort());
       assert.equal(w.sessions.size, 0);
       assert.equal(await appWorld({ userData: path.join(userData, "missing") }).views.sweep([]), 0);
+    } finally {
+      fs.rmSync(userData, { recursive: true, force: true });
+    }
+  });
+});
+
+// A program the owner chose to open at a web address (ruling apps-one-runtime OR7, OR11): its
+// address comes from main's own store (native/opensAs.mjs), never from a workspace row.
+describe("a program that opens as a web address", () => {
+  const PROGRAM = "program-0123456789ab";
+  const HOME = "https://example.com";
+  const PART = "33333333-3333-4333-8333-333333333333";
+  const OTHER_PART = "44444444-4444-4444-8444-444444444444";
+  const choice = (partition = PART, origin = HOME) => ({ programId: "d0123456789abcdef", origin, partition });
+  const programName = (partition = PART) => `persist:app:p-${OWNER}:${partition}`;
+  const TAB = `app-${PROGRAM}`;
+  const world = (options = {}) => appWorld({ hosts: HOSTS, programs: new Map([[PROGRAM, choice()]]), ...options });
+
+  it("refuses a program its owner chose no address for: no view, no session", async () => {
+    const w = world();
+    assert.deepEqual(await w.views.open("app-program-0123456789ac", "program-0123456789ac"), { ok: false, reason: "unknown_app" });
+    for (const appId of ["program-0123456789AB", "program-0123", `${PROGRAM}0`, "program-../../etc"]) {
+      assert.deepEqual(await w.views.open(TAB, appId), { ok: false, reason: "off" }, appId);
+    }
+    assert.deepEqual([w.made.length, w.sessions.size], [0, 0]);
+  });
+
+  it("opens the chosen address in a partition of its own and tells the page its home", async () => {
+    const w = world();
+    assert.deepEqual(await w.views.open(TAB, PROGRAM), { ok: true, url: `${HOME}/` });
+    assert.deepEqual([...w.sessions.keys()], [programName()]);
+    assert.equal(programPartition(`user:${OWNER}`, PART), programName());
+    assert.deepEqual(w.made[0].webContents.loads, [`${HOME}/`]);
+    const state = w.sent("browser:state").filter((one) => one.tabId === TAB).at(-1);
+    assert.equal(state.homeOrigin, HOME);
+    await w.tabs.open("web1", "example.com");
+    assert.equal("homeOrigin" in w.sent("browser:state").filter((one) => one.tabId === "web1").at(-1), false, "a web tab has no home");
+    assert.equal(w.pins.size, 0, "a program's address is never pinned in the apps' health store");
+  });
+
+  it("never reads a workspace row: another member's row cannot change where it opens (OR11)", async () => {
+    const w = world({ rows: [{ _id: PROGRAM, endpoints: [endpoint(`${APP}/`, "lan")] }] });
+    assert.deepEqual(await w.views.open(TAB, PROGRAM), { ok: true, url: `${HOME}/` });
+    w.programs.delete(PROGRAM);
+    assert.deepEqual(await w.views.open(TAB, PROGRAM), { ok: false, reason: "unknown_app" }, "the owner's choice alone opens it");
+  });
+
+  it("moves off its home to a public https page and back; a private address stays refused (OR7)", async () => {
+    const w = world();
+    await w.views.open(TAB, PROGRAM);
+    const wc = w.made[0].webContents;
+    const moved = (url, from = `${HOME}/`) => { const event = fakeEvent({ url, isMainFrame: true, initiator: { url: from } }); wc.emit("will-navigate", event, url); return !event.prevented; };
+    assert.equal(moved("https://idp.example/login"), true);
+    assert.equal(moved("http://192.168.1.1/admin"), false);
+    const commit = (url) => { wc.url = url; wc.emit("did-navigate", {}, url, 200); };
+    const last = () => w.sent("browser:state").filter((one) => one.tabId === TAB).at(-1);
+    commit("https://idp.example/login");
+    assert.deepEqual([new URL(last().url).origin, last().homeOrigin], ["https://idp.example", HOME], "off home, the page shows where it is");
+    commit(`${HOME}/client`);
+    assert.equal(new URL(last().url).origin, last().homeOrigin, "home again, the page shows the program's name");
+    const ses = w.sessions.get(programName());
+    const cancelled = (url) => new Promise((resolve) => { ses.handlers.beforeRequest({ url, resourceType: "mainFrame", webContents: wc }, (answer) => resolve(answer.cancel)); });
+    assert.deepEqual([await cancelled(`${HOME}/client`), await cancelled("http://192.168.1.1/")], [false, true]);
+  });
+
+  it("refuses its home once the name answers from the owner's own network", async () => {
+    const w = world({ hosts: { ...HOSTS, "example.com": ["192.168.1.5"] } });
+    await w.views.open(TAB, PROGRAM);
+    const ses = w.sessions.get(programName());
+    const cancelled = await new Promise((resolve) => { ses.handlers.beforeRequest({ url: `${HOME}/`, resourceType: "mainFrame", webContents: w.made[0].webContents }, (answer) => resolve(answer.cancel)); });
+    assert.equal(cancelled, true);
+  });
+
+  it("starts from a fresh view in a fresh partition when its owner changes the address (AO31)", async () => {
+    const w = world();
+    await w.views.open(TAB, PROGRAM);
+    w.programs.set(PROGRAM, choice(OTHER_PART));
+    assert.deepEqual(await w.views.open(TAB, PROGRAM), { ok: true, url: `${HOME}/` });
+    assert.deepEqual(w.made.map((view) => view.webContents.closed), [true, false]);
+    assert.equal(w.made[1].options.webPreferences.session, w.sessions.get(programName(OTHER_PART)), "nothing the old address stored crosses");
+  });
+
+  it("forgets a program: its view closes, its storage is cleared, its folder is deleted (AO39, OR15)", async () => {
+    const removed = [];
+    const w = world({ userData: "/data", files: { rm: async (dir, options) => { removed.push([dir, options]); } } });
+    await w.views.open(TAB, PROGRAM);
+    await w.views.forgetProgram(PROGRAM, PART);
+    assert.equal(w.made[0].webContents.closed, true);
+    const ses = w.sessions.get(programName());
+    assert.deepEqual([ses.cleared.length, ses.cache], [1, 1]);
+    assert.deepEqual(removed, [[partitionDir("/data", programName()), { recursive: true, force: true }]]);
+    await assert.rejects(w.views.forgetProgram("../../etc", PART), TypeError);
+    await assert.rejects(w.views.forgetProgram(PROGRAM, "../../etc"), TypeError);
+    assert.equal(removed.length, 1);
+  });
+
+  it("keeps every program's folder through the start sweep of the owner's apps", async () => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), "app-views-"));
+    try {
+      const folder = path.join(userData, "Partitions", `app%3Ap-${OWNER}%3A${PART}`);
+      fs.mkdirSync(folder, { recursive: true });
+      assert.equal(await appWorld({ userData }).views.sweep([]), 0);
+      assert.equal(fs.existsSync(folder), true);
     } finally {
       fs.rmSync(userData, { recursive: true, force: true });
     }
