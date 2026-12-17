@@ -41,6 +41,14 @@ the style controls in a strip above them when a shape or a drawing tool is selec
 gets the top tool bar back. The gallery lists the boards of the workspace you are in, and
 re-reads its list when you come back to it.
 
+**Panes and tabs.** Where the dividers of a split cross, the pointer shows a move cursor and a
+small dot: drag there and every pane that meets at that point resizes in one move, and the sizes
+are saved once when you let go. When you drag a tab, the place where it will land is one rounded
+shape that stretches the way you move and settles in the gap, glass under the Liquid Glass look;
+the tab you drop swells into place and one light crosses it. Dropping on a pane shows a glass area
+with a light under the pointer. **Tab dragging: Line** in Settings, Motion keeps the thin bar, and
+reduced motion turns the movement off.
+
 **Apps.** Home has an Apps desktop: add a web app by its address (a site, a device on your
 network, a port on this computer) or drop a link on it, and its tile says whether the address
 answers from here. An app opens in a tab of its own with its own logins, and one opened in the
