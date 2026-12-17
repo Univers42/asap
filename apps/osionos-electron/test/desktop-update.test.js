@@ -65,10 +65,13 @@ test("each install picks the release file it came from", () => {
   assert.equal(image.asset("0.6.106"), "osionos-0.6.106.AppImage");
 });
 
-test("Windows: only a per-user install, and only once the silent update is proven (UP8)", () => {
+// UP8: the per-user setup restarts a running install with /S --updated --force-run (probe run
+// 50066480932 on windows-latest, and the release workflow's Windows step on every build).
+test("Windows: only a per-user install (UP8)", () => {
   const env = { LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local" };
   const perUser = of({ platform: "win32", arch: "x64", env, execPath: "C:\\Users\\a\\AppData\\Local\\Programs\\osionos\\osionos.exe" }, path.win32);
-  assert.match(perUser.reason, /not available on Windows yet/);
+  assert.equal(perUser.kind, "nsis");
+  assert.equal(perUser.asset("0.6.106"), "osionos-Setup-0.6.106.exe");
   const allUsers = of({ platform: "win32", arch: "x64", env, execPath: "C:\\Program Files\\osionos\\osionos.exe" }, path.win32);
   assert.match(allUsers.reason, /all users/);
 });

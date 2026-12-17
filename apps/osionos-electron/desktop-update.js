@@ -22,8 +22,6 @@ const BY_HAND = {
   darwin: "Update from a terminal: curl -fsSL https://raw.githubusercontent.com/Univers42/asap/main/install.sh | sh",
   win32: "Update from PowerShell: irm https://raw.githubusercontent.com/Univers42/asap/main/install.ps1 | iex",
 };
-// UP8: off until a per-user setup run with /S --updated --force-run restarted the app on windows-latest.
-const WINDOWS_PROVEN = false;
 
 function parseVersion(text) {
   const m = VERSION.exec(typeof text === "string" ? text : "");
@@ -69,7 +67,6 @@ function installOf({ platform, arch, execPath, env, windowsStore, packaged }, ho
     // UP8: a per-user install updates without elevation; an all-users one would elevate a file in %TEMP%.
     const own = env.LOCALAPPDATA && path.resolve(env.LOCALAPPDATA, "Programs").toLowerCase() + path.sep;
     if (!own || !execPath.toLowerCase().startsWith(own)) return { reason: "This copy is installed for all users; update it with the setup from the release page." };
-    if (!WINDOWS_PROVEN) return { reason: "Updating from inside the app is not available on Windows yet; run the install command again." };
     return { kind: "nsis", asset: (v) => `osionos-Setup-${v}.exe` };
   }
   if (platform === "darwin") {

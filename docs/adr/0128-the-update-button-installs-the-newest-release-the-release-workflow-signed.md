@@ -59,9 +59,9 @@ keeps its rebuild route.
    - **Linux AppImage:** the new image is copied, opened `O_EXCL`, beside `$APPIMAGE` and renamed
      over it. This happens only when the binary runs under `$APPDIR` and the image is the user's
      own file in a writable folder (UP6).
-   - **Windows:** the setup runs detached with `/S --updated --force-run`, per-user installs only.
-     It stays `supported:false` until the release workflow's Windows step proves the flags on a
-     running install (UP8).
+   - **Windows:** the setup runs detached with `/S --updated --force-run`, per-user installs only
+     (UP8). The flags were proven on a running per-user install of the published 0.6.105 setup
+     (probe run 50066480932); the release workflow's Windows step proves them again on every build.
    - **When:** only on the way out. After the download is verified, main calls `app.quit()` and
      installs inside `will-quit`, once every window closed and the before-quit holds are done.
      It then restarts and calls `app.exit(0)`; `app.relaunch()` restarts the app where nothing
@@ -81,7 +81,7 @@ keeps its rebuild route.
 | UP5 U1 measured 5/5 | Consequences below |
 | UP6 AppImage only as the user's own file, O_EXCL beside it | `installOf`, `installAppImage`; tests "an AppImage is replaced only when…", "AppImage: the new image replaces…" |
 | UP7 macOS same-folder renames, plist check, wait bound, `.previous` kept | `MAC_SWAP`, `installMacZip`, `clearLeftovers`; the four macOS script tests |
-| UP8 Windows per-user only, off until proven | `WINDOWS_PROVEN = false`; release workflow step "The setup updates a running per-user install…" |
+| UP8 Windows per-user only, off until proven | `installOf` (per-user path check); probe run 50066480932, then release workflow step "The setup updates a running per-user install…" on every build |
 | UP9 IPC refusals, one install at a time, 60 s cache | `registerUpdateIpc` (`senderAllowed`); flow tests for the four refused senders, "only one install at a time", the cache |
 | UP10 ADR 0093 amended | 0093's "Reopened 2026-12-17" line; this ADR |
 
@@ -104,6 +104,11 @@ Measured:
 - **UP5 / U1.** An isolated 0.6.103 from the `.deb` stayed alive while `apt-get` installed 0.6.105
   under it. It quit cleanly and relaunched as 0.6.105 with its top bar, 5 of 5 rounds
   (2026-12-17, Linux 6.17, Kubuntu 24.04). The script is `u1-measure.sh` in the session scratch.
+- **UP8.** On a clean windows-latest runner the published 0.6.105 setup installed per-user with
+  `/S /currentuser`, installed again over the running app, and with `/S --updated --force-run`
+  over the running app exited 0 and started it again (probe run 50066480932, 2026-12-17). The same
+  step in a release run crashed with 0xC0000005 while the tour's unpacked copy was still up
+  (run 50061473199); the step now stops leftovers first.
 - **Tests.** The attestation tests run against the real 0.6.105 bundle offline, and against openssl
   lookalikes (self-made CA, no issuer, signed outside validity, another workflow, a flipped byte).
   Flow and IPC tests cover a subframe, the web tab, a remote profile and the terminal, all refused

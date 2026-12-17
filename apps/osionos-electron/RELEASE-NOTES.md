@@ -105,9 +105,9 @@ bar finds the newest release and asks before it does anything. It checks that th
 release workflow built the file (the same attestation as above, checked inside the app), installs
 it and restarts. On Linux the `.deb` update needs PackageKit and asks for your password in a box
 titled "Install untrusted local file"; an AppImage is replaced in place. On a Mac the new
-version may ask again for its keychain item. On Windows the button tells you to run the install
-command again, until the silent update is proven there. A copy from the Microsoft Store is
-updated by the Store.
+version may ask again for its keychain item. On Windows the setup runs silently and starts the
+app again; this works for the usual install "for me only" (what `install.ps1` does), not for one
+made for all users. A copy from the Microsoft Store is updated by the Store.
 
 **Windows 11 with Smart App Control on:** Smart App Control only runs apps signed with a
 certificate Windows trusts, and it has no "run anyway". These builds are unsigned, so it blocks
