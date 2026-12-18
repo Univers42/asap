@@ -197,6 +197,11 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     tab.seq += 1;
     tab.closing = true;
     await hideBox(tab);
+    // QC3 again after the await: the window id must still name the recorded process when asked.
+    if (!(await isCloseTarget(x11, atoms, tab.window, tab.record, owner).catch(() => false))) {
+      await release(tabId);
+      return { released: true };
+    }
     await quietly(askToClose(x11, atoms, tab.window));
     timers.setTimeout(() => { if (tabs.get(tabId) === tab) void release(tabId); }, closeGraceMs);
     return { closing: true };

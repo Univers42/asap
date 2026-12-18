@@ -5,9 +5,10 @@
 // as a normal top-level (no WM_TRANSIENT_FOR) carrying the entry's window class, owned by the one
 // process the launch recorded (programOwner.mjs). A program that opens two such windows at once,
 // or one that maps its window under another class, is left outside ("opened_outside") rather than
-// guessed; one that never names a class is never held. "no_new_window" means no new client at
-// all; a window another program opened meanwhile turns it into "opened_outside", and a tray-only
-// program is not told apart from a slow one.
+// guessed; one that never names a class is never held. "opened_outside" needs a fresh window the
+// launched process owns, or one of the entry's class from another owner; any other new window
+// (another program the owner opened meanwhile) leaves "no_new_window", which does not tell a
+// tray-only program from a slow one.
 
 import { ownsWindow } from "./programOwner.mjs";
 
@@ -61,8 +62,9 @@ export async function clientList(x11, atoms) {
 }
 
 /** Resolves the one new program window `rules.record`'s process owns, or null when none or several
- *  came before `deadlineMs` or the job was aborted. `job.sawNew` says whether any new client came at
- *  all, `job.sawOutside` whether one of the entry's shape came from another owner. A client-list
+ *  came before `deadlineMs` or the job was aborted. `job.sawOwn` says whether the recorded process
+ *  mapped a window that is not held (another class, a transient, two at once), `job.sawOutside`
+ *  whether one of the entry's shape came from another owner. A client-list
  *  change that lands while a check runs is checked again right after it, never dropped.
  *  `job.stop()` ends the search at once. */
 export function findNewWindow({ x11, atoms, before, rules, job, timers, deadlineMs }) {
@@ -75,13 +77,15 @@ export function findNewWindow({ x11, atoms, before, rules, job, timers, deadline
       if (busy) return void (again = true);
       busy = true;
       const fresh = (await clientList(x11, atoms).catch(() => [])).filter((w) => !before.has(w));
-      if (fresh.length) job.sawNew = true;
       const ok = [];
       for (const w of fresh) {
-        if (!(await isProgramWindow(x11, atoms, w, rules))) continue;
-        if (await ownsWindow(x11, atoms, w, rules.record, rules.owner)) ok.push(w);
-        else job.sawOutside = true;
+        const shaped = await isProgramWindow(x11, atoms, w, rules);
+        const owned = await ownsWindow(x11, atoms, w, rules.record, rules.owner);
+        if (shaped && owned) ok.push(w);
+        else if (owned) job.sawOwn = true;
+        else if (shaped) job.sawOutside = true;
       }
+      if (ok.length > 1) job.sawOwn = true;
       busy = false;
       if (job.done) return;
       if (job.aborted || ok.length > 1) finish(null);

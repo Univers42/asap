@@ -57,6 +57,20 @@ describe("program tabs hold only the launched process", XVFB, () => {
     assert.deepEqual(await panes.open("t1", "app"), { ok: false, reason: "opened_outside" });
   });
 
+  it("LP12 a window another program opens meanwhile, of another class, leaves no_new_window", async () => {
+    let other;
+    rig.launching(async () => { other = await rig.program({ pid: [5151], cls: "firefox" }); });
+    const panes = rig.createPanes({ findMs: 400 });
+    assert.deepEqual(await panes.open("t1", "app"), { ok: false, reason: "no_new_window" });
+    assert.equal((await rig.main.queryTree(other.w)).parent, rig.main.root);
+  });
+
+  it("LP12 the launched process mapping only a window of another class says it opened outside", async () => {
+    rig.launching(async () => { await rig.program({ cls: "gimp" }); });
+    const panes = rig.createPanes({ findMs: 400 });
+    assert.deepEqual(await panes.open("t1", "app"), { ok: false, reason: "opened_outside" });
+  });
+
   it("T-LP12b a process still carrying the launch token keeps the find waiting out findMs", async () => {
     Object.assign(rig.life, { running: false, carrier: true });
     let scans = 0;

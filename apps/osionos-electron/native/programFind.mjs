@@ -84,7 +84,7 @@ export function createProgramFinder({ x11, ownPid, launch, windowClass, isHeld, 
     if (job.aborted) return { reason: "closed" };
     if (window) return { window, found: { cls, before, record } };
     if (job.ended) return { reason: job.sawOutside ? "opened_outside" : "ended_without_window" };
-    return { reason: job.sawNew ? "opened_outside" : "no_new_window" };
+    return { reason: job.sawOwn || job.sawOutside ? "opened_outside" : "no_new_window" };
   }
 
   // The next window of the held program's class from its recorded process, or null when none comes

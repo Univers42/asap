@@ -90,7 +90,10 @@ export async function scanCarriers({ token, after, procDir = PROC }) {
  *  T-LP12a: a read that finds no carrier at all answers at once. The launcher is spawned before
  *  this runs and spawn returns after exec, so a program still on its way carries the token.
  *  Caveat: an unrelated non-dumpable process started since the launch keeps it reading the full
- *  wait; a program a service starts later (D-Bus activation) is a handoff, which it is anyway. */
+ *  wait; a program a service starts later (D-Bus activation) is a handoff, which it is anyway.
+ *  A wrapper that sets the self-equal pid and then forks the real program is recorded as the
+ *  wrapper, not handed off (QC1 wants a handoff): the child's windows never match the record, so
+ *  nothing is held and the tab says opened_outside or no_new_window instead of handoff. */
 export async function recordLaunch({ id, name, token, after, procDir = PROC, waitMs, wait = sleep }) {
   const bootId = await readBootId(procDir);
   if (!bootId || after === null) return { handoff: "no_proc" };
@@ -114,8 +117,11 @@ export async function recordRuns(record, procDir = PROC) {
 }
 
 /** LP12: any process of this launch may still map a window. An unreadable environ counts as one.
- *  Caveat: so does any unrelated non-dumpable or other user's process started since the launch;
- *  the find then waits out its full time (late report, never a wrong one). */
+ *  Caveat: so does any unrelated non-dumpable process of this user, or one whose uid cannot be
+ *  read, started since the launch; the find then waits out its full time (late report, never a
+ *  wrong one). A child that rewrites its environ (setproctitle) is not seen, so a launch whose
+ *  wrapper exits early can say ended_without_window while that child still starts; nothing is
+ *  held either way. */
 export async function carrierAlive(record, procDir = PROC) {
   const found = await scanCarriers({ token: record.token, after: record.after, procDir });
   return found.carriers.length > 0 || found.unreadable > 0;
