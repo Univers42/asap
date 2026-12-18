@@ -46,6 +46,15 @@ function titleBarOptions(platform) {
 }
 const hasNativeButtons = (platform) => titleBarOptions(platform).frame !== false;
 
+// Where the system's buttons go for a bar barHeight points tall (CSS height × zoom): centered in
+// it, since themes set the bar from 36 to 49 px and zoom scales it while the buttons never scale.
+// null for a height the page could not have measured, so a bad message moves nothing.
+const BUTTON_SIZE = 16;
+function buttonPosition(barHeight) {
+  if (typeof barHeight !== "number" || !Number.isFinite(barHeight) || barHeight <= 0 || barHeight > 400) return null;
+  return { x: 12, y: Math.max(0, Math.round((barHeight - BUTTON_SIZE) / 2)) };
+}
+
 // Sends read() to the title bar on each change, and again after every page load (a reloaded page
 // has forgotten it). Returns the unsubscribe function.
 function reportState(win, events, read, send) {
@@ -90,8 +99,12 @@ function registerWindowIpc(ipcMain, { allowed, current, workAreaOf, glass }) {
   ipcMain.on("win:close", guarded(undefined, (win) => { win.close(); }));
   ipcMain.handle("win:is-maximized", guarded(false, (win) => isMaximizedLike(win, workAreaOf(win))));
   ipcMain.handle("win:is-fullscreen", guarded(false, (win) => win.isFullScreen()));
+  ipcMain.on("win:place-buttons", guarded(undefined, (win, barHeight) => {
+    const at = buttonPosition(barHeight);
+    if (at && typeof win.setWindowButtonPosition === "function") win.setWindowButtonPosition(at);
+  }));
   ipcMain.handle("win:glass-get", guarded("off", () => glass.get()));
   ipcMain.handle("win:glass-set", guarded({ ok: false, mode: "off" }, (win, mode) => glass.set(win, mode)));
 }
 
-module.exports = { toggleMaximize, fillsWorkArea, isMaximizedLike, titleBarOptions, hasNativeButtons, reportMaximized, reportFullScreen, registerWindowIpc };
+module.exports = { toggleMaximize, fillsWorkArea, isMaximizedLike, titleBarOptions, hasNativeButtons, buttonPosition, reportMaximized, reportFullScreen, registerWindowIpc };

@@ -2,7 +2,7 @@
 // the app's own top bar can drive the window (frameless, or with the system's buttons on macOS).
 // contextIsolation is on, so nothing else from Node leaks into the page.
 // C12: the main process accepts win:* only from the main window's top frame at app://osionos/.
-const { contextBridge, ipcRenderer, webUtils } = require("electron");
+const { contextBridge, ipcRenderer, webFrame, webUtils } = require("electron");
 
 // The local terminal (devil verdict 2026-10-31, C2/C5): only the FULL edition's main window is
 // started with --osionos-pty, and a child window inheriting this preload (the machine window,
@@ -189,6 +189,9 @@ contextBridge.exposeInMainWorld("osionosDesktop", {
   onMaximizedChange: onState("win:maximized"),
   // macOS: the system draws the window's buttons, so the top bar draws none and leaves their corner.
   nativeWindowButtons: process.argv.includes("--osionos-native-buttons"),
+  // The page's zoom, so it can keep the buttons centered in its bar and their corner free at any zoom.
+  zoomFactor: () => webFrame.getZoomFactor(),
+  placeWindowButtons: (barHeight) => ipcRenderer.send("win:place-buttons", barHeight),
   isFullScreen: () => ipcRenderer.invoke("win:is-fullscreen"),
   onFullScreenChange: onState("win:fullscreen"),
   ...(location.origin === "app://osionos" ? { windowGlass } : {}),

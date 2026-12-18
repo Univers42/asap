@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const { EventEmitter } = require("node:events");
-const { toggleMaximize, reportMaximized, reportFullScreen, titleBarOptions, hasNativeButtons, registerWindowIpc } = require("../desktop-window");
+const { toggleMaximize, reportMaximized, reportFullScreen, titleBarOptions, hasNativeButtons, buttonPosition, registerWindowIpc } = require("../desktop-window");
 
 const AREA = { x: 0, y: 30, width: 1920, height: 960 };
 
@@ -119,5 +119,24 @@ test("the title bar's IPC acts only for an allowed sender and an open window", a
   assert.strictEqual(handle.get("win:is-fullscreen")({ trusted: true }), false);
   assert.deepStrictEqual(handle.get("win:glass-set")({ trusted: true }, "thin"), { ok: false, mode: "off" });
   assert.deepStrictEqual(calls, ["minimize", "close"]);
-  assert.deepStrictEqual([...on.keys(), ...handle.keys()], ["win:minimize", "win:toggle-maximize", "win:close", "win:is-maximized", "win:is-fullscreen", "win:glass-get", "win:glass-set"]);
+  assert.deepStrictEqual([...on.keys(), ...handle.keys()], ["win:minimize", "win:toggle-maximize", "win:close", "win:place-buttons", "win:is-maximized", "win:is-fullscreen", "win:glass-get", "win:glass-set"]);
+});
+
+test("the system's buttons are centered in the bar at any height, and a bad height moves nothing", () => {
+  assert.deepStrictEqual(buttonPosition(40), { x: 12, y: 12 });
+  assert.deepStrictEqual(buttonPosition(49), { x: 12, y: 17 });
+  assert.deepStrictEqual(buttonPosition(36 * 0.5), { x: 12, y: 1 });
+  assert.deepStrictEqual(buttonPosition(8), { x: 12, y: 0 });
+  for (const bad of [0, -4, NaN, Infinity, 401, "40", undefined]) assert.strictEqual(buttonPosition(bad), null);
+});
+
+test("placing the buttons acts only for an allowed sender and a valid height", () => {
+  const on = new Map();
+  const placed = [];
+  const win = { setWindowButtonPosition: (at) => placed.push(at) };
+  registerWindowIpc({ on: (name, fn) => on.set(name, fn), handle: () => {} }, { allowed: (event) => event.trusted === true, current: () => win, workAreaOf: () => AREA });
+  on.get("win:place-buttons")({ trusted: false }, 48);
+  on.get("win:place-buttons")({ trusted: true }, "48");
+  on.get("win:place-buttons")({ trusted: true }, 48);
+  assert.deepStrictEqual(placed, [{ x: 12, y: 16 }]);
 });
