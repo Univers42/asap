@@ -70,7 +70,7 @@ async function makeRig(connect) {
   const life = { running: true, carrier: false };
   const record = { id: "kate", name: "Kate", pid: 4242, start: 100, bootId: "boot", token: "t", after: 0 };
   const owner = { runs: async () => life.running, carrierAlive: async () => life.carrier, bootId: async () => "boot",
-    host: os.hostname(), clientPid: async () => null, sameNamespace: async () => true };
+    host: os.hostname(), clientPid: async () => null };
   const createPanes = (options) => createProgramPanes({
     x11: main,
     host,

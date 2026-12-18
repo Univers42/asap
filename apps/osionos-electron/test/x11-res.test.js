@@ -56,6 +56,50 @@ describe("the X-Resource client-id request and reply", () => {
   });
 });
 
+// A connection with XRes 1.2 whose server names `probePid` for the window main makes to check
+// itself, and `windowPid` for every other window.
+const PROBE = 0x200001;
+function xresServer({ probePid, windowPid = 4242, createFails = false } = {}) {
+  const made = [];
+  const gone = [];
+  return {
+    made, gone, root: 0x1d,
+    queryExtension: async () => ({ present: true, major: 140 }),
+    request: async (major, minor, body) => {
+      if (minor === 0) { const r = Buffer.alloc(32); r.writeUInt16LE(1, 8); r.writeUInt16LE(2, 10); return r; }
+      const pid = body.readUInt32LE(4) === PROBE ? probePid : windowPid;
+      return pid === null ? reply() : reply(idValue(0, 2, u32(pid)));
+    },
+    createWindow: async () => { if (createFails) throw new Error("BadAlloc"); made.push(PROBE); return PROBE; },
+    destroyWindow: async (w) => { gone.push(w); },
+  };
+}
+
+describe("the X-Resource pids are trusted only in main's own pid namespace (LP13)", () => {
+  it("answers a window's pid once the server names this process as the owner of main's own window", async () => {
+    const { windowClientPid } = await load();
+    const x = xresServer({ probePid: process.pid });
+    assert.equal(await windowClientPid(x, 0x400001), 4242);
+    assert.equal(await windowClientPid(x, 0x400002), 4242);
+    assert.deepEqual(x.made, [PROBE], "one check per connection");
+    assert.deepEqual(x.gone, [PROBE], "the check window does not stay");
+  });
+
+  it("answers no pid for any window when the server names another pid, or none, for main's own window", async () => {
+    const { windowClientPid } = await load();
+    for (const probePid of [process.pid + 1, null]) {
+      const x = xresServer({ probePid });
+      assert.equal(await windowClientPid(x, 0x400001), null, `probe answered ${probePid}`);
+      assert.deepEqual(x.gone, [PROBE]);
+    }
+  });
+
+  it("answers no pid when main cannot make its check window", async () => {
+    const { windowClientPid } = await load();
+    assert.equal(await windowClientPid(xresServer({ probePid: process.pid, createFails: true }), 0x400001), null);
+  });
+});
+
 describe("the X-Resource client-id query against a real X server", XVFB, () => {
   let server;
   let display;

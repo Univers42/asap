@@ -2,7 +2,7 @@
 
 // LP2 / LP3 / LP13 / QC3: one function decides whether a window belongs to the process ASAP
 // launched, and the close target adds its shape rules on top. Pure fakes for the X server; a fake
-// /proc tree for the start-time and namespace reads.
+// /proc tree for the start-time reads.
 
 const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -40,20 +40,41 @@ function fakeX11({ pid = [4242], machine = "host-a", transient = [], protocols =
 }
 
 const deps = (over = {}) => ({
-  runs: async () => true, bootId: async () => "boot-a", host: "host-a", clientPid: async () => null, sameNamespace: async () => true, ...over,
+  runs: async () => true, bootId: async () => "boot-a", host: "host-a", clientPid: async () => null, ...over,
 });
 
-function fakeProc({ procs = [], selfNs = "pid:[1]" } = {}) {
+function fakeProc({ procs = [] } = {}) {
   const dir = path.join(root, `proc${n++}`);
   const put = (file, content) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, content); };
-  const link = (file, target) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.symlinkSync(target, file); };
   put(path.join(dir, "sys/kernel/random/boot_id"), "boot-a\n");
-  link(path.join(dir, "self/ns/pid"), selfNs);
   for (const p of procs) {
     put(path.join(dir, String(p.pid), "stat"), `${p.pid} (kate) ${p.state ?? "S"} 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 ${p.start} 0 0\n`);
-    if (p.ns) link(path.join(dir, String(p.pid), "ns/pid"), p.ns);
   }
   return dir;
+}
+
+// fakeX11 with XRes 1.2: the server names `probePid` for the window main makes to check its own
+// pid, and `windowPid` for every other window.
+function withXres(x, { probePid, windowPid = 4242 }) {
+  const PROBE = 0x200001;
+  const pidReply = (pid) => {
+    const r = Buffer.alloc(48);
+    r.writeUInt32LE(1, 8);
+    r.writeUInt32LE(2, 36);
+    r.writeUInt32LE(4, 40);
+    r.writeUInt32LE(pid, 44);
+    return r;
+  };
+  return Object.assign(x, {
+    root: 0x1d,
+    queryExtension: async () => ({ present: true, major: 140 }),
+    request: async (major, minor, body) => {
+      if (minor === 0) { const r = Buffer.alloc(32); r.writeUInt16LE(1, 8); r.writeUInt16LE(2, 10); return r; }
+      return pidReply(body.readUInt32LE(4) === PROBE ? probePid : windowPid);
+    },
+    createWindow: async () => PROBE,
+    destroyWindow: async () => {},
+  });
 }
 
 describe("window ownership (LP2, LP3, LP13)", () => {
@@ -86,11 +107,10 @@ describe("window ownership (LP2, LP3, LP13)", () => {
     assert.equal(await ownsWindow(fakeX11({ pid: [] }), ATOMS, W, RECORD, xres), true);
   });
 
-  it("LP3: refuses a window with no _NET_WM_PID that the X server gives another process, namespace, host or boot", async () => {
+  it("LP3: refuses a window with no _NET_WM_PID that the X server gives another process, host or boot", async () => {
     const { ownsWindow } = await load();
     const x = () => fakeX11({ pid: null });
     assert.equal(await ownsWindow(x(), ATOMS, W, RECORD, deps({ clientPid: async () => 777 })), false);
-    assert.equal(await ownsWindow(x(), ATOMS, W, RECORD, deps({ clientPid: async () => 4242, sameNamespace: async () => false })), false);
     assert.equal(await ownsWindow(fakeX11({ pid: null, machine: "elsewhere" }), ATOMS, W, RECORD, deps({ clientPid: async () => 4242 })), false);
     assert.equal(await ownsWindow(x(), ATOMS, W, RECORD, deps({ clientPid: async () => 4242, runs: async () => false })), false);
     assert.equal(await ownsWindow(x(), ATOMS, W, RECORD, deps({ clientPid: async () => 4242, bootId: async () => "boot-b" })), false);
@@ -118,12 +138,6 @@ describe("window ownership (LP2, LP3, LP13)", () => {
     assert.equal(await ownsWindow(fakeX11(), ATOMS, W, RECORD, deps({ clientPid: async () => 777 })), false);
     assert.equal(await ownsWindow(fakeX11(), ATOMS, W, RECORD, deps({ clientPid: async () => 4242 })), true);
   });
-
-  it("LP13: refuses a window whose client sits in another pid namespace", async () => {
-    const { ownsWindow } = await load();
-    const other = deps({ clientPid: async () => 4242, sameNamespace: async () => false });
-    assert.equal(await ownsWindow(fakeX11(), ATOMS, W, RECORD, other), false);
-  });
 });
 
 describe("window ownership against /proc (LP2, LP13)", LINUX_ONLY, () => {
@@ -135,12 +149,13 @@ describe("window ownership against /proc (LP2, LP13)", LINUX_ONLY, () => {
     assert.equal(await ownsWindow(fakeX11(), ATOMS, W, RECORD, ownerDeps({ procDir: same, host: "host-a" })), true);
   });
 
-  it("tells a sandboxed process's namespace from ours, and refuses an unreadable one", async () => {
-    const { sameNamespace } = await load();
-    const procDir = fakeProc({ procs: [{ pid: 10, start: 1, ns: "pid:[1]" }, { pid: 11, start: 1, ns: "pid:[2]" }, { pid: 12, start: 1 }] });
-    assert.equal(await sameNamespace(10, procDir), true);
-    assert.equal(await sameNamespace(11, procDir), false);
-    assert.equal(await sameNamespace(12, procDir), false);
+  it("LP13: refuses the record's window that names no pid when the X server's pids are not main's", async () => {
+    const { ownsWindow, ownerDeps } = await load();
+    const procDir = fakeProc({ procs: [{ pid: 4242, start: 100 }] });
+    const owned = (probePid) =>
+      ownsWindow(withXres(fakeX11({ pid: null }), { probePid }), ATOMS, W, RECORD, ownerDeps({ procDir, host: "host-a" }));
+    assert.equal(await owned(process.pid + 1), false, "ASAP in its own pid namespace: XRes 4242 is another process");
+    assert.equal(await owned(process.pid), true, "XRes pids are main's: the server's 4242 is the record's");
   });
 });
 

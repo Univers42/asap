@@ -11,7 +11,7 @@ const { XVFB, programRig, until } = require("./program-rig");
 
 const owner = (life, over = {}) => ({
   runs: async () => life.running, carrierAlive: async () => life.carrier, bootId: async () => "boot",
-  host: os.hostname(), clientPid: async () => null, sameNamespace: async () => true, ...over,
+  host: os.hostname(), clientPid: async () => null, ...over,
 });
 
 describe("program tabs hold only the launched process", XVFB, () => {
