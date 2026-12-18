@@ -10,6 +10,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
 import { createServer } from "node:net";
 import { isAbsolute, join } from "node:path";
+import { recordProcess, sweepRecord, watchedCommand } from "./childLifetime.mjs";
 
 const LOOPBACK = "127.0.0.1";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -73,13 +74,22 @@ export const routerMounts = (mounts) => JSON.stringify(Object.fromEntries(mounts
 // (desktop-mounts.js trustsLocalSqlServerCertificate); decided again on every start.
 // spawnProcess and platform exist for the tests of the start command (ND12).
 export function createRouterChild({ binary, dataDir, key = randomBytes(32).toString("hex"), readyTimeoutMs = 15000, stopGraceMs = 3000, acceptsUnverifiedSqlServer = () => false, spawnProcess = spawn, platform = process.platform }) {
-  const [command, args] = routerCommand(binary, platform);
+  const watched = watchedCommand(...routerCommand(binary, platform), platform);
+  const recordFile = join(dataDir, "children", "router.json");
   let child = null;
   let live = null;
   let url = null;
   let port = null;
   let reviving = null;
   let revivals = [];
+  // Record writes and removals run in order, so a removal never overtakes the write before it.
+  let ledger = Promise.resolve();
+  const note = (step) => (ledger = ledger.then(step).catch((e) => console.error(`[router] process record: ${e?.message ?? e}`)));
+  // WHY: a router a SIGKILLed main left holds the same SQLite files, so it goes before a new one starts.
+  note(async () => {
+    const killed = await sweepRecord(recordFile, { platform });
+    if (killed.length > 0) console.error(`[router] stopped the router a previous run left (pid ${killed})`);
+  });
 
   // WHY: the router is built with panic = "abort", so one bad row ended it and every attached
   // database answered 503 until the app was restarted (reproduced 4 times, 2026-12-12).
@@ -117,9 +127,11 @@ export function createRouterChild({ binary, dataDir, key = randomBytes(32).toStr
   function killNow() {
     if (!live || live.exitCode !== null || live.signalCode) return;
     try { live.kill("SIGKILL"); } catch { /* already gone */ }
+    rmSync(recordFile, { force: true }); // on quit nothing async runs again
   }
 
   async function start(mounts) {
+    await ledger; // the sweep ends a left-over router before its key store is removed
     mkdirSync(join(dataDir, "logs"), { recursive: true, mode: 0o700 });
     port ??= await freePort();
     forgetStaleKeys(join(dataDir, "router"));
@@ -128,7 +140,7 @@ export function createRouterChild({ binary, dataDir, key = randomBytes(32).toStr
     let spawned;
     try {
       writeSync(log, `${new Date().toISOString()} router start: SQL Server certificates ${unverified ? "accepted unverified (every SQL Server is on this computer)" : "verified"}\n`);
-      spawned = spawnProcess(command, args, { stdio: ["ignore", log, log], env: childEnv({
+      spawned = spawnProcess(watched.command, watched.args, { detached: watched.detached, stdio: [watched.stdin, log, log], env: childEnv({
         ...(unverified ? { DATA_PLANE_TLS_INSECURE: "1" } : {}),
         // The owner's SQLite files keep their journal mode and get no side files from a read
         // (ruling sqlite-attach-no-wal SW1; a router without the switch ignores it).
@@ -142,9 +154,12 @@ export function createRouterChild({ binary, dataDir, key = randomBytes(32).toStr
     } finally { closeSync(log); }
     let failed = null;
     live = spawned;
+    note(() => recordProcess(recordFile, spawned.pid, { platform }));
     spawned.once("error", (e) => { failed = e.message; });
     spawned.once("exit", (code, signal) => {
       if (live === spawned) live = null;
+      spawned.stdin?.destroy(); // EOF: the watchdog takes the router's group with it
+      note(() => rmSync(recordFile, { force: true }));
       failed ??= `exited (${signal ?? `code ${code}`})`;
     });
     const origin = `http://${LOOPBACK}:${port}`;

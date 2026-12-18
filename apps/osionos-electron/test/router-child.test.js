@@ -102,6 +102,7 @@ it("hands the binary to the shell as argv[2] only, with the script as a constant
   const fs = require("node:fs");
   const os = require("node:os");
   const { createRouterChild, ROUTER_SCRIPT } = await childModule();
+  const { WATCHDOG_SCRIPT } = await import(pathToFileURL(path.join(__dirname, "..", "native", "childLifetime.mjs")).href);
   assert.equal(ROUTER_SCRIPT, '[ "$(ulimit -Sn)" -lt 4096 ] 2>/dev/null && ulimit -Sn 4096; echo "router fd limit: $(ulimit -Sn)" >&2; exec "$0"');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "router-stub-"));
   const binary = path.join(dir, "my $(id) router");
@@ -112,7 +113,9 @@ it("hands the binary to the shell as argv[2] only, with the script as a constant
     setImmediate(() => fake.emit("exit", 127, null));
     return fake;
   };
-  for (const [platform, command, args] of [["linux", "/bin/sh", ["-c", ROUTER_SCRIPT, binary]], ["darwin", "/bin/sh", ["-c", ROUTER_SCRIPT, binary]], ["win32", binary, []]]) {
+  // The watchdog shell (childLifetime.mjs) execs the limit shell, which execs the router.
+  const unix = ["/bin/sh", ["-c", WATCHDOG_SCRIPT, "/bin/sh", "-c", ROUTER_SCRIPT, binary], true, "pipe"];
+  for (const [platform, command, args, detached, stdin] of [["linux", ...unix], ["darwin", ...unix], ["win32", binary, [], false, "ignore"]]) {
     calls.length = 0;
     const router = createRouterChild({ binary, dataDir: path.join(dir, platform), readyTimeoutMs: 2000, spawnProcess, platform });
     await assert.rejects(router.setMounts([{ id: "m", engine: "sqlite", dsn: "x" }]), /code 127/);
@@ -120,6 +123,8 @@ it("hands the binary to the shell as argv[2] only, with the script as a constant
     assert.equal(calls[0].command, command, platform);
     assert.deepEqual(calls[0].args, args, platform);
     assert.equal(calls[0].options.shell, undefined);
+    assert.equal(calls[0].options.detached, detached, platform);
+    assert.equal(calls[0].options.stdio[0], stdin, platform);
   }
   assert.throws(() => createRouterChild({ binary: "router/nano-router", dataDir: dir }), /absolute/);
   assert.throws(() => createRouterChild({ binary: "-x", dataDir: dir }), /absolute/);
