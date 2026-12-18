@@ -19,7 +19,16 @@ const code = source.split("\n").filter((l) => !l.trimStart().startsWith("//")).j
 function fakeJxa({ input = [], windows = [], polls = [], axWindowsError = 0, axPositionError = 0, clock = { s: 0 } } = {}) {
   const out = [];
   const calls = [];
-  const data = (text) => ({ length: text.length, text });
+  // JXA hands an NSData length back as a string, not a number (measured on the Mac: typeof
+  // d.length is "string", d.length === 0 is false at EOF). A shim with a number hid an EOF spin.
+  const data = (text) => ({ length: String(text.length), text });
+  let emptyReads = 0;
+  const nextInput = () => {
+    if (input.length) return input.shift();
+    emptyReads += 1;
+    if (emptyReads > 50) throw new Error("the helper kept reading after stdin EOF");
+    return "";
+  };
   const $ = (v) => ({ js: v, dataUsingEncoding: () => v });
   const ZERO16 = { js: "AAAAAAAAAAAAAAAAAAAAAA==" };
   const AX = { AXWindows: { count: 1, objectAtIndex: () => ({ win: 0 }) }, AXSubrole: { js: "AXStandardWindow" }, AXPosition: {}, AXSize: {} };
@@ -34,7 +43,7 @@ function fakeJxa({ input = [], windows = [], polls = [], axWindowsError = 0, axP
     },
     NSString: { alloc: { initWithDataEncoding: (d) => ({ js: d.text }) } },
     NSFileHandle: {
-      fileHandleWithStandardInput: { get availableData() { return data(input.length ? input.shift() : ""); } },
+      fileHandleWithStandardInput: { get availableData() { return data(nextInput()); } },
       fileHandleWithStandardOutput: { writeData: (line) => out.push(JSON.parse(line)) },
     },
     CGWindowListCopyWindowInfo: (options, rel) => { calls.push(["list", options, rel]); return windows; },

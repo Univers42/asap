@@ -311,7 +311,9 @@ function run() {
       continue;
     }
     const d = stdin.availableData;
-    if (d.length === 0) return "";
+    // JXA hands NSData's length back as a string ("0" at EOF), so a strict === 0 never ended the
+    // loop: a helper whose main died spun at 100 % CPU forever (Mac, 3 of 3, 2026-12-18).
+    if (Number(d.length) === 0) return "";
     buf += $.NSString.alloc.initWithDataEncoding(d, 4).js;
     let k;
     while ((k = buf.indexOf("\n")) >= 0) {
