@@ -42,7 +42,7 @@ describe("program panes", XVFB, () => {
   });
 
   it("a closed tab hides the program and asks it to close; gone, its tab state says closed", async () => {
-    rig.panes = rig.createPanes({ pidAlive: () => true, findMs: 60000 });
+    rig.panes = rig.createPanes({ findMs: 60000 });
     let made;
     rig.launching(async () => { made = await rig.program(); });
     await rig.panes.open("t1", "app");
@@ -87,6 +87,7 @@ describe("program panes", XVFB, () => {
     rig.launching(async () => { made.push(await rig.program()); });
     await rig.panes.open("t1", "app");
     await rig.panes.open("t2", "app");
+    rig.life.running = false;
     await made[1].x.destroyWindow(made[1].w);
     await until(() => rig.states.includes("t2:closed"), "t2 closed");
     await rig.panes.releaseAll();
@@ -96,7 +97,6 @@ describe("program panes", XVFB, () => {
 
   // A splash, then the main window (CLion): the tab follows the launched process to its next window.
   it("a first window that goes while its program runs gives the tab to that program's next window", async () => {
-    rig.panes = rig.createPanes({ pidAlive: (pid) => pid === 4242 });
     let splash;
     rig.launching(async () => { splash = await rig.program(); });
     await rig.panes.open("t1", "app");
@@ -117,7 +117,6 @@ describe("program panes", XVFB, () => {
   // CLion on kwin (2026-12-18): its next window is listed, then the splash is unmapped, and the
   // destroy comes 5 ms later, after a round trip has already answered.
   it("a first window unmapped, then destroyed a moment later, still gives the tab to the next window", async () => {
-    rig.panes = rig.createPanes({ pidAlive: () => true });
     let splash;
     rig.launching(async () => { splash = await rig.program(); });
     await rig.panes.open("t1", "app");
@@ -131,7 +130,6 @@ describe("program panes", XVFB, () => {
   });
 
   it("a held window its running program only unmaps (to a tray) goes back to the desktop", async () => {
-    rig.panes = rig.createPanes({ pidAlive: () => true });
     let made;
     rig.launching(async () => { made = await rig.program(); });
     await rig.panes.open("t1", "app");
@@ -142,7 +140,6 @@ describe("program panes", XVFB, () => {
   });
 
   it("a pane hidden or moved while its program is between windows takes the next window there", async () => {
-    rig.panes = rig.createPanes({ pidAlive: () => true });
     let splash;
     rig.launching(async () => { splash = await rig.program(); });
     await rig.panes.open("t1", "app");
@@ -160,17 +157,16 @@ describe("program panes", XVFB, () => {
   });
 
   it("a first window that goes closes its tab when no next window comes, at once when its program ends", async () => {
-    let alive = true;
-    rig.panes = rig.createPanes({ pidAlive: () => alive, findMs: 300 });
+    rig.panes = rig.createPanes({ findMs: 300 });
     const made = [];
     rig.launching(async () => { made.push(await rig.program()); });
     await rig.panes.open("t1", "app");
     await made[0].x.destroyWindow(made[0].w);
     await until(() => rig.states.includes("t1:closed"), "closed after the bounded search");
-    rig.panes = rig.createPanes({ pidAlive: () => alive, findMs: 60000 });
+    rig.panes = rig.createPanes({ findMs: 60000 });
     await rig.panes.open("t2", "app");
     await made[1].x.destroyWindow(made[1].w);
-    alive = false;
+    rig.life.running = false;
     await until(() => rig.states.includes("t2:closed"), "closed once the program ended, long before the bound");
     assert.deepEqual(rig.panes.held(), []);
   });

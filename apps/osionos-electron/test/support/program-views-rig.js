@@ -49,9 +49,11 @@ function rig({ env = enabled, configFile, optInFile, confirmOptIn, platform = "l
     if (openFails) throw new Error(xError);
     return { ok: true };
   }
+  const made = {};
   const panesModule = {
     readWindowManager: async () => wm,
     createProgramPanes: (options) => {
+      made.options = options;
       calls.push(["panes", options.host, options.ownPid === process.pid]);
       options.onState("t1", "held");
       return {
@@ -67,7 +69,7 @@ function rig({ env = enabled, configFile, optInFile, confirmOptIn, platform = "l
   };
   const modules = async () => { loads.push("x11"); return { wire, panesModule }; };
   const options = { window: () => win, systemApps: {}, scaleOf: () => 1, modules, platform, ozone, env, configFile, optInFile, confirmOptIn };
-  return { views: createProgramViews(options), calls, loads, win, options, drop: () => x11Events.at(-1)({ type: "closed" }) };
+  return { views: createProgramViews(options), calls, loads, win, options, made, drop: () => x11Events.at(-1)({ type: "closed" }) };
 }
 
 module.exports = { parseDisplay, session, enabled, xError, tempDir, rig };

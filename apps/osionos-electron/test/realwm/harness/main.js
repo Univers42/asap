@@ -8,6 +8,7 @@
 const electron = require("electron");
 const { app, BrowserWindow, Menu, ipcMain, screen } = electron;
 const { spawn } = require("node:child_process");
+const { randomUUID } = require("node:crypto");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const readline = require("node:readline");
@@ -37,13 +38,20 @@ function parseCommand(raw) {
   return text.split(/\s+/);
 }
 
+// gio's part of a launch, as native/systemApps.mjs gets it (QC1): a per-launch token in the
+// environment, and GIO_LAUNCHED_DESKTOP_FILE_PID naming the shell's pid, which exec keeps for the
+// program. The launch then answers the one process it started, or a hand-off.
 const systemApps = {
   async launch() {
     const argv = parseCommand(process.env.HARNESS_CMD);
     if (!argv.length) return { ok: false, reason: "no_cmd" };
-    const child = spawn(argv[0], argv.slice(1), { env: childEnv(), stdio: "ignore", detached: true });
+    const { LAUNCH_TOKEN, SELF_PID, launchTick, recordLaunch } = await import(pathToFileURL(path.join(NATIVE_DIR, "launchRecord.mjs")).href);
+    const token = randomUUID();
+    const after = await launchTick();
+    const env = { ...childEnv(), [LAUNCH_TOKEN]: token };
+    const child = spawn("/bin/sh", ["-c", `export ${SELF_PID}=$$; exec "$@"`, "sh", ...argv], { env, stdio: "ignore", detached: true });
     child.unref();
-    return { ok: true };
+    return { ok: true, ...(await recordLaunch({ id: "app1", name: "app1", token, after, waitMs: 5000 })) };
   },
   windowClass: async () => process.env.HARNESS_CLASS || "",
 };

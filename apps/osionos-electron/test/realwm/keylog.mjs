@@ -1,10 +1,12 @@
 // Tiny X11 test client for PP7 and PP10: maps a normal window, optionally ignores
 // WM_DELETE_WINDOW, and prints the running count of KeyPress events to stdout.
+import { hostname } from "node:os";
 import { connectX11 } from "../../native/x11Wire.mjs";
 
 const XA_CARDINAL = 6;
 const XA_ATOM = 4;
 const XA_STRING = 31;
+const WM_CLIENT_MACHINE = 36;
 const WM_CLASS = 67;
 const KEY_PRESS_MASK = 0x1;
 const KEY_PRESS_EVENT = 2;
@@ -36,6 +38,7 @@ async function main() {
   const win = await x11.createWindow({ parent: x11.root, x: opts.x, y: opts.y, width: opts.w, height: opts.h });
   const wmClass = Buffer.from(`${opts.cls}\0${opts.cls}\0`, "latin1");
   await x11.changeProperty(win, WM_CLASS, XA_STRING, wmClass);
+  await x11.changeProperty(win, WM_CLIENT_MACHINE, XA_STRING, Buffer.from(hostname(), "latin1"));
   await x11.changeProperty(win, pidAtom, XA_CARDINAL, [process.pid]);
   await x11.changeProperty(win, typeAtom, XA_ATOM, [normalAtom]);
   await x11.changeProperty(win, protoAtom, XA_ATOM, [delAtom]);

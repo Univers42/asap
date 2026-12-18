@@ -11,7 +11,8 @@
 // apply a move gets the pane hidden ("hidden") until the next move places it.
 
 import { EVENT_MASK, clientMessage } from "./x11Wire.mjs";
-import { internAtoms, processRunning } from "./programWindow.mjs";
+import { internAtoms } from "./programWindow.mjs";
+import { askToClose, isCloseTarget, ownerDeps } from "./programOwner.mjs";
 import { createProgramFinder } from "./programFind.mjs";
 import { holdWindow, releaseWindow } from "./programHold.mjs";
 
@@ -34,7 +35,7 @@ const WM_SIZE_HINTS = 41;
 const OWN_SIZES_KEPT = 8;
 const quietly = (p) => p.catch(() => undefined);
 
-export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onState, scale = () => 1, timers = globalThis, findMs = FIND_MS, closeGraceMs = CLOSE_GRACE_MS, placeCheckMs = PLACE_CHECK_MS, pidAlive = processRunning }) {
+export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onState, scale = () => 1, timers = globalThis, findMs = FIND_MS, closeGraceMs = CLOSE_GRACE_MS, placeCheckMs = PLACE_CHECK_MS, owner = ownerDeps() }) {
   const tabs = new Map();
   let atoms = null;
   let watching = false;
@@ -50,9 +51,8 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     await quietly(x11.changeWindowAttributes(host, { eventMask: on ? EVENT_MASK.structure : 0 }));
   }
   const isHeld = (w) => [...tabs.values()].some((t) => t.window === w);
-  const finder = createProgramFinder({ x11, ownPid, launch, windowClass, isHeld, timers, findMs, pidAlive });
+  const finder = createProgramFinder({ x11, ownPid, launch, windowClass, isHeld, timers, findMs, owner });
   const settleWatch = () => watch(tabs.size > 0 || finder.count() > 0);
-  const windowPid = (w) => x11.getProperty(w, atoms._NET_WM_PID, 6).then((p) => p.values[0] ?? 0, () => 0);
 
   // PP7g: the one place main moves the keyboard. `activate` also asks the window manager to make
   // the target the active window, the way a pager does.
@@ -93,24 +93,25 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     return (await hold(tabId, got.window, got.found)) ? { ok: true } : { ok: false, reason: "hold_failed" };
   }
 
-  // `found` (the class and the client list before the launch) is what a search for the program's
-  // next window needs; `local` puts a window that takes over a placed tab where the last one was.
+  // `found` (the class, the client list before the launch, the launch record) is what a search for
+  // the next window needs; `local` puts a window that takes over a placed tab where the last one was.
   async function hold(tabId, window, found, local = null) {
     const held = await holdWindow(x11, atoms, { window, host, ownPid }).catch(() => null);
     if (!held) return false;
-    const tab = { window, ...held, ...found, pid: await windowPid(window), shown: false, hidden: false, local, seq: 0, want: null, ownSizes: [], fights: [] };
+    const tab = { window, ...held, ...found, shown: false, hidden: false, local, seq: 0, want: null, ownSizes: [], fights: [] };
     tabs.set(tabId, tab);
     onState(tabId, "held");
     if (local) await quietly(moveOver(tabId, tab));
     return true;
   }
 
-  // A first window that goes while its process runs (CLion's splash): the tab waits up to findMs
-  // for that process's next window of the class, and closes when none comes or the process ends.
+  // LP4: a first window that goes while its recorded process runs (CLion's splash): the tab waits up
+  // to findMs for that process's next window of the class, and closes when none comes or it ends.
   async function followNext(tabId, tab) {
     const held = await finder.search(tabId, async (job) => {
+      if (!(await owner.runs(tab.record))) return false;
       const window = await finder.nextWindow(atoms, tab, job);
-      return Boolean(window) && hold(tabId, window, { cls: tab.cls, before: tab.before }, tab.local);
+      return Boolean(window) && hold(tabId, window, { cls: tab.cls, before: tab.before, record: tab.record }, tab.local);
     }, tab);
     if (!held) onState(tabId, "closed");
     await settleWatch();
@@ -181,15 +182,14 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     await settleWatch();
   }
 
-  // PH8/PP10: the tab has gone. The program is hidden and asked to close; one still running after
-  // the grace (it asked to save, or ignored the ask) goes back to the desktop. Never killed, never
-  // left hidden without a tab.
+  // PH8/PP10/LP5: the tab has gone. The launched process's own window is hidden and asked to close
+  // (any other window is released, never asked); one still running after the grace (it asked to
+  // save, or ignored the ask) goes back to the desktop. Never killed, never left hidden without a tab.
   async function close(tabId) {
     if (finder.stop(tabId)) return { released: true };
     const tab = tabs.get(tabId);
     if (!tab) return { released: true };
-    const protocols = await x11.getProperty(tab.window, atoms.WM_PROTOCOLS, 4).catch(() => ({ values: [] }));
-    if (!protocols.values.includes(atoms.WM_DELETE_WINDOW)) {
+    if (!(await isCloseTarget(x11, atoms, tab.window, tab.record, owner).catch(() => false))) {
       await release(tabId);
       return { released: true };
     }
@@ -197,7 +197,7 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     tab.seq += 1;
     tab.closing = true;
     await hideBox(tab);
-    await quietly(x11.sendEvent(tab.window, 0, clientMessage(tab.window, atoms.WM_PROTOCOLS, atoms.WM_DELETE_WINDOW)));
+    await quietly(askToClose(x11, atoms, tab.window));
     timers.setTimeout(() => { if (tabs.get(tabId) === tab) void release(tabId); }, closeGraceMs);
     return { closing: true };
   }
@@ -239,7 +239,7 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     if (e.type === "destroy") {
       tabs.delete(id);
       void quietly(x11.destroyWindow(tab.box));
-      if (!tab.closing && tab.pid > 0 && pidAlive(tab.pid)) return void followNext(id, tab);
+      if (!tab.closing && tab.record) return void followNext(id, tab);
       onState(id, "closed");
       void settleWatch();
     } else if (e.type === "unmap") void releaseUnlessDestroyed(id, tab);

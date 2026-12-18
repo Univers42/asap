@@ -54,13 +54,15 @@ case_pp9_raise() {
   stop_harness
 }
 
+# Kate is launched as its shelf entry runs it (Exec=kate -b %U): without -b it forks and exits, and a
+# launch that forks is a handoff (QC1), so it would open outside and never be held.
 kate_title() { xprop -id "$1" _NET_WM_NAME 2>/dev/null | sed -n 's/.*= "\(.*\)"/\1/p'; }
 
 # PP2: A = ASAP's window connection, B = the connection that owns the container, kill9 = both.
 case_pp2() {
   local mode="$1" n="$2" out="$3" i kpid par title alive view bpar
   for i in $(seq "$n"); do
-    harness_open '["kate","-n"]' kate "${WIRING:-panes}" || { echo "run=$i FAIL open_failed" >>"$out"; stop_harness; continue; }
+    harness_open '["kate","-b","-n"]' kate "${WIRING:-panes}" || { echo "run=$i FAIL open_failed" >>"$out"; stop_harness; continue; }
     kpid="$(pid_of "$PROG")"
     click_pane
     xdotool key ctrl+n; sleep 0.3
@@ -116,7 +118,7 @@ case_pp10() {
   done
   pp10_control "$out"
   for i in $(seq "$((n > 5 ? 5 : n))"); do
-    harness_open '["kate","-n"]' kate "${WIRING:-panes}" || { echo "kate run=$i FAIL setup" >>"$out"; stop_harness; continue; }
+    harness_open '["kate","-b","-n"]' kate "${WIRING:-panes}" || { echo "kate run=$i FAIL setup" >>"$out"; stop_harness; continue; }
     kpid="$(pid_of "$PROG")"
     click_pane; xdotool key ctrl+n; sleep 0.3; xdotool type --delay 10 "unsaved"; sleep 0.3
     before="$(kate_windows "$kpid")"

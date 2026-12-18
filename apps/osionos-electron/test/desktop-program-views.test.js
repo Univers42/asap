@@ -97,6 +97,15 @@ describe("connecting on demand", () => {
     await views.available();
     assert.deepEqual(calls, [["connect", ":0"], ["panes", 0x400004, true]]);
   });
+
+  it("LP1 every launch asks for the launch record, so a tab holds only the process ASAP started", async () => {
+    const { views, options, made } = rig();
+    const asked = [];
+    options.systemApps.launch = async (...args) => { asked.push(args); return { ok: true, handoff: "flatpak" }; };
+    await views.available();
+    assert.deepEqual(await made.options.launch("kate"), { ok: true, handoff: "flatpak" });
+    assert.deepEqual(asked, [["kate", { record: true }]]);
+  });
 });
 
 describe("the channels", () => {

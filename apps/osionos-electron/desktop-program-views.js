@@ -21,7 +21,7 @@ function createPanes({ panesModule, systemApps, scaleOf }, win, x11) {
     x11,
     host: win.getNativeWindowHandle().readUInt32LE(0),
     ownPid: process.pid,
-    launch: (id) => systemApps.launch(id),
+    launch: (id) => systemApps.launch(id, { record: true }),
     windowClass: (id) => systemApps.windowClass(id),
     onState: (tabId, state) => { if (!win.isDestroyed()) win.webContents.send("programs:state", { tabId, state }); },
     scale: () => scaleOf(win),

@@ -1,12 +1,15 @@
-// Which window is the program's (devil ruling S9 PP4), and which window manager runs (PP12): the
-// read-only half of a program pane. Nothing here changes a window.
+// Which window is the program's (devil ruling S9 PP4, LP2), and which window manager runs (PP12):
+// the read-only half of a program pane. Nothing here changes a window.
 //
 // Caveat: the program's window is told apart by appearing in _NET_CLIENT_LIST after the launch,
-// as a normal top-level (no WM_TRANSIENT_FOR) of another process, carrying the entry's window
-// class. A program that opens two such windows at once, or one that maps its window under another
-// class, is left outside ("opened_outside") rather than guessed; one that never names a class is
-// never held. "no_new_window" means no new client at all; a window another program opened meanwhile
-// turns it into "opened_outside", and a tray-only program is not told apart from a slow one.
+// as a normal top-level (no WM_TRANSIENT_FOR) carrying the entry's window class, owned by the one
+// process the launch recorded (programOwner.mjs). A program that opens two such windows at once,
+// or one that maps its window under another class, is left outside ("opened_outside") rather than
+// guessed; one that never names a class is never held. "no_new_window" means no new client at
+// all; a window another program opened meanwhile turns it into "opened_outside", and a tray-only
+// program is not told apart from a slow one.
+
+import { ownsWindow } from "./programOwner.mjs";
 
 export const ATOM_NAMES = [
   "_NET_CLIENT_LIST", "_NET_WM_PID", "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_NORMAL", "_NET_WM_WINDOW_TYPE_DIALOG",
@@ -28,17 +31,6 @@ export async function internAtoms(x11) {
 
 const text = (values) => Buffer.from(values).toString("utf8");
 
-// Caveat: a process that exited but was not reaped yet (a zombie) still counts as running, so a
-// tab waits out the search for its program's next window; gio's children are reaped by init at once.
-export function processRunning(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return e.code === "EPERM";
-  }
-}
-
 /** PP12: the running EWMH window manager's name, or null when none answers. A check window that
  *  does not point at itself is a leftover of a manager that died, so it counts as none. */
 export async function readWindowManager(x11) {
@@ -50,14 +42,14 @@ export async function readWindowManager(x11) {
   return name.values.length ? text(name.values) : null;
 }
 
-/** PP4: a window main may hold for an entry of class `cls`; with `fromPid`, only that process's. */
-export async function isProgramWindow(x11, atoms, w, { cls, ownPid, isHeld, fromPid }) {
+/** PP4: a window shaped like the program window of an entry of class `cls`, whoever owns it. */
+export async function isProgramWindow(x11, atoms, w, { cls, ownPid, isHeld }) {
   if (!cls || isHeld(w)) return false;
   const read = (prop, type) => x11.getProperty(w, prop, type).then((p) => p.values, () => null);
   const [pid, type, transient, wmClass] = await Promise.all([
     read(atoms._NET_WM_PID, XA_CARDINAL), read(atoms._NET_WM_WINDOW_TYPE, XA_ATOM), read(WM_TRANSIENT_FOR, XA_WINDOW), read(WM_CLASS, XA_STRING),
   ]);
-  if (!pid?.length || !pid[0] || pid[0] === ownPid || (fromPid !== undefined && pid[0] !== fromPid)) return false;
+  if (pid?.[0] === ownPid) return false;
   if (!type || (type.length && !type.includes(atoms._NET_WM_WINDOW_TYPE_NORMAL))) return false;
   if (transient === null || transient.length) return false;
   return Buffer.from(wmClass ?? []).toString("latin1").toLowerCase().split("\0").includes(cls.toLowerCase());
@@ -68,9 +60,11 @@ export async function clientList(x11, atoms) {
   return list.format === 32 ? list.values : [];
 }
 
-/** Resolves the one new program window, or null when none or several came before `deadlineMs`
- *  or the job was aborted; `job.sawNew` says whether any new client came at all. A client-list change that lands while a check runs is checked again
- *  right after it, never dropped. `job.stop()` ends the search at once. */
+/** Resolves the one new program window `rules.record`'s process owns, or null when none or several
+ *  came before `deadlineMs` or the job was aborted. `job.sawNew` says whether any new client came at
+ *  all, `job.sawOutside` whether one of the entry's shape came from another owner. A client-list
+ *  change that lands while a check runs is checked again right after it, never dropped.
+ *  `job.stop()` ends the search at once. */
 export function findNewWindow({ x11, atoms, before, rules, job, timers, deadlineMs }) {
   return new Promise((resolve) => {
     let busy = false;
@@ -83,7 +77,11 @@ export function findNewWindow({ x11, atoms, before, rules, job, timers, deadline
       const fresh = (await clientList(x11, atoms).catch(() => [])).filter((w) => !before.has(w));
       if (fresh.length) job.sawNew = true;
       const ok = [];
-      for (const w of fresh) if (await isProgramWindow(x11, atoms, w, rules)) ok.push(w);
+      for (const w of fresh) {
+        if (!(await isProgramWindow(x11, atoms, w, rules))) continue;
+        if (await ownsWindow(x11, atoms, w, rules.record, rules.owner)) ok.push(w);
+        else job.sawOutside = true;
+      }
       busy = false;
       if (job.done) return;
       if (job.aborted || ok.length > 1) finish(null);

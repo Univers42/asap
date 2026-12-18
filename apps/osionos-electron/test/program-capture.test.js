@@ -112,15 +112,3 @@ describe("program capture", XVFB, () => {
     assert.ok((await atoms("_NET_WM_STATE")).includes(await rig.wm.internAtom("_KDE_NET_WM_STATE_SKIP_SWITCHER")));
   });
 });
-
-describe("program process", () => {
-  it("counts a process as running until it has exited, and one it may not signal as running", async () => {
-    const { processRunning } = await import("../native/programWindow.mjs");
-    const { spawn } = require("node:child_process");
-    assert.equal(processRunning(process.pid), true);
-    const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
-    await new Promise((resolve) => child.on("exit", resolve));
-    assert.equal(processRunning(child.pid), false, "exited and reaped");
-    if (process.getuid() !== 0) assert.equal(processRunning(1), true, "init, which this user may not signal");
-  });
-});
