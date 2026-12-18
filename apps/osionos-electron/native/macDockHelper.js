@@ -86,20 +86,31 @@ function boundsOf(e) {
 // MD8: exact pixel equality after rounding; AX reports points, the window server points too.
 const sameBounds = (a, b) => ["x", "y", "w", "h"].every((k) => Math.round(a[k]) === Math.round(b[k]));
 
+// An app that is still starting answers "cannot complete" (-25204) or "no value" (-25212): a cold
+// Calculator for ~346 ms (macOS 27.2.1, 2026-12-18). Only "API disabled" (-25211) means no trust.
+const AX_NOT_READY = [-25204, -25212];
+const AX_API_DISABLED = -25211;
+function axError(code) {
+  if (code === AX_API_DISABLED) return "not_trusted";
+  return AX_NOT_READY.indexOf(code) >= 0 ? "not_ready" : "no_ax";
+}
+
 function axWindows(pid) {
   const r = Ref();
-  if ($.AXUIElementCopyAttributeValue($.AXUIElementCreateApplication(pid), $("AXWindows"), r) !== 0) return null;
+  const code = $.AXUIElementCopyAttributeValue($.AXUIElementCreateApplication(pid), $("AXWindows"), r);
+  if (code !== 0) return { err: axError(code) };
   const arr = ObjC.castRefToObject(r[0]);
   const wins = [];
   for (let i = 0; i < arr.count; i++) wins.push(arr.objectAtIndex(i));
-  return wins;
+  return { wins };
 }
 
 // MD8, MD10: each AX window of the pid with its subrole and the one layer-0 entry of that pid with
 // exactly its bounds; "none" or "ambiguous" otherwise.
 function windowsOf(pid) {
-  const wins = axWindows(pid);
-  if (!wins) return { err: "no_ax" };
+  const read = axWindows(pid);
+  if (read.err) return { err: read.err };
+  const wins = read.wins;
   lastWindows[pid] = wins;
   const cg = windowList(ON_SCREEN | EXCLUDE_DESKTOP, 0).filter((e) => e.kCGWindowLayer === 0 && e.kCGWindowOwnerPID === pid).map((e) => ({ n: e.kCGWindowNumber, ...boundsOf(e) }));
   return {

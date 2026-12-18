@@ -3,7 +3,7 @@
 // and keeps its own window directly below it. Everything the helper touches is a pid this file
 // recorded at launch (MD9, QC5); nothing here reads the frontmost app (MD26).
 
-import { matchWindow } from "./macDockMatch.mjs";
+import { AFTER_LAUNCH, matchWindow } from "./macDockMatch.mjs";
 import { orderOnce, createSettleWatch } from "./macSettleWatch.mjs";
 import { createAlignWatch, isAligned } from "./macDockAlign.mjs";
 import { afterDeath } from "./macDockClient.mjs";
@@ -112,12 +112,12 @@ export function createMacDock(deps) {
     if (!started.ok) return { ok: false, reason: "launch_failed" };
     if (!started.record) { log(`[programs] ${appId} not docked: ${started.handoff}`); return { ok: false, reason: "opened_outside" }; }
     const { pid } = started.record;
-    const matched = await quiet(request("allow", [pid])) && await matchWindow({ request, pid, wait: deps.wait });
+    const matched = await quiet(request("allow", [pid])) && await matchWindow({ request, pid, wait: deps.wait, then: AFTER_LAUNCH });
     if (!matched || !matched.ok) {
       await quiet(request("drop", [pid]));
       records.forget(appId);
       log(`[programs] ${appId} not docked: ${matched ? matched.why : "helper"}`);
-      return { ok: false, reason: "opened_outside" };
+      return { ok: false, reason: matched && matched.why === "not_trusted" ? "not_trusted" : "opened_outside" };
     }
     const f = matched.frame;
     tabs.set(tabId, { appId, pid, n: matched.n, index: matched.index, saved: { x: f.x, y: f.y, width: f.w, height: f.h }, shown: false, dx: 0, dy: 0, size: null });

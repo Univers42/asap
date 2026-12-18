@@ -39,6 +39,8 @@ describe("judgeWindows", () => {
     assert.equal(judgeWindows({ wins: [win(0, { why: "ambiguous", n: 0 })] }).why, "ambiguous");
     assert.equal(judgeWindows({ wins: [] }).why, "none");
     assert.equal(judgeWindows({ err: "no_ax" }).why, "no_ax");
+    assert.equal(judgeWindows({ err: "not_ready" }).why, "not_ready");
+    assert.equal(judgeWindows({ err: "not_trusted" }).why, "not_trusted");
   });
 });
 
@@ -64,12 +66,34 @@ describe("matchWindow", () => {
     const r = rig([{ wins: [] }, { wins: [win(2)] }]);
     assert.deepEqual(await matchWindow({ request: r.request, pid: 42, wait: r.wait }), { ok: true, index: 2, n: 902, frame });
   });
-  it("stops at once on two windows, ambiguous, or a dead helper (MD10)", async () => {
-    const { matchWindow } = await load();
-    for (const [reply, why] of [[{ wins: [win(0), win(1)] }, "two_windows"], [{ wins: [win(0, { why: "ambiguous" })] }, "ambiguous"], [new Error("dead"), "dead"]]) {
+  it("stops at once on two windows, ambiguous, a refused trust, an AX error or a dead helper (MD10)", async () => {
+    const { matchWindow, AFTER_LAUNCH } = await load();
+    for (const [reply, why] of [[{ wins: [win(0), win(1)] }, "two_windows"], [{ wins: [win(0, { why: "ambiguous" })] }, "ambiguous"], [{ err: "not_trusted" }, "not_trusted"], [{ err: "no_ax" }, "no_ax"], [new Error("dead"), "dead"]]) {
       const r = rig([reply]);
-      assert.deepEqual(await matchWindow({ request: r.request, pid: 42, wait: r.wait }), { ok: false, why });
+      assert.deepEqual(await matchWindow({ request: r.request, pid: 42, wait: r.wait, then: AFTER_LAUNCH }), { ok: false, why });
       assert.equal(r.calls.length, 1);
     }
+  });
+  it("after a launch, keeps reading every 100 ms while the program is still starting, then binds", async () => {
+    const { matchWindow, AFTER_LAUNCH } = await load();
+    const starting = { err: "not_ready" };
+    const r = rig([starting, starting, starting, { wins: [] }, starting, { wins: [win(1)] }]);
+    const got = await matchWindow({ request: r.request, pid: 42, wait: r.wait, then: AFTER_LAUNCH });
+    assert.deepEqual(got, { ok: true, index: 1, n: 901, frame });
+    assert.deepEqual(r.waits, [30, 30, 60, 100, 100, 100]);
+  });
+  it("after a launch, gives up when no window came by the deadline", async () => {
+    const { matchWindow, AFTER_LAUNCH } = await load();
+    const r = rig(Array.from({ length: 500 }, () => ({ wins: [] })));
+    const got = await matchWindow({ request: r.request, pid: 42, wait: r.wait, then: AFTER_LAUNCH });
+    assert.deepEqual(got, { ok: false, why: "none" });
+    assert.equal(r.waits.reduce((a, b) => a + b, 0), AFTER_LAUNCH.untilMs);
+    assert.ok(r.waits.every((ms) => ms > 0 && ms <= AFTER_LAUNCH.everyMs));
+  });
+  it("without a launch schedule, a program still starting at 120 ms is left undocked", async () => {
+    const { matchWindow } = await load();
+    const r = rig([{ err: "not_ready" }, { err: "not_ready" }, { err: "not_ready" }]);
+    assert.deepEqual(await matchWindow({ request: r.request, pid: 42, wait: r.wait }), { ok: false, why: "not_ready" });
+    assert.deepEqual(r.waits, [30, 30, 60]);
   });
 });
