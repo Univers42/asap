@@ -63,9 +63,11 @@ describe("Linux desktop entries (AO112, AO118)", POSIX_ONLY, () => {
     const { apps } = await service("linux", at);
     const view = await apps.list();
     assert.deepEqual(view.apps.map((a) => [a.name, a.kind, a.source]), [["Terminal FR", "desktop", "system"], ["Tool", "desktop", "system"]]);
-    assert.ok(view.apps.every((a) => /^d[0-9a-f]{16}$/u.test(a.id) && !("path" in a) && !("wmClass" in a)), "the page gets ids, never paths (AO109)");
+    assert.ok(view.apps.every((a) => /^d[0-9a-f]{16}$/u.test(a.id) && !("path" in a) && !("wmClass" in a) && !("terminal" in a) && !("classDeclared" in a)), "the page gets ids, never paths (AO109)");
     assert.equal(await apps.windowClass(view.apps[0].id), "terminal", "Exec=terminal %U");
+    assert.deepEqual(await apps.windowMatch(view.apps[0].id), { cls: "terminal", declared: false, terminal: false }, "Exec=terminal %U");
     assert.equal(await apps.windowClass("d0000000000000000"), null);
+    assert.equal(await apps.windowMatch("d0000000000000000"), null);
   });
 
   it("answers from the cache, then reads a changed folder again (AO113, AO114)", async () => {
@@ -151,6 +153,21 @@ describe("a desktop entry's window class (program panes PH3)", () => {
     put(path.join(dir, "k.desktop"), entry("KCalc", "StartupWMClass=kcalc"));
     const scanned = await scanRoot({ dir, kind: "desktop" }, { platform: "linux", masked: new Set(), desktops: [] });
     assert.equal(scanned.apps[0].wmClass, "kcalc");
+  });
+
+  it("says whether the entry declared its class and runs in a terminal (LP7, LP11)", async () => {
+    const { parseDesktopEntry, scanRoot } = await load("systemAppScan.mjs");
+    const of = (extra) => {
+      const e = parseDesktopEntry(`[Desktop Entry]\nType=Application\nName=X\n${extra}\n`);
+      return [e.wmClass, e.classDeclared, e.terminal];
+    };
+    assert.deepEqual(of("Exec=htop\nTerminal=true"), ["htop", false, true]);
+    assert.deepEqual(of("Exec=kcalc\nStartupWMClass=Kcalc\nTerminal=false"), ["Kcalc", true, false]);
+    assert.deepEqual(of("Exec=x\nTerminal=yes"), ["x", false, false], "the spec's boolean is true or false");
+    const dir = path.join(root, "term", "applications");
+    put(path.join(dir, "htop.desktop"), entry("Htop", "Terminal=true"));
+    const scanned = await scanRoot({ dir, kind: "desktop" }, { platform: "linux", masked: new Set(), desktops: [] });
+    assert.deepEqual([scanned.apps[0].classDeclared, scanned.apps[0].terminal], [false, true]);
   });
 });
 

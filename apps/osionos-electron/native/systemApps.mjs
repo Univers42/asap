@@ -11,9 +11,9 @@ import { appId, currentDesktops, rootChanged, scanRoot, systemRoots } from "./sy
 import { iconFor } from "./systemAppIcons.mjs";
 import { LAUNCH_TOKEN, launchTick, recordLaunch } from "./launchRecord.mjs";
 
-// 2: a desktop entry carries wmClass; 3: and tryExec; 4: and whether it runs flatpak. An older
-// cache is read again once.
-const CACHE_VERSION = 4;
+// 2: a desktop entry carries wmClass; 3: and tryExec; 4: and whether it runs flatpak; 5: and
+// whether its class is declared and it runs in a terminal. An older cache is read again once.
+const CACHE_VERSION = 5;
 const PATH_EMPTY = Object.freeze({ folders: [], programs: [], hidden: [] });
 const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
 const isPathFile = (d) => d && strings(d.folders) && strings(d.programs) && strings(d.hidden);
@@ -186,6 +186,14 @@ export function createSystemApps({ file, cacheFile, iconDir, platform, env, home
     async windowClass(id) {
       const app = await byId(id);
       return app?.kind === "desktop" ? app.wmClass ?? null : null;
+    },
+    /** Main only, never sent to the page: what a started program's window is matched by (LP7,
+     *  LP11): a Linux desktop entry's class, whether the entry declared it (StartupWMClass) or it is
+     *  guessed from Exec, and whether the entry runs in a terminal; null for any other kind or an
+     *  unknown id. */
+    async windowMatch(id) {
+      const app = await byId(id);
+      return app?.kind === "desktop" ? { cls: app.wmClass ?? null, declared: app.classDeclared === true, terminal: app.terminal === true } : null;
     },
     /** Main only, never sent to the page: a macOS bundle's folder, which the docking backend
      *  needs to tell the launched process from others (S10 QC5); null for any other kind. */

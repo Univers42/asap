@@ -70,7 +70,10 @@ export function parseDesktopEntry(text, { lang = "", desktops = [] } = {}) {
     if (listOf(fields.NotShowIn).some((d) => desktops.includes(d))) return null;
   }
   const name = localized(fields, "Name", lang);
-  return name ? { name, icon: fields.Icon || null, wmClass: wmClassOf(fields), tryExec: fields.TryExec || null, flatpak: FLATPAK_RUN.test(fields.Exec || "") } : null;
+  return name ? {
+    name, icon: fields.Icon || null, wmClass: wmClassOf(fields), classDeclared: Boolean(fields.StartupWMClass),
+    terminal: fields.Terminal === "true", tryExec: fields.TryExec || null, flatpak: FLATPAK_RUN.test(fields.Exec || ""),
+  } : null;
 }
 
 /** The class a started program's window should carry: StartupWMClass, else the basename of the
@@ -127,7 +130,10 @@ async function entryOf({ kind, file, name, isDir, rel, context }) {
     masked.add(desktopId);
     const text = await readEntry(file);
     const entry = text && parseDesktopEntry(text, { lang, desktops });
-    return entry && { id: appId("desktop", desktopId), name: entry.name, kind: "desktop", path: file, desktopId, icon: entry.icon, wmClass: entry.wmClass, tryExec: entry.tryExec, flatpak: entry.flatpak || file.includes(FLATPAK_EXPORT) };
+    return entry && {
+      id: appId("desktop", desktopId), name: entry.name, kind: "desktop", path: file, desktopId, icon: entry.icon, wmClass: entry.wmClass,
+      classDeclared: entry.classDeclared, terminal: entry.terminal, tryExec: entry.tryExec, flatpak: entry.flatpak || file.includes(FLATPAK_EXPORT),
+    };
   }
   if ((kind === "shortcut" || (kind === "folder" && platform === "win32")) && lower.endsWith(".lnk")) {
     return UNINSTALL.test(stem(name)) ? null : { id: appId("shortcut", file), name: stem(name), kind: "shortcut", path: file };
