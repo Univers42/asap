@@ -243,6 +243,11 @@ stacking_pos() {
 is_viewable() { xwininfo -id "$1" 2>/dev/null | grep -q 'Map State: IsViewable'; }
 parent_id() { hex_to_dec "$(xwininfo -children -id "$1" 2>/dev/null | sed -n 's/.*Parent window id: \(0x[0-9a-fA-F]*\).*/\1/p')"; }
 pid_of() { xprop -id "$1" _NET_WM_PID 2>/dev/null | grep -o '[0-9]*$' || echo 0; }
+# kate answers SIGTERM on an unsaved document with a save prompt and stays: pp2 left one per
+# passing run, and from the 7th to 9th run on one of those prompts took the next run's typing (kwin,
+# 3 batches of 15; after this, 15/15). So a program the rig typed into ends with SIGKILL. Never pid 0 or empty:
+# kill 0 signals the rig's own process group.
+end_unsaved() { [ "${1:-0}" -gt 0 ] 2>/dev/null && kill -9 "$1" 2>/dev/null; return 0; }
 containers() { xdotool search --classname '^asap-program$' 2>/dev/null | wc -l; }
 root_children() { xwininfo -root -children 2>/dev/null | awk '/child(ren)?[:.]/ {print $1; exit}'; }
 shot() { import -window root "$OUT_DIR/$1" 2>/dev/null; }

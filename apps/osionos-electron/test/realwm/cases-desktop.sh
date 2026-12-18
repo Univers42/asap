@@ -83,7 +83,7 @@ case_pp2() {
     [ "$i" -eq 1 ] && shot "pp2-$mode-1.png"
     verdict "$out" "run=$i" "$([ "$alive" -eq 1 ] && [ "$view" -eq 1 ] && [ "$par" -ne "$BOX" ] && [[ "$title" == *"*"* ]] && echo 1 || echo 0)" \
       "alive=$alive viewable=$view parent=$par box=$BOX boxparent=$bpar containers=$(containers) title=$title"
-    kill "$kpid" 2>/dev/null
+    end_unsaved "$kpid"
     stop_harness
   done
 }
@@ -130,7 +130,7 @@ case_pp10() {
     title="$(kate_title "$PROG")"
     verdict "$out" "kate run=$i" "$(kill -0 "$kpid" 2>/dev/null && [ "$during" -gt "$before" ] && [ "$escapes" -le 3 ] && [[ "$title" == *"*"* ]] && echo 1 || echo 0)" \
       "visible_windows before=$before prompt=$during escapes=$escapes title=$title parent=$(parent_id "$PROG") box=$BOX"
-    kill "$kpid" 2>/dev/null
+    end_unsaved "$kpid"
     stop_harness
   done
 }
@@ -151,7 +151,7 @@ pp10_control() {
   during="$(kate_windows "$kpid")"
   escapes="$(answer_prompts "$kpid" "$before")"
   echo "control no_asap visible_windows before=$before prompt=$during escapes=$escapes" >>"$out"
-  kill "$kpid" 2>/dev/null
+  end_unsaved "$kpid"
 }
 
 # T-LP2a (LP2): a keylog of the entry's class already runs, and the launch only asks it for a new
