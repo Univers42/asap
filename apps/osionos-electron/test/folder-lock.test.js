@@ -65,17 +65,29 @@ describe("folder lock (F15)", () => {
     const dir = folder();
     let pokes = 0;
     const store = { reconcile: () => { pokes += 1; }, takeChanges: () => ({ changed: [], removed: [] }) };
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const w = watchWorkspace({ root: dir, store, onChange: () => {}, debounceMs: 50 });
-    fs.writeFileSync(path.join(dir, "seen.omd"), "x");
-    await new Promise((r) => setTimeout(r, 300));
-    assert.equal(pokes, 1, "a page write is seen");
-    pokes = 0;
-    const claim = lock.claimFolder(dir, { host: "desk", pid: 1 });
-    claim.check();
-    claim.check();
-    claim.release();
-    await new Promise((r) => setTimeout(r, 600));
-    w.close();
-    assert.equal(pokes, 0);
+    // WHY the count is drained, not read after a fixed 300 ms: macOS hands a new watch the
+    // folder's own creation (EB14, 68bd8fab0), which can land late on a loaded runner and read
+    // as a second poke. An assert thrown before close() kept the watch open, and the file never
+    // exited: the macOS job hung to its 15 min limit (run 50332270757). The page is written
+    // again until seen: a write made before FSEvents has started is dropped (5 of 100 under
+    // load on a Mac); the product's periodic rescan covers that, this test does not wait for it.
+    const quiet = async () => { for (let seen = -1; seen !== pokes; ) { seen = pokes; await wait(150); } };
+    try {
+      for (let waited = 0; pokes === 0 && waited < 5000; waited += 250) {
+        fs.writeFileSync(path.join(dir, "seen.omd"), `x${waited}`);
+        await wait(250);
+      }
+      assert.ok(pokes > 0, "a page write is seen");
+      await quiet();
+      const before = pokes;
+      const claim = lock.claimFolder(dir, { host: "desk", pid: 1 });
+      claim.check();
+      claim.check();
+      claim.release();
+      await wait(600);
+      assert.equal(pokes, before, "the lock file poked the watcher");
+    } finally { w.close(); }
   });
 });
