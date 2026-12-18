@@ -72,7 +72,7 @@ test("open docks the one recorded pid, hidden until placed, and reports held", a
   const t = setup();
   const dock = createMacDock(t.deps);
   assert.deepEqual(await dock.open("t1", "calc"), { ok: true });
-  assert.deepEqual(t.client.sent, [`allow ${PID}`, `windows ${PID}`, `bind ${PID} 0`, `hide ${PID}`]);
+  assert.deepEqual(t.client.sent, [`allow ${PID}`, `windows ${PID}`, `windows ${PID}`, `bind ${PID} 0`, `hide ${PID}`]);
   assert.deepEqual(t.states, ["t1:held"]);
   assert.deepEqual(await dock.open("t1", "calc"), { ok: false, reason: "busy" });
   assert.equal(dock.holding(), true);
@@ -109,7 +109,7 @@ test("place sets the frame and shows; place null hides; close restores the dock-
   t.client.sent.length = 0;
   await dock.place("t1", { x: 110, y: 140, width: 600, height: 400 });
   await settled();
-  assert.deepEqual(t.client.sent.slice(0, 2), [`set ${PID} 110 140 600 400`, `unhide ${PID}`]);
+  assert.deepEqual(t.client.sent.slice(0, 3), [`frame ${PID}`, `set ${PID} 110 140 600 400`, `unhide ${PID}`]);
   assert.ok(t.client.sent.includes("order 77 5"), "the settle watch orders the host under the program");
   t.client.sent.length = 0;
   await dock.place("t1", null);
@@ -256,4 +256,83 @@ test("MD20: misaligned after a move → hidden, re-docked on the next host activ
   await settled();
   assert.ok(t.client.sent.includes(`set ${PID} 110 140 600 400`), t.client.sent.join(","));
   assert.ok(t.client.sent.includes(`unhide ${PID}`));
+});
+
+test("MDR3: a tab closed while its program is still being matched is never hidden, and its pid is dropped", async () => {
+  const { createMacDock } = await load();
+  const t = setup({ client: fakeClient({ windows: () => ({ err: "not_ready", code: -25204 }) }) });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  t.deps.wait = () => gate;
+  const dock = createMacDock(t.deps);
+  const opening = dock.open("t1", "calc");
+  await settled();
+  assert.deepEqual(await dock.open("t1", "calc"), { ok: false, reason: "busy" }, "a pending match is state");
+  assert.deepEqual(await dock.close("t1"), { released: true });
+  release();
+  assert.deepEqual(await opening, { ok: false, reason: "closed" });
+  assert.ok(!t.client.sent.some((line) => line.startsWith("hide")), t.client.sent.join(", "));
+  assert.ok(t.client.sent.includes(`drop ${PID}`));
+  assert.deepEqual(t.forgotten, ["calc"]);
+  assert.deepEqual(t.states, []);
+  assert.equal(dock.holding(), false);
+});
+
+test("MDR3: releaseAll and a helper death cancel a pending match too", async () => {
+  const { createMacDock } = await load();
+  for (const end of [(dock) => dock.releaseAll(), (dock) => dock.helperDied("test")]) {
+    const t = setup({ client: fakeClient({ windows: () => ({ wins: [] }) }) });
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    t.deps.wait = () => gate;
+    const dock = createMacDock(t.deps);
+    const opening = dock.open("t1", "calc");
+    await settled();
+    await end(dock);
+    release();
+    assert.deepEqual(await opening, { ok: false, reason: "closed" });
+    assert.ok(!t.client.sent.some((line) => line.startsWith("hide")));
+  }
+});
+
+test("MDR1: the launch deadline counts from the open call, so a slow record leaves fewer reads", async () => {
+  const { createMacDock } = await load();
+  let clock = 0;
+  const t = setup({ client: fakeClient({ windows: () => ({ wins: [] }) }), clock: () => clock });
+  const launch = t.deps.records.launch;
+  t.deps.records.launch = async (...args) => { clock = 9_900; return launch(...args); };
+  assert.deepEqual(await createMacDock(t.deps).open("t1", "calc"), { ok: false, reason: "opened_outside" });
+  assert.equal(t.client.sent.filter((line) => line.startsWith("windows")).length, 3, "only the 30/60/120 ms reads fit");
+});
+
+test("MDR5: a refusal logs the raw AX code; -25211 while trusted is named, otherwise the line asks for Accessibility", async () => {
+  const { createMacDock } = await load();
+  const refused = { windows: () => ({ err: "not_trusted", code: -25211 }) };
+  const trusted = setup({ client: fakeClient({ ...refused, trust: () => ({ trusted: true }) }) });
+  assert.deepEqual(await createMacDock(trusted.deps).open("t1", "calc"), { ok: false, reason: "opened_outside" });
+  assert.ok(trusted.lines.some((line) => line.includes("no_ax (-25211 while trusted)")), trusted.lines.join("\n"));
+  const untrusted = setup({ client: fakeClient({ ...refused, trust: () => ({ trusted: false }) }) });
+  assert.deepEqual(await createMacDock(untrusted.deps).open("t1", "calc"), { ok: false, reason: "not_trusted" });
+  assert.ok(untrusted.lines.some((line) => line.includes("not_trusted (-25211)")), untrusted.lines.join("\n"));
+  const other = setup({ client: fakeClient({ windows: () => ({ err: "no_ax", code: -25200 }) }) });
+  assert.deepEqual(await createMacDock(other.deps).open("t1", "calc"), { ok: false, reason: "opened_outside" });
+  assert.ok(other.lines.some((line) => line.includes("no_ax (-25200)")));
+});
+
+test("MDR4: a docked window that was destroyed is undocked with a line when it would be shown, never re-matched", async () => {
+  const { createMacDock } = await load();
+  const t = setup({ client: fakeClient({ frame: () => ({ frame: null, code: -25202 }) }) });
+  const dock = createMacDock(t.deps);
+  await dock.open("t1", "calc");
+  t.client.sent.length = 0;
+  await dock.place("t1", { x: 110, y: 140, width: 600, height: 400 });
+  assert.ok(!t.client.sent.some((line) => line.startsWith("set ") && line.includes("110 140")), "never placed");
+  assert.ok(!t.client.sent.some((line) => line.startsWith("windows")), "no silent re-match");
+  assert.ok(t.lines.some((line) => line.includes("undocked: window_gone")));
+  assert.deepEqual(t.states, ["t1:held", "t1:released"]);
+  const busy = setup({ client: fakeClient({ frame: () => ({ frame: null, code: -25204 }) }) });
+  const busyDock = createMacDock(busy.deps);
+  await busyDock.open("t1", "calc");
+  await busyDock.place("t1", { x: 110, y: 140, width: 600, height: 400 });
+  assert.equal(busyDock.holding(), true, "a busy program (-25204) is not taken for gone");
 });

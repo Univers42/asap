@@ -98,7 +98,7 @@ function axError(code) {
 function axWindows(pid) {
   const r = Ref();
   const code = $.AXUIElementCopyAttributeValue($.AXUIElementCreateApplication(pid), $("AXWindows"), r);
-  if (code !== 0) return { err: axError(code) };
+  if (code !== 0) return { err: axError(code), code };
   const arr = ObjC.castRefToObject(r[0]);
   const wins = [];
   for (let i = 0; i < arr.count; i++) wins.push(arr.objectAtIndex(i));
@@ -109,7 +109,7 @@ function axWindows(pid) {
 // exactly its bounds; "none" or "ambiguous" otherwise.
 function windowsOf(pid) {
   const read = axWindows(pid);
-  if (read.err) return { err: read.err };
+  if (read.err) return { err: read.err, code: read.code };
   const wins = read.wins;
   lastWindows[pid] = wins;
   const cg = windowList(ON_SCREEN | EXCLUDE_DESKTOP, 0).filter((e) => e.kCGWindowLayer === 0 && e.kCGWindowOwnerPID === pid).map((e) => ({ n: e.kCGWindowNumber, ...boundsOf(e) }));
@@ -212,7 +212,11 @@ const COMMANDS = {
     bound[pid] = el;
     return { frame: frameOf(el) };
   },
-  frame: (a) => ({ frame: frameOf(boundOf(pidArg(a[0]))) }),
+  frame: (a) => {
+    const el = boundOf(pidArg(a[0]));
+    const f = frameOf(el);
+    return f ? { frame: f } : { frame: null, code: $.AXUIElementCopyAttributeValue(el, $("AXPosition"), Ref()) };
+  },
   set: (a) => setFrame(boundOf(pidArg(a[0])), { x: coord(a[1]), y: coord(a[2]), w: extent(a[3]), h: extent(a[4]) }),
   order: (a) => orderOf(windowNumber(a[0]), windowNumber(a[1])),
   hide: (a) => { const app = runningApp(pidArg(a[0])); return app.isNil() ? { err: "gone" } : { ok: app.hide }; },

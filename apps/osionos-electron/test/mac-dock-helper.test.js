@@ -16,7 +16,7 @@ const code = source.split("\n").filter((l) => !l.trimStart().startsWith("//")).j
 
 // A fake of the slice of JXA the helper touches: `$` is callable and carries the C functions. The
 // script ends in run(), so loading it consumes `input` exactly as osascript would.
-function fakeJxa({ input = [], windows = [], polls = [], axWindowsError = 0 } = {}) {
+function fakeJxa({ input = [], windows = [], polls = [], axWindowsError = 0, axPositionError = 0 } = {}) {
   const out = [];
   const calls = [];
   const data = (text) => ({ length: text.length, text });
@@ -39,7 +39,7 @@ function fakeJxa({ input = [], windows = [], polls = [], axWindowsError = 0 } = 
     AXIsProcessTrusted: () => { calls.push(["trust"]); return true; },
     AXIsProcessTrustedWithOptions: () => { calls.push(["trust-prompt"]); return false; },
     AXUIElementCreateApplication: (pid) => { calls.push(["ax-app", pid]); return { pid }; },
-    AXUIElementCopyAttributeValue: (el, attr, r) => { if (attr.js === "AXWindows" && axWindowsError) return axWindowsError; r[0] = AX[attr.js]; return r[0] ? 0 : -25205; },
+    AXUIElementCopyAttributeValue: (el, attr, r) => { if (attr.js === "AXWindows" && axWindowsError) return axWindowsError; if (attr.js === "AXPosition" && axPositionError) return axPositionError; r[0] = AX[attr.js]; return r[0] ? 0 : -25205; },
     AXUIElementSetAttributeValue: (el, attr) => { calls.push(["ax-set", attr.js]); return 0; },
     AXValueCreate: () => ({}),
     AXValueGetValue: () => true,
@@ -168,12 +168,21 @@ describe("macDockHelper.js command loop on a fake bridge", () => {
     assert.deepEqual(two.ask("2 windows 42").wins.map((w) => [w.n, w.why]), [[0, "ambiguous"]]);
   });
 
+  it("MDR4 a bound window whose frame cannot be read answers the AX code, so main can tell destroyed (-25202) from busy", () => {
+    const at = { kCGWindowNumber: 11, kCGWindowLayer: 0, kCGWindowOwnerPID: 42, kCGWindowBounds: { X: 0, Y: 0, Width: 0, Height: 0 } };
+    const { ask } = fakeJxa({ windows: [at], axPositionError: -25202 });
+    ask("1 allow 42");
+    ask("2 windows 42");
+    ask("3 bind 42 0");
+    assert.deepEqual(ask("4 frame 42"), { id: 4, frame: null, code: -25202 });
+  });
+
   it("MD8 names why the window list could not be read: still starting, not trusted, or another error", () => {
     // Measured on macOS 27.2.1 (2026-12-18): a cold-launched Calculator answers -25204 until ~346 ms.
     for (const [code, err] of [[-25204, "not_ready"], [-25212, "not_ready"], [-25211, "not_trusted"], [-25200, "no_ax"]]) {
       const { ask } = fakeJxa({ axWindowsError: code });
       ask("1 allow 42");
-      assert.deepEqual(ask("2 windows 42"), { id: 2, err }, String(code));
+      assert.deepEqual(ask("2 windows 42"), { id: 2, err, code }, String(code));
     }
   });
 });

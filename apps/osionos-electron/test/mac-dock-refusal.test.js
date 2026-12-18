@@ -33,4 +33,6 @@ test("Stage Manager reads the WindowManager preference; unreadable reads as on",
   const missingKey = Object.assign(new Error("Command failed: /usr/bin/defaults read com.apple.WindowManager GloballyEnabled\n2026-12-18 13:40:01.123 defaults[1234:5678] \nThe domain/default pair was not found.\nError: Could not find key 'GloballyEnabled' in domain 'com.apple.WindowManager'.\n"), { code: 1 });
   assert.equal(await readStageManager(answer(missingKey)), false);
   assert.equal(await readStageManager(answer(Object.assign(new Error("timed out"), { killed: true, code: null }))), true);
+  // MDR6: only the two "missing" wordings read as off; any other failure refuses.
+  assert.equal(await readStageManager(answer(Object.assign(new Error("Command failed: defaults\nOperation not permitted"), { code: 1 }))), true);
 });

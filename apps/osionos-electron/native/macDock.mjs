@@ -11,6 +11,7 @@ import { afterDeath } from "./macDockClient.mjs";
 // Caveat: a follow request is re-sent only when the host has been still this long; the helper ends
 // its own follow 100 ms after the last change (MD19), so a pause of 60–100 ms costs one extra request.
 const FOLLOW_RESEND_MS = 60;
+const AX_INVALID_ELEMENT = -25202;
 
 /**
  * deps:
@@ -25,6 +26,8 @@ const FOLLOW_RESEND_MS = 60;
 export function createMacDock(deps) {
   const { client, records, host, onState, log, timers = globalThis, now = () => Date.now() } = deps;
   const tabs = new Map();
+  // MDR3: a match in progress, by tab; close, releaseAll and a helper death cancel it.
+  const pending = new Map();
   const respawns = [];
   let front = null;
   let off = false;
@@ -67,6 +70,7 @@ export function createMacDock(deps) {
     const tab = tabs.get(front);
     if (!tab || !tab.shown) return true;
     const reply = await request("frame", [tab.pid]);
+    if (reply && !reply.frame && reply.code === AX_INVALID_ELEMENT) { await undock(front, "window_gone"); return true; }
     return isAligned(reply && reply.frame, expectedFrame(tab));
   }
 
@@ -108,16 +112,37 @@ export function createMacDock(deps) {
     if (refusal) return launchOutside(appId, refusal);
     const bundle = await deps.bundlePath(appId);
     if (!bundle) return launchOutside(appId, "opened_outside");
+    const job = { cancelled: false };
+    pending.set(tabId, job);
+    try { return await dockLaunched(tabId, appId, bundle, job); } finally { pending.delete(tabId); }
+  }
+
+  // MDR5: every refusal logs the raw AX code; -25211 while main is trusted says so and stays final.
+  async function refused(appId, matched) {
+    const why = matched ? matched.why : "helper";
+    if (why === "not_trusted" && (await quiet(request("trust", [])))?.trusted) {
+      log(`[programs] ${appId} not docked: no_ax (-25211 while trusted)`);
+      return { ok: false, reason: "opened_outside" };
+    }
+    log(`[programs] ${appId} not docked: ${why}${matched && matched.code !== undefined ? ` (${matched.code})` : ""}`);
+    return { ok: false, reason: why === "not_trusted" ? "not_trusted" : "opened_outside" };
+  }
+
+  async function dockLaunched(tabId, appId, bundle, job) {
+    const openedAt = now();
     const started = await records.launch(appId, bundle, () => deps.launch(appId));
     if (!started.ok) return { ok: false, reason: "launch_failed" };
     if (!started.record) { log(`[programs] ${appId} not docked: ${started.handoff}`); return { ok: false, reason: "opened_outside" }; }
     const { pid } = started.record;
-    const matched = await quiet(request("allow", [pid])) && await matchWindow({ request, pid, wait: deps.wait, then: AFTER_LAUNCH });
-    if (!matched || !matched.ok) {
+    // MDR1: the launch deadline counts from the `open -a` call, not from the record.
+    const then = { ...AFTER_LAUNCH, untilMs: AFTER_LAUNCH.untilMs - (now() - openedAt) };
+    const cancelled = () => job.cancelled;
+    const matched = !cancelled() && await quiet(request("allow", [pid])) && await matchWindow({ request, pid, wait: deps.wait, then, cancelled });
+    if (!matched || !matched.ok || cancelled()) {
       await quiet(request("drop", [pid]));
       records.forget(appId);
-      log(`[programs] ${appId} not docked: ${matched ? matched.why : "helper"}`);
-      return { ok: false, reason: matched && matched.why === "not_trusted" ? "not_trusted" : "opened_outside" };
+      // MDR3: a cancelled match leaves the program where it opened, never hidden.
+      return cancelled() ? { ok: false, reason: "closed" } : refused(appId, matched);
     }
     const f = matched.frame;
     tabs.set(tabId, { appId, pid, n: matched.n, index: matched.index, saved: { x: f.x, y: f.y, width: f.w, height: f.h }, shown: false, dx: 0, dy: 0, size: null });
@@ -127,7 +152,15 @@ export function createMacDock(deps) {
     return { ok: true };
   }
 
+  // MDR4: the bound window was destroyed (a picker or a splash that closed). AX says so with
+  // -25202; a busy program answers other codes and is not taken for gone.
+  async function windowGone(tab) {
+    const reply = await quiet(request("frame", [tab.pid]));
+    return Boolean(reply) && !reply.frame && reply.code === AX_INVALID_ELEMENT;
+  }
+
   async function show(tabId, tab, rect) {
+    if (await windowGone(tab)) { await undock(tabId, "window_gone"); return; }
     await setFrame(tab, rect);
     const b = host.bounds();
     tab.dx = rect.x - b.x;
@@ -153,6 +186,7 @@ export function createMacDock(deps) {
   // MD25: the helper is gone and with it every bound window. Programs go back to their dock-time
   // frames when the helper may come back; with the helper off they keep their last frame.
   async function helperDied(reason) {
+    for (const job of pending.values()) job.cancelled = true;
     settle.stop();
     align.stop();
     const lost = [...tabs.entries()];
@@ -188,7 +222,7 @@ export function createMacDock(deps) {
     isOff: () => off,
     async open(tabId, appId) {
       if (off) return { ok: false, reason: "helper_off" };
-      if (tabs.has(tabId)) return { ok: false, reason: "busy" };
+      if (tabs.has(tabId) || pending.has(tabId)) return { ok: false, reason: "busy" };
       return dock(tabId, appId);
     },
     async place(tabId, rect) {
@@ -202,10 +236,13 @@ export function createMacDock(deps) {
       }
     },
     async close(tabId) {
+      const job = pending.get(tabId);
+      if (job) job.cancelled = true;
       await undock(tabId, "closed");
       return { released: true };
     },
     async releaseAll() {
+      for (const job of pending.values()) job.cancelled = true;
       for (const tabId of [...tabs.keys()]) await undock(tabId, "closed");
     },
     holding: () => tabs.size > 0,

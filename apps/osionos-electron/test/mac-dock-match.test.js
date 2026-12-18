@@ -31,7 +31,7 @@ function rig(replies) {
 describe("judgeWindows", () => {
   it("keeps exactly one standard window with one entry", async () => {
     const { judgeWindows } = await load();
-    assert.deepEqual(judgeWindows({ wins: [win(0), { i: 1, std: false, frame, n: 0, why: "none" }] }), { why: "ok", win: win(0) });
+    assert.deepEqual(judgeWindows({ wins: [win(0), { i: 1, std: false, frame, n: 0, why: "none" }] }), { why: "ok", win: win(0), key: "0:900:10:20:300:200:1" });
   });
   it("refuses two standard windows, an ambiguous one and a helper error", async () => {
     const { judgeWindows } = await load();
@@ -47,11 +47,11 @@ describe("judgeWindows", () => {
 describe("matchWindow", () => {
   it("first reads at 30 ms and binds the window it found (MD8)", async () => {
     const { matchWindow } = await load();
-    const r = rig([{ wins: [win(0)] }]);
+    const r = rig([{ wins: [win(0)] }, { wins: [win(0)] }]);
     const got = await matchWindow({ request: r.request, pid: 42, wait: r.wait });
     assert.deepEqual(got, { ok: true, index: 0, n: 900, frame });
-    assert.deepEqual(r.waits, [30]);
-    assert.deepEqual(r.calls, [["windows", 42], ["bind", 42, 0]]);
+    assert.deepEqual(r.waits, [30, 100], "MDR2: bound only after a second, unchanged read 100 ms later");
+    assert.deepEqual(r.calls, [["windows", 42], ["windows", 42], ["bind", 42, 0]]);
   });
   it("retries at 60 and 120 ms, then leaves it undocked", async () => {
     const { matchWindow } = await load();
@@ -63,24 +63,24 @@ describe("matchWindow", () => {
   });
   it("binds on a retry", async () => {
     const { matchWindow } = await load();
-    const r = rig([{ wins: [] }, { wins: [win(2)] }]);
+    const r = rig([{ wins: [] }, { wins: [win(2)] }, { wins: [win(2)] }]);
     assert.deepEqual(await matchWindow({ request: r.request, pid: 42, wait: r.wait }), { ok: true, index: 2, n: 902, frame });
   });
   it("stops at once on two windows, ambiguous, a refused trust, an AX error or a dead helper (MD10)", async () => {
     const { matchWindow, AFTER_LAUNCH } = await load();
-    for (const [reply, why] of [[{ wins: [win(0), win(1)] }, "two_windows"], [{ wins: [win(0, { why: "ambiguous" })] }, "ambiguous"], [{ err: "not_trusted" }, "not_trusted"], [{ err: "no_ax" }, "no_ax"], [new Error("dead"), "dead"]]) {
+    for (const [reply, want] of [[{ wins: [win(0), win(1)] }, { why: "two_windows" }], [{ wins: [win(0, { why: "ambiguous" })] }, { why: "ambiguous" }], [{ err: "not_trusted", code: -25211 }, { why: "not_trusted", code: -25211 }], [{ err: "no_ax", code: -25200 }, { why: "no_ax", code: -25200 }], [new Error("dead"), { why: "dead" }]]) {
       const r = rig([reply]);
-      assert.deepEqual(await matchWindow({ request: r.request, pid: 42, wait: r.wait, then: AFTER_LAUNCH }), { ok: false, why });
+      assert.deepEqual(await matchWindow({ request: r.request, pid: 42, wait: r.wait, then: AFTER_LAUNCH }), { ok: false, ...want }, "MDR5: the raw AX code travels with the refusal");
       assert.equal(r.calls.length, 1);
     }
   });
   it("after a launch, keeps reading every 100 ms while the program is still starting, then binds", async () => {
     const { matchWindow, AFTER_LAUNCH } = await load();
     const starting = { err: "not_ready" };
-    const r = rig([starting, starting, starting, { wins: [] }, starting, { wins: [win(1)] }]);
+    const r = rig([starting, starting, starting, { wins: [] }, starting, { wins: [win(1)] }, { wins: [win(1)] }]);
     const got = await matchWindow({ request: r.request, pid: 42, wait: r.wait, then: AFTER_LAUNCH });
     assert.deepEqual(got, { ok: true, index: 1, n: 901, frame });
-    assert.deepEqual(r.waits, [30, 30, 60, 100, 100, 100]);
+    assert.deepEqual(r.waits, [30, 30, 60, 100, 100, 100, 100]);
   });
   it("after a launch, gives up when no window came by the deadline", async () => {
     const { matchWindow, AFTER_LAUNCH } = await load();
@@ -95,5 +95,26 @@ describe("matchWindow", () => {
     const r = rig([{ err: "not_ready" }, { err: "not_ready" }, { err: "not_ready" }]);
     assert.deepEqual(await matchWindow({ request: r.request, pid: 42, wait: r.wait }), { ok: false, why: "not_ready" });
     assert.deepEqual(r.waits, [30, 30, 60]);
+  });
+  it("MDR2 a window that changes between the two reads starts the pair again", async () => {
+    const { matchWindow, AFTER_LAUNCH } = await load();
+    const moved = { ...frame, x: 99 };
+    const r = rig([{ wins: [win(0)] }, { wins: [win(0, { frame: moved })] }, { wins: [win(0, { frame: moved })] }]);
+    assert.deepEqual(await matchWindow({ request: r.request, pid: 42, wait: r.wait, then: AFTER_LAUNCH }), { ok: true, index: 0, n: 900, frame });
+    assert.deepEqual(r.waits, [30, 100, 100]);
+  });
+  it("MDR2 a window that shows once and goes (a flash) is never bound", async () => {
+    const { matchWindow, AFTER_LAUNCH } = await load();
+    const r = rig([{ wins: [win(0)] }, ...Array.from({ length: 200 }, () => ({ wins: [] }))]);
+    assert.deepEqual(await matchWindow({ request: r.request, pid: 42, wait: r.wait, then: AFTER_LAUNCH }), { ok: false, why: "none" });
+    assert.equal(r.calls.filter(([c]) => c === "bind").length, 0);
+  });
+  it("MDR3 a cancelled match binds nothing and stops reading", async () => {
+    const { matchWindow, AFTER_LAUNCH } = await load();
+    let stop = false;
+    const r = rig([{ err: "not_ready" }, { wins: [win(0)] }, { wins: [win(0)] }]);
+    const request = async (c, a) => { const got = await r.request(c, a); stop = true; return got; };
+    assert.deepEqual(await matchWindow({ request, pid: 42, wait: r.wait, then: AFTER_LAUNCH, cancelled: () => stop }), { ok: false, why: "cancelled" });
+    assert.equal(r.calls.length, 1);
   });
 });
