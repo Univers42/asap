@@ -11,12 +11,25 @@ export TMPDIR="${TMPDIR:-/tmp}"
 RESULTS_ROOT="${REALWM_RESULTS:-$TMPDIR/realwm-results}"
 TYPED50="abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx"
 
+# <colon list> without the entries under the owner's HOME.
+without_home() {
+  local d kept=() IFS=:
+  for d in $1; do [[ "$d" == "$HOME"/* ]] || kept+=("$d"); done
+  echo "${kept[*]}"
+}
+
 # The rig never shares the owner's bus, HOME or config: it re-executes itself under its own
-# dbus-run-session with XDG dirs in a throwaway HOME, removed on exit.
+# dbus-run-session with XDG dirs in a throwaway HOME, removed on exit. A Plasma login lists the
+# owner's ~/.config/kdedefaults (kwinrc, kdeglobals) in XDG_CONFIG_DIRS and the owner's flatpak
+# exports in XDG_DATA_DIRS; those entries and the owner's gtkrc are dropped, so kwin and konsole
+# in the rig start from the system defaults.
 isolate() {
   [ -n "${REALWM_IN_DBUS:-}" ] && return 0
   export REALWM_IN_DBUS=1 REALWM_RUN_ID="realwm-$$-$RANDOM"
-  unset WAYLAND_DISPLAY ELECTRON_RUN_AS_NODE DBUS_SESSION_BUS_ADDRESS
+  unset WAYLAND_DISPLAY ELECTRON_RUN_AS_NODE DBUS_SESSION_BUS_ADDRESS GTK_RC_FILES GTK2_RC_FILES
+  XDG_CONFIG_DIRS="$(without_home "${XDG_CONFIG_DIRS:-/etc/xdg}")"
+  XDG_DATA_DIRS="$(without_home "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}")"
+  export XDG_CONFIG_DIRS XDG_DATA_DIRS
   export XDG_SESSION_TYPE=x11
   REALWM_HOME="$TMPDIR/realwm-home-$$"
   mkdir -p "$REALWM_HOME/.config" "$REALWM_HOME/.local/share" "$REALWM_HOME/.local/state" "$REALWM_HOME/.cache" "$REALWM_HOME/runtime"
