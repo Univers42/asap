@@ -14,6 +14,7 @@ const KINDS = {
   coord: (v) => Number.isFinite(v) && Math.abs(v) <= MAX_COORD,
   extent: (v) => Number.isFinite(v) && v >= 1 && v <= MAX_COORD,
   prompt: (v) => v === "prompt" || v === "check",
+  flag: (v) => v === 0 || v === 1,
 };
 
 export const COMMANDS = Object.freeze({
@@ -29,7 +30,7 @@ export const COMMANDS = Object.freeze({
   hide: ["pid"],
   unhide: ["pid"],
   hidden: ["pid"],
-  follow: ["window", "pid", "coord", "coord", "coord", "coord"],
+  follow: ["window", "pid", "coord", "coord", "coord", "coord", "flag"],
   unfollow: [],
 });
 

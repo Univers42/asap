@@ -16,7 +16,7 @@ const code = source.split("\n").filter((l) => !l.trimStart().startsWith("//")).j
 
 // A fake of the slice of JXA the helper touches: `$` is callable and carries the C functions. The
 // script ends in run(), so loading it consumes `input` exactly as osascript would.
-function fakeJxa({ input = [], windows = [], polls = [], axWindowsError = 0, axPositionError = 0 } = {}) {
+function fakeJxa({ input = [], windows = [], polls = [], axWindowsError = 0, axPositionError = 0, clock = { s: 0 } } = {}) {
   const out = [];
   const calls = [];
   const data = (text) => ({ length: text.length, text });
@@ -25,7 +25,11 @@ function fakeJxa({ input = [], windows = [], polls = [], axWindowsError = 0, axP
   const AX = { AXWindows: { count: 1, objectAtIndex: () => ({ win: 0 }) }, AXSubrole: { js: "AXStandardWindow" }, AXPosition: {}, AXSize: {} };
   Object.assign($, {
     NSMutableData: {
-      alloc: { initWithBase64EncodedStringOptions: () => ({ bytes: {}, mutableBytes: {} }) },
+      // A 16-byte buffer is an AX point or size; it is decoded so a test can read where a set put the window.
+      alloc: { initWithBase64EncodedStringOptions: (b64) => {
+        const bytes = Buffer.from(b64.js, "base64");
+        return { bytes: { pair: bytes.length === 16 ? [bytes.readDoubleLE(0), bytes.readDoubleLE(8)] : null }, mutableBytes: {} };
+      } },
       dataWithLength: () => ({ mutableBytes: {}, base64EncodedStringWithOptions: () => ZERO16 }),
     },
     NSString: { alloc: { initWithDataEncoding: (d) => ({ js: d.text }) } },
@@ -34,7 +38,7 @@ function fakeJxa({ input = [], windows = [], polls = [], axWindowsError = 0, axP
       fileHandleWithStandardOutput: { writeData: (line) => out.push(JSON.parse(line)) },
     },
     CGWindowListCopyWindowInfo: (options, rel) => { calls.push(["list", options, rel]); return windows; },
-    CFAbsoluteTimeGetCurrent: () => 0,
+    CFAbsoluteTimeGetCurrent: () => clock.s,
     NSRunningApplication: { runningApplicationWithProcessIdentifier: (pid) => { calls.push(["app", pid]); return { isNil: () => false, hide: true, unhide: true, hidden: false }; } },
     AXIsProcessTrusted: () => { calls.push(["trust"]); return true; },
     AXIsProcessTrustedWithOptions: () => { calls.push(["trust-prompt"]); return false; },
@@ -42,18 +46,18 @@ function fakeJxa({ input = [], windows = [], polls = [], axWindowsError = 0, axP
     AXUIElementSetMessagingTimeout: (el, seconds) => { calls.push(["ax-timeout", el, seconds]); return 0; },
     AXUIElementCreateApplication: (pid) => { calls.push(["ax-app", pid]); return { pid }; },
     AXUIElementCopyAttributeValue: (el, attr, r) => { if (attr.js === "AXWindows" && axWindowsError) return axWindowsError; if (attr.js === "AXPosition" && axPositionError) return axPositionError; r[0] = AX[attr.js]; return r[0] ? 0 : -25205; },
-    AXUIElementSetAttributeValue: (el, attr) => { calls.push(["ax-set", attr.js]); return 0; },
-    AXValueCreate: () => ({}),
+    AXUIElementSetAttributeValue: (el, attr, value) => { calls.push(["ax-set", attr.js, value.pair]); return 0; },
+    AXValueCreate: (type, bytes) => ({ pair: bytes.pair }),
     AXValueGetValue: () => true,
-    poll: () => {
-      calls.push(["poll"]);
+    poll: (fds, count, ms) => {
+      calls.push(["poll", ms]);
       const next = polls.length ? polls.shift() : 1;
       return typeof next === "function" ? next() : next;
     },
   });
   const ObjC = { import() {}, bindFunction: () => {}, deepUnwrap: (x) => x, castRefToObject: (x) => x };
   const context = vm.createContext({ ObjC, $, Ref: () => [], Uint8Array, Float64Array, Object, Number, String, JSON, Array, Math, Error });
-  vm.runInContext(`${source}\nthis.handle = handle; this.COMMANDS = COMMANDS;`, context, { filename: FILE });
+  vm.runInContext(`${source}\nthis.handle = handle; this.COMMANDS = COMMANDS; this.followTick = followTick; this.following = () => follow;`, context, { filename: FILE });
   return { context, out, calls, ask: (line) => JSON.parse(context.handle(line)) };
 }
 
@@ -155,7 +159,7 @@ describe("macDockHelper.js command loop on a fake bridge", () => {
   });
 
   it("MD27 a follow ticks while idle and still answers the next request", () => {
-    const { out, calls } = fakeJxa({ windows: [HOST], polls: [0, 0, 1], input: ["1 allow 42\n2 windows 42\n3 bind 42 0\n4 follow 9 42 20 30 -40 -60\n", "5 hide 42\n"] });
+    const { out, calls } = fakeJxa({ windows: [HOST], polls: [0, 0, 1], input: ["1 allow 42\n2 windows 42\n3 bind 42 0\n4 follow 9 42 20 30 -40 -60 0\n", "5 hide 42\n"] });
     assert.deepEqual(out.map((r) => [r.id, r.err ?? "ok"]), [[1, "ok"], [2, "ok"], [3, "ok"], [4, "ok"], [5, "ok"]]);
     assert.equal(calls.filter(([k]) => k === "poll").length >= 3, true, "stdin polled between ticks");
     assert.deepEqual(calls.filter(([k]) => k === "ax-set").map(([, a]) => a), ["AXPosition", "AXSize"], "placed and sized once; a still host costs nothing more");
@@ -165,7 +169,7 @@ describe("macDockHelper.js command loop on a fake bridge", () => {
     const host = structuredClone(HOST);
     const move = () => { host.kCGWindowBounds.X += 5; return 0; };
     const grow = () => { host.kCGWindowBounds.Width += 30; return 0; };
-    const { calls } = fakeJxa({ windows: [host], polls: [0, move, grow, 1], input: ["1 allow 42\n2 windows 42\n3 bind 42 0\n4 follow 9 42 20 30 -40 -60\n"] });
+    const { calls } = fakeJxa({ windows: [host], polls: [0, move, grow, 1], input: ["1 allow 42\n2 windows 42\n3 bind 42 0\n4 follow 9 42 20 30 -40 -60 0\n"] });
     assert.deepEqual(calls.filter(([k]) => k === "ax-set").map(([, a]) => a), ["AXPosition", "AXSize", "AXPosition", "AXPosition", "AXSize"]);
   });
 
@@ -195,5 +199,150 @@ describe("macDockHelper.js command loop on a fake bridge", () => {
       ask("1 allow 42");
       assert.deepEqual(ask("2 windows 42"), { id: 2, err, code }, String(code));
     }
+  });
+});
+
+// LB16 (ruling S10 re-rule, option 3a): the follow may lead the host by its own speed. Each tick is
+// driven by hand: the clock and the host move, then followTick runs, as the 4 ms poll would run it.
+// The host steps every ~25 ms, as a real drag measured on the Mac (MD-RESULTS, 23–33 ms).
+function followRig(flag) {
+  const host = structuredClone(HOST);
+  const clock = { s: 0 };
+  const rig = fakeJxa({ windows: [host], clock });
+  for (const line of ["1 allow 42", "2 windows 42", "3 bind 42 0", `4 follow 9 42 20 30 -40 -60 ${flag}`]) assert.equal(rig.ask(line).err, undefined, line);
+  const tick = (ms, x, y = host.kCGWindowBounds.Y) => {
+    clock.s = ms / 1000;
+    host.kCGWindowBounds.X = x;
+    host.kCGWindowBounds.Y = y;
+    rig.context.followTick();
+  };
+  const positions = () => rig.calls.filter(([kind, attr]) => kind === "ax-set" && attr === "AXPosition").map(([, , pair]) => pair);
+  return { ...rig, clock, tick, positions, following: () => rig.context.following() };
+}
+
+const DRAG = [[0, 100], [25, 125], [27, 130], [50, 150], [75, 200], [100, 180], [140, 180], [300, 180]];
+
+describe("macDockHelper.js LB16 follow extrapolation", () => {
+  it("toggle off places the program exactly at host + offset on every change, as before LB16", () => {
+    const rig = followRig(0);
+    for (const [ms, x] of DRAG) rig.tick(ms, x);
+    assert.deepEqual(rig.positions(), [[120, 80], [145, 80], [150, 80], [170, 80], [220, 80], [200, 80]]);
+    assert.equal(rig.following(), null, "ends 100 ms after the last change");
+  });
+
+  it("toggle on leads by the speed of the last two samples at least 4 ms apart, capped, and drops the lead on a turn", () => {
+    const rig = followRig(1);
+    for (const [ms, x] of DRAG) rig.tick(ms, x);
+    // 0: first tick, no lead. 25: 1000 px/s → 12. 27: 2 ms after the sample, the lead is held.
+    // 50: speed from the 25 ms sample, not the 27 ms one. 75: 2000 px/s → 24, capped at 16. 100: a turn.
+    assert.deepEqual(rig.positions(), [[120, 80], [157, 80], [162, 80], [182, 80], [236, 80], [200, 80]]);
+    assert.equal(rig.following(), null);
+  });
+
+  it("the 4 ms rule: a sample 3 ms after the last one carries no speed, one 4 ms after does", () => {
+    const three = followRig(1);
+    three.tick(0, 100);
+    three.tick(3, 103);
+    assert.deepEqual(three.positions().at(-1), [123, 80]);
+    const four = followRig(1);
+    four.tick(0, 100);
+    four.tick(4, 104);
+    assert.deepEqual(four.positions().at(-1), [136, 80]);
+  });
+
+  it("a change seen under 4 ms after the sample is placed with the held lead and leaves the sample alone", () => {
+    const rig = followRig(1);
+    for (const [ms, x] of [[0, 100], [25, 125], [27, 135], [50, 150]]) rig.tick(ms, x);
+    // Had 27 ms become the sample, 50 ms would lead by 15 px / 23 ms → 8 and land on 178.
+    assert.deepEqual(rig.positions(), [[120, 80], [157, 80], [167, 80], [182, 80]]);
+  });
+
+  it("caps the lead at 16 px on each axis, either way", () => {
+    const rig = followRig(1);
+    rig.tick(0, 100, 50);
+    rig.tick(25, 200, 0);
+    assert.deepEqual(rig.positions().at(-1), [236, 14]);
+  });
+
+  it("the first tick of a follow has one sample and places exactly, even mid-drag", () => {
+    const rig = followRig(1);
+    rig.tick(0, 400, 300);
+    assert.deepEqual(rig.positions(), [[420, 330]]);
+  });
+
+  it("a turn drops the lead on that axis only, and the next step in the new direction leads again", () => {
+    const rig = followRig(1);
+    for (const [ms, x, y] of [[0, 100, 50], [25, 125, 75], [50, 100, 100], [75, 75, 125]]) rig.tick(ms, x, y);
+    assert.deepEqual(rig.positions(), [[120, 80], [157, 117], [120, 142], [83, 167]]);
+  });
+
+  it("a stop puts the program back on the exact offset one host step later, and the follow ends after that", () => {
+    const rig = followRig(1);
+    for (const [ms, x] of [[0, 100], [25, 125], [50, 150], [60, 150]]) rig.tick(ms, x);
+    assert.deepEqual(rig.positions().at(-1), [182, 80], "10 ms still is not yet a stop");
+    rig.tick(76, 150);
+    assert.deepEqual(rig.positions().at(-1), [170, 80], "a step interval still is a stop");
+    rig.tick(170, 150);
+    assert.notEqual(rig.following(), null);
+    rig.tick(180, 150);
+    assert.equal(rig.following(), null);
+    assert.equal(rig.positions().length, 4);
+  });
+
+  it("never ends a follow with the lead still applied, however late the tick", () => {
+    const rig = followRig(1);
+    rig.tick(0, 100);
+    rig.tick(25, 125);
+    rig.tick(200, 125);
+    assert.deepEqual(rig.positions(), [[120, 80], [157, 80], [145, 80]]);
+    assert.notEqual(rig.following(), null);
+    rig.tick(301, 125);
+    assert.equal(rig.following(), null);
+  });
+
+  it("a follow re-sent mid-drag for the same program keeps its sample; the toggle in it applies at once", () => {
+    const rig = followRig(1);
+    rig.tick(0, 100);
+    rig.tick(25, 125);
+    assert.equal(rig.ask("5 follow 9 42 20 30 -40 -60 1").err, undefined);
+    rig.tick(50, 150);
+    assert.deepEqual(rig.positions().at(-1), [182, 80]);
+    assert.equal(rig.ask("6 follow 9 42 20 30 -40 -60 0").err, undefined);
+    rig.tick(52, 150);
+    assert.deepEqual(rig.positions().at(-1), [170, 80], "off again: back on the exact offset");
+  });
+
+  it("a clock that steps back drops the sample instead of dividing by a negative time", () => {
+    const rig = followRig(1);
+    rig.tick(10000, 100);
+    rig.tick(10025, 125);
+    rig.tick(5000, 150);
+    assert.deepEqual(rig.positions(), [[120, 80], [157, 80], [170, 80]]);
+  });
+
+  it("MD19 the toggle adds no poll, no timer and no window read: the run loop makes the same calls", () => {
+    const run = (flag) => {
+      const host = structuredClone(HOST);
+      const clock = { s: 0 };
+      const step = () => { clock.s += 0.01; host.kCGWindowBounds.X += 10; return 0; };
+      const { calls } = fakeJxa({ windows: [host], clock, polls: [step, step, step, step, step, 0, 0, 1], input: [`1 allow 42\n2 windows 42\n3 bind 42 0\n4 follow 9 42 20 30 -40 -60 ${flag}\n`] });
+      return calls;
+    };
+    const off = run(0);
+    const on = run(1);
+    const other = (calls) => calls.filter(([kind]) => kind !== "ax-set");
+    assert.deepEqual(other(on), other(off));
+    assert.deepEqual(on.filter(([k]) => k === "poll").map(([, ms]) => ms), [4, 4, 4, 4, 4, 4, 4, 4]);
+    assert.notDeepEqual(on.filter(([k]) => k === "ax-set"), off.filter(([k]) => k === "ax-set"), "the toggle reached the follow");
+  });
+
+  it("MD25 fuzz: the toggle is 0 or 1; anything else, or none, answers bad_number and keeps the old follow", () => {
+    const rig = followRig(0);
+    for (const flag of ["2", "-1", "yes", "NaN", "Infinity", "0.5", "1.5", "true", ""]) {
+      assert.equal(rig.ask(`5 follow 9 42 20 30 -40 -60 ${flag}`.trimEnd()).err, "bad_number", JSON.stringify(flag));
+      assert.equal(rig.following().extrapolate, false, JSON.stringify(flag));
+    }
+    assert.equal(rig.ask("6 follow 9 42 20 30 -40 -60 1").err, undefined);
+    assert.equal(rig.following().extrapolate, true);
   });
 });

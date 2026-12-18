@@ -22,6 +22,7 @@ const AX_INVALID_ELEMENT = -25202;
  *   refusal()  → Promise<reason | null> (MD14, read on every open)
  *   onState(tabId, state), log(line), wait(ms), timers, now()
  *   onOff()    called once, when a death past the revival cap turns docking off (MD25)
+ *   extrapolate  true turns on the helper's follow lead (LB16, default off)
  */
 export function createMacDock(deps) {
   const { client, records, host, onState, log, timers = globalThis, now = () => Date.now() } = deps;
@@ -288,7 +289,7 @@ export function createMacDock(deps) {
     hostMoved() {
       const tab = tabs.get(front);
       if (!tab || !tab.shown) return;
-      if (now() - lastFollow > FOLLOW_RESEND_MS) void quiet(request("follow", [host.number(), tab.pid, tab.dx, tab.dy, tab.dw, tab.dh]));
+      if (now() - lastFollow > FOLLOW_RESEND_MS) void quiet(request("follow", [host.number(), tab.pid, tab.dx, tab.dy, tab.dw, tab.dh, deps.extrapolate === true ? 1 : 0]));
       lastFollow = now();
       align.moved();
     },

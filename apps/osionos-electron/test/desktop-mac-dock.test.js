@@ -142,6 +142,16 @@ describe("macOS docking main side (S10)", () => {
     assert.deepEqual(calls.at(-1), ["hostMoved"]);
   });
 
+  it("LB16 the follow lead is off unless ASAP_MAC_DOCK_EXTRAPOLATE says on, the same as every ASAP flag", async (t) => {
+    const cases = [[undefined, false], ["", false], ["0", false], ["1", true], ["yes", true], ["true", true], ["false", true], [" 0", true]];
+    for (const [value, want] of cases) {
+      const env = value === undefined ? {} : { ASAP_MAC_DOCK_EXTRAPOLATE: value };
+      const { views, state } = macRig(t, { on: true, env });
+      await views.open("t1", "app");
+      assert.equal(state.deps.extrapolate, want, `ASAP_MAC_DOCK_EXTRAPOLATE=${JSON.stringify(value)}`);
+    }
+  });
+
   it("MD5 main-side triggers only: app activation and a mouse down/up on the page start a settle", async (t) => {
     const { views, calls, win, app } = macRig(t, { on: true });
     await views.open("t1", "app");

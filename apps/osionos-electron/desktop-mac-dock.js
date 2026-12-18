@@ -8,6 +8,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 const { isMacAdmitted, wantsMacDock, saveOptIn } = require("./desktop-program-gate");
+const { flagOf } = require("./desktop-git");
 const { viewBounds } = require("./desktop-view-bounds");
 const { isTabId } = require("./desktop-browser-tab-state");
 
@@ -56,6 +57,8 @@ function buildDock(options, win, loaded, onOff) {
       stageManager: await loaded.readStageManager(),
     }),
     onState: (tabId, state) => { if (!win.isDestroyed()) win.webContents.send("programs:state", { tabId, state }); },
+    // LB16 option 3a ships dark: only this env flag turns the follow lead on, never the config file.
+    extrapolate: flagOf(options.env.ASAP_MAC_DOCK_EXTRAPOLATE, undefined, false),
     log,
     wait,
     onOff,

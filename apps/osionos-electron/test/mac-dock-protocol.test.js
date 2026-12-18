@@ -36,6 +36,16 @@ describe("macDockProtocol encode", () => {
     assert.throws(() => encode(1, "bind", [42, 1001]), /argument 1/u);
     assert.throws(() => encode(1, "trust", ["yes"]), /argument 0/u);
   });
+
+  it("LB16 the follow carries the extrapolation toggle as a seventh argument, 0 or 1 and nothing else", async () => {
+    const { encode } = await load();
+    assert.equal(encode(3, "follow", [5, 42, 10, 40, -400, -400, 0]), "3 follow 5 42 10 40 -400 -400 0\n");
+    assert.equal(encode(4, "follow", [5, 42, 10, 40, -400, -400, 1]), "4 follow 5 42 10 40 -400 -400 1\n");
+    assert.throws(() => encode(1, "follow", [5, 42, 10, 40, -400, -400]), /takes 7/u);
+    for (const flag of [2, -1, 0.5, NaN, Infinity, true, false, "1", "0", null, undefined]) {
+      assert.throws(() => encode(1, "follow", [5, 42, 10, 40, -400, -400, flag]), /argument 6 is not a flag/u, String(flag));
+    }
+  });
 });
 
 describe("macDockProtocol parseReply", () => {

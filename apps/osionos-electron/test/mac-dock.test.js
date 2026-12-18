@@ -186,7 +186,23 @@ test("MD4/MD19: a host move or resize asks the helper to follow at the docked of
   t.client.sent.length = 0;
   dock.hostMoved();
   dock.hostMoved();
-  assert.deepEqual(t.client.sent, [`follow 5 ${PID} 10 40 -400 -400`], "one follow per burst; the slot is 400 px narrower and shorter than the host");
+  assert.deepEqual(t.client.sent, [`follow 5 ${PID} 10 40 -400 -400 0`], "one follow per burst; the slot is 400 px narrower and shorter than the host");
+});
+
+test("LB16: the follow carries the extrapolation toggle, on only for a literal true", async () => {
+  const { createMacDock } = await load();
+  const { encode } = await import("../native/macDockProtocol.mjs");
+  for (const [extrapolate, flag] of [[true, 1], [false, 0], [undefined, 0], ["1", 0], [1, 0], ["true", 0], [null, 0], [{}, 0]]) {
+    const t = setup();
+    const dock = createMacDock({ ...t.deps, extrapolate });
+    await dock.open("t1", "calc");
+    await dock.place("t1", { x: 110, y: 140, width: 600, height: 400 });
+    await settled();
+    t.client.sent.length = 0;
+    dock.hostMoved();
+    assert.deepEqual(t.client.sent, [`follow 5 ${PID} 10 40 -400 -400 ${flag}`], String(extrapolate));
+    assert.doesNotThrow(() => encode(1, "follow", t.client.sent[0].split(" ").slice(1).map(Number)), "a line the protocol accepts");
+  }
 });
 
 test("MD15: a covered slot (place null) hides the shown program and ends its follow", async () => {

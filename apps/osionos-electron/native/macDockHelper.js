@@ -23,6 +23,19 @@ const EXCLUDE_DESKTOP = 16;
 const FOLLOW_TICK_MS = 4;
 // MD19: the follow ends 100 ms after the host's last change.
 const FOLLOW_IDLE_S = 0.1;
+// LB16 (option 3a, off unless main asks): the follow places the program where the host will be
+// this long from now, at the host's last measured speed. Half the host's step interval during a
+// real drag (23–33 ms, MD-RESULTS), so the trail and the overshoot at a stop each get about half.
+// Caveat: estimated from a TextEdit drag (N=3); the AX set lag of other programs is not known. At
+// a stop the lead stays until a step interval passes with no move, so the program overshoots by
+// speed × 12 ms (8 px at 667 px/s) for about one step plus the AX lag: the Mac run M7 measures it.
+const LEAD_HORIZON_S = 0.012;
+// Caveat: bounds the overshoot at a stop; a drag faster than 1333 px/s still trails by the excess.
+const LEAD_MAX_PX = 16;
+// Two host samples closer than this give a speed made of timing noise (the tick itself is 4 ms).
+// Caveat: set by the ruling (LB16), not measured; a host stepping faster than this has its speed
+// averaged over two or more steps, which lags a sharp speed change by one sample.
+const LEAD_MIN_DT_S = 0.004;
 const MAX_COORD = 1e6;
 // Every AX call of this process gives up after this long. The system default is about 6 s, past
 // main's 1 s answer deadline (macDockClient.mjs ANSWER_MS): one call on a program still starting
@@ -161,12 +174,43 @@ function hostBounds(hostN) {
 // (dw, dh) from the host; its size is set on the first tick and whenever the host's size changes.
 // Caveat: the size follow assumes the slot stretches with the window by the same amount; a slot
 // that does not (a side panel taking the width) is off until the page's next place sets it exactly.
+// LB16: one axis of the lead. A turn (the speed changed sign) leads by nothing until the next
+// sample, so a reversal never throws the program further the old way.
+const leadAxis = (speed, before) => (speed * before < 0 ? 0 : Math.max(-LEAD_MAX_PX, Math.min(LEAD_MAX_PX, Math.round(speed * LEAD_HORIZON_S))));
+
+// LB16: the host moves in steps (~25 ms apart) while the follow ticks every 4 ms, so the speed is
+// the last step over the time since the previous sample, not since the previous tick. A host still
+// for longer than its last step interval has stopped: the lead goes, and the changed position makes
+// followTick put the program back on the exact offset before the follow can end.
+// Caveat: a drag whose steps arrive irregularly (one late step) reads as a stop for a tick and
+// trails as with the toggle off; a change under 4 ms after the sample keeps the held lead.
+function leadOf(h, now) {
+  const s = follow.sample;
+  if (!s || now < s.t) {
+    follow.sample = { x: h.x, y: h.y, t: now, vx: 0, vy: 0, dt: Infinity };
+    follow.lead = { x: 0, y: 0 };
+  } else if (h.x === s.x && h.y === s.y) {
+    if (now - s.t > Math.min(s.dt, FOLLOW_IDLE_S)) {
+      Object.assign(s, { vx: 0, vy: 0, dt: Infinity });
+      follow.lead = { x: 0, y: 0 };
+    }
+  } else if (now - s.t >= LEAD_MIN_DT_S) {
+    const dt = now - s.t;
+    const vx = (h.x - s.x) / dt;
+    const vy = (h.y - s.y) / dt;
+    follow.lead = { x: leadAxis(vx, s.vx), y: leadAxis(vy, s.vy) };
+    follow.sample = { x: h.x, y: h.y, t: now, vx, vy, dt };
+  }
+  return follow.lead;
+}
+
 function followTick() {
   const now = $.CFAbsoluteTimeGetCurrent();
   const h = hostBounds(follow.hostN);
   const el = bound[follow.pid];
   if (!h || !el) { follow = null; return; }
-  const at = h.x + "," + h.y;
+  const lead = follow.extrapolate ? leadOf(h, now) : null;
+  const at = lead ? (h.x + lead.x) + "," + (h.y + lead.y) : h.x + "," + h.y;
   const size = h.w + "," + h.h;
   if (at !== follow.last || size !== follow.size) {
     const resized = size !== follow.size;
@@ -175,6 +219,7 @@ function followTick() {
     follow.changed = now;
     const frame = { x: h.x + follow.dx, y: h.y + follow.dy };
     if (resized) { frame.w = Math.max(1, h.w + follow.dw); frame.h = Math.max(1, h.h + follow.dh); }
+    if (lead) { frame.x += lead.x; frame.y += lead.y; }
     setFrame(el, frame);
   }
   if (now - follow.changed > FOLLOW_IDLE_S) follow = null;
@@ -232,7 +277,7 @@ const COMMANDS = {
   follow: (a) => {
     const pid = pidArg(a[1]);
     boundOf(pid);
-    const next = { hostN: windowNumber(a[0]), pid, dx: coord(a[2]), dy: coord(a[3]), dw: coord(a[4]), dh: coord(a[5]) };
+    const next = { hostN: windowNumber(a[0]), pid, dx: coord(a[2]), dy: coord(a[3]), dw: coord(a[4]), dh: coord(a[5]), extrapolate: int(a[6], 0, 1) === 1 };
     follow = follow && follow.pid === pid && follow.hostN === next.hostN ? Object.assign(follow, next, { changed: $.CFAbsoluteTimeGetCurrent() }) : Object.assign(next, { last: "", size: "", changed: $.CFAbsoluteTimeGetCurrent() });
     return { ok: true };
   },
