@@ -5,7 +5,7 @@
 
 import { AFTER_LAUNCH, matchWindow } from "./macDockMatch.mjs";
 import { orderOnce, createSettleWatch } from "./macSettleWatch.mjs";
-import { createAlignWatch, isAligned } from "./macDockAlign.mjs";
+import { ALIGN_PT, createAlignWatch, isAligned } from "./macDockAlign.mjs";
 import { afterDeath } from "./macDockClient.mjs";
 
 // Caveat: a follow request is re-sent only when the host has been still this long; the helper ends
@@ -20,7 +20,8 @@ const AX_INVALID_ELEMENT = -25202;
  *   launch(id) → {ok}; bundlePath(id) → path | null
  *   host       { number(), bounds() → {x,y,width,height}, moveAbove(id) }
  *   refusal()  → Promise<reason | null> (MD14, read on every open)
- *   onState(tabId, state), log(line), wait(ms), timers, now()
+ *   onState(tabId, state, extra?), log(line), wait(ms), timers, now(); extra is {fixedSize: true}
+ *              when a shown program refused the slot size (MD11), absent otherwise
  *   onOff()    called once, when a death past the revival cap turns docking off (MD25)
  *   extrapolate  true turns on the helper's follow lead (LB16, default off)
  */
@@ -164,12 +165,31 @@ export function createMacDock(deps) {
     return Boolean(reply) && !reply.frame && reply.code === AX_INVALID_ELEMENT;
   }
 
+  // MD11: a program that refuses the slot size (Calculator) is centred in the slot; on an axis where
+  // it is larger than the slot it keeps the slot's top-left. Answers the inset from the slot's
+  // top-left, or null when the program took the size.
+  // Caveat: the size is read once, right after the set. A program that applies a size after the
+  // AX call returns reads as fixed and stays centred at its old size until the next place; a host
+  // resize during a follow keeps the old centring until the page places the slot again.
+  async function centre(tab, rect) {
+    const reply = await quiet(request("frame", [tab.pid]));
+    const f = reply && reply.frame;
+    if (!f || !(f.w >= 1 && f.h >= 1)) return null;
+    if (Math.abs(f.w - rect.width) <= ALIGN_PT && Math.abs(f.h - rect.height) <= ALIGN_PT) return null;
+    // Whole points: AX reports whole-point positions, so the read-back equals the expected frame.
+    const inset = { x: Math.max(0, Math.floor((rect.width - f.w) / 2)), y: Math.max(0, Math.floor((rect.height - f.h) / 2)) };
+    if (inset.x || inset.y) await setFrame(tab, { x: rect.x + inset.x, y: rect.y + inset.y, width: f.w, height: f.h });
+    return inset;
+  }
+
   async function show(tabId, tab, rect) {
     if (await windowGone(tab)) { await undock(tabId, "window_gone"); return; }
     await setFrame(tab, rect);
+    const inset = await centre(tab, rect);
+    tab.inset = inset || { x: 0, y: 0 };
     const b = host.bounds();
-    tab.dx = rect.x - b.x;
-    tab.dy = rect.y - b.y;
+    tab.dx = rect.x + tab.inset.x - b.x;
+    tab.dy = rect.y + tab.inset.y - b.y;
     tab.size = { width: rect.width, height: rect.height };
     tab.dw = rect.width - b.width;
     tab.dh = rect.height - b.height;
@@ -178,7 +198,8 @@ export function createMacDock(deps) {
     tab.redock = false;
     front = tabId;
     settle.trigger();
-    onState(tabId, "held");
+    if (inset) onState(tabId, "held", { fixedSize: true });
+    else onState(tabId, "held");
   }
 
   async function hide(tabId, tab) {
@@ -283,7 +304,9 @@ export function createMacDock(deps) {
     hostActive() {
       if (tabs.size) settle.trigger();
       const tab = tabs.get(front);
-      if (tab && tab.redock) void api.place(front, { ...expectedFrame(tab), ...tab.size });
+      if (!tab || !tab.redock) return;
+      const at = expectedFrame(tab);
+      void api.place(front, { x: at.x - tab.inset.x, y: at.y - tab.inset.y, ...tab.size });
     },
     hostInactive: () => (tabs.size ? quiet(rehide()) : Promise.resolve()),
     hostMoved() {

@@ -39,6 +39,7 @@ function fakeClient(overrides = {}) {
 
 function setup({ client = fakeClient(), refusal = null, bundle = "/Applications/Calc.app", launchRecord = { pid: PID, start: "s" }, clock } = {}) {
   const states = [];
+  const calls = [];
   const lines = [];
   const launched = [];
   const forgotten = [];
@@ -58,11 +59,15 @@ function setup({ client = fakeClient(), refusal = null, bundle = "/Applications/
     launch: async (id) => { launched.push(id); return { ok: true }; },
     bundlePath: () => bundle,
     refusal: async () => refusal,
-    onState: (tabId, state) => states.push(`${tabId}:${state}`),
+    onState: (...call) => {
+      calls.push(call);
+      const [tabId, state, extra] = call;
+      states.push(extra === undefined ? `${tabId}:${state}` : `${tabId}:${state}:${JSON.stringify(extra)}`);
+    },
     log: (line) => lines.push(line),
     wait: async () => {},
   };
-  return { deps, client, states, lines, launched, forgotten };
+  return { deps, client, states, calls, lines, launched, forgotten };
 }
 
 const settled = () => new Promise((resolve) => setImmediate(resolve));
@@ -109,7 +114,7 @@ test("place sets the frame and shows; place null hides; close restores the dock-
   t.client.sent.length = 0;
   await dock.place("t1", { x: 110, y: 140, width: 600, height: 400 });
   await settled();
-  assert.deepEqual(t.client.sent.slice(0, 3), [`frame ${PID}`, `set ${PID} 110 140 600 400`, `unhide ${PID}`]);
+  assert.deepEqual(t.client.sent.slice(0, 4), [`frame ${PID}`, `set ${PID} 110 140 600 400`, `frame ${PID}`, `unhide ${PID}`], "the read-back frame (MD11) has no size here, so nothing is centred");
   assert.ok(t.client.sent.includes("order 77 5"), "the settle watch orders the host under the program");
   t.client.sent.length = 0;
   await dock.place("t1", null);
@@ -300,6 +305,144 @@ test("MD20: misaligned after a move → hidden, re-docked on the next host activ
   await settled();
   assert.ok(t.client.sent.includes(`set ${PID} 110 140 600 400`), t.client.sent.join(","));
   assert.ok(t.client.sent.includes(`unhide ${PID}`));
+});
+
+// MD11: a program that refuses the slot size keeps its own size and keeps the last position set.
+function fixedSizeProgram(w, h) {
+  const at = { x: FRAME.x, y: FRAME.y };
+  return {
+    set: ([, x, y]) => { at.x = x; at.y = y; return { ok: true }; },
+    frame: () => ({ frame: { x: at.x, y: at.y, w, h } }),
+  };
+}
+
+const SLOT = { x: 110, y: 140, width: 600, height: 400 };
+const placings = (sent) => sent.filter((line) => line.startsWith("set ") || line.startsWith("frame "));
+
+test("MD11: a fixed-size program is centred in its slot and the page is told, in the same state event", async () => {
+  const { createMacDock } = await load();
+  const t = setup({ client: fakeClient(fixedSizeProgram(400, 300)) });
+  const dock = createMacDock(t.deps);
+  await dock.open("t1", "calc");
+  t.client.sent.length = 0;
+  await dock.place("t1", SLOT);
+  await settled();
+  assert.deepEqual(t.client.sent.slice(0, 5), [`frame ${PID}`, `set ${PID} 110 140 600 400`, `frame ${PID}`, `set ${PID} 210 190 400 300`, `unhide ${PID}`]);
+  assert.deepEqual(t.states, ["t1:held", 't1:held:{"fixedSize":true}']);
+  t.client.sent.length = 0;
+  dock.hostMoved();
+  assert.deepEqual(t.client.sent, [`follow 5 ${PID} 110 90 -400 -400 0`], "the follow keeps the centred offset; the size it asks for stays the slot's");
+});
+
+test("MD11: a program larger than the slot keeps the top-left on that axis, never a negative offset", async () => {
+  const { createMacDock } = await load();
+  for (const [w, h, second] of [[800, 600, null], [800, 300, `set ${PID} 110 190 800 300`], [400, 500, `set ${PID} 210 140 400 500`]]) {
+    const t = setup({ client: fakeClient(fixedSizeProgram(w, h)) });
+    const dock = createMacDock(t.deps);
+    await dock.open("t1", "calc");
+    t.client.sent.length = 0;
+    await dock.place("t1", SLOT);
+    const want = [`frame ${PID}`, `set ${PID} 110 140 600 400`, `frame ${PID}`];
+    assert.deepEqual(placings(t.client.sent), second ? [...want, second] : want, `${w}x${h}`);
+    assert.deepEqual(t.states.at(-1), 't1:held:{"fixedSize":true}', `${w}x${h}`);
+  }
+});
+
+test("MD11: within 1 pt of the slot is not a fixed size; the old two-argument state call is kept", async () => {
+  const { createMacDock } = await load();
+  for (const [w, h] of [[599, 401], [601, 399], [600, 400]]) {
+    const t = setup({ client: fakeClient(fixedSizeProgram(w, h)) });
+    const dock = createMacDock(t.deps);
+    await dock.open("t1", "calc");
+    t.client.sent.length = 0;
+    await dock.place("t1", SLOT);
+    assert.deepEqual(placings(t.client.sent), [`frame ${PID}`, `set ${PID} 110 140 600 400`, `frame ${PID}`], `${w}x${h}`);
+    assert.deepEqual(t.calls.map((call) => call.length), [2, 2], `${w}x${h}`);
+  }
+});
+
+test("MD11: a read-back that fails or has no frame keeps the slot as placed and the plain state", async () => {
+  const { createMacDock } = await load();
+  const failures = [() => Promise.reject(new Error("helper busy")), () => ({ frame: null, code: -25204 }), () => ({ frame: { x: 110, y: 140, w: 0, h: 0 } })];
+  for (const [index, readBack] of failures.entries()) {
+    let frames = 0;
+    const t = setup({ client: fakeClient({ frame: () => (++frames === 1 ? { frame: FRAME } : readBack()) }) });
+    const dock = createMacDock(t.deps);
+    await dock.open("t1", "calc");
+    t.client.sent.length = 0;
+    frames = 0;
+    await dock.place("t1", SLOT);
+    await settled();
+    assert.deepEqual(placings(t.client.sent), [`frame ${PID}`, `set ${PID} 110 140 600 400`, `frame ${PID}`], `case ${index}`);
+    assert.deepEqual(t.calls.map((call) => call.length), [2, 2], `case ${index}`);
+    t.client.sent.length = 0;
+    dock.hostMoved();
+    assert.deepEqual(t.client.sent, [`follow 5 ${PID} 10 40 -400 -400 0`], `case ${index}: no inset`);
+  }
+});
+
+test("MD11: an odd margin rounds down to a whole point", async () => {
+  const { createMacDock } = await load();
+  const t = setup({ client: fakeClient(fixedSizeProgram(397, 297)) });
+  const dock = createMacDock(t.deps);
+  await dock.open("t1", "calc");
+  await dock.place("t1", SLOT);
+  assert.ok(t.client.sent.includes(`set ${PID} 211 191 397 297`), t.client.sent.join(", "));
+});
+
+test("MD11: every show centres from the page's rect, never from the last centred frame", async () => {
+  const { createMacDock } = await load();
+  const t = setup({ client: fakeClient(fixedSizeProgram(400, 300)) });
+  const dock = createMacDock(t.deps);
+  await dock.open("t1", "calc");
+  await dock.place("t1", SLOT);
+  t.client.sent.length = 0;
+  await dock.place("t1", { x: 120, y: 150, width: 700, height: 500 });
+  assert.deepEqual(placings(t.client.sent), [`frame ${PID}`, `set ${PID} 120 150 700 500`, `frame ${PID}`, `set ${PID} 270 250 400 300`]);
+  await dock.place("t1", null);
+  t.client.sent.length = 0;
+  await dock.place("t1", SLOT);
+  assert.deepEqual(placings(t.client.sent), [`frame ${PID}`, `set ${PID} 110 140 600 400`, `frame ${PID}`, `set ${PID} 210 190 400 300`]);
+  await settled();
+  t.client.sent.length = 0;
+  dock.hostMoved();
+  assert.deepEqual(t.client.sent, [`follow 5 ${PID} 110 90 -400 -400 0`]);
+});
+
+test("MD11/MD20: a centred program reads as aligned after a move", async () => {
+  const { createMacDock } = await load();
+  const t = setup({ client: fakeClient(fixedSizeProgram(400, 300)) });
+  const jobs = [];
+  t.deps.timers = { setTimeout: (fn, ms) => { if (ms === 500) jobs.push(fn); return jobs.length; }, clearTimeout: () => {} };
+  const dock = createMacDock(t.deps);
+  await dock.open("t1", "calc");
+  await dock.place("t1", SLOT);
+  await settled();
+  dock.hostMoved();
+  t.client.sent.length = 0;
+  jobs.pop()();
+  await settled();
+  assert.deepEqual(t.client.sent, [`frame ${PID}`], "aligned: no hide");
+});
+
+test("MD11/MD20: the re-dock after a miss places the slot again, not the centred frame", async () => {
+  const { createMacDock } = await load();
+  const t = setup({ client: fakeClient(fixedSizeProgram(400, 300)) });
+  const jobs = [];
+  t.deps.timers = { setTimeout: (fn, ms) => { if (ms === 500) jobs.push(fn); return jobs.length; }, clearTimeout: () => {} };
+  const dock = createMacDock(t.deps);
+  await dock.open("t1", "calc");
+  await dock.place("t1", SLOT);
+  await settled();
+  t.deps.host.bounds = () => ({ x: 150, y: 100, width: 1000, height: 800 });
+  dock.hostMoved();
+  jobs.pop()();
+  await settled();
+  assert.ok(t.client.sent.includes(`hide ${PID}`), "the program did not follow, so it is a miss");
+  t.client.sent.length = 0;
+  dock.hostActive();
+  await settled();
+  assert.deepEqual(placings(t.client.sent), [`frame ${PID}`, `set ${PID} 160 140 600 400`, `frame ${PID}`, `set ${PID} 260 190 400 300`]);
 });
 
 test("MDR3: a tab closed while its program is still being matched is never hidden, and its pid is dropped", async () => {

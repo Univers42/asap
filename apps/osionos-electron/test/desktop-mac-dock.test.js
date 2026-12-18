@@ -152,6 +152,17 @@ describe("macOS docking main side (S10)", () => {
     }
   });
 
+  it("MD11 a fixed size reaches the page as one more field on the same state event", async (t) => {
+    const { views, state, win } = macRig(t, { on: true });
+    await views.open("t1", "app");
+    state.deps.onState("t1", "held");
+    state.deps.onState("t1", "held", { fixedSize: true });
+    assert.deepEqual(win.webContents.sent.filter(([channel]) => channel === "programs:state"), [
+      ["programs:state", { tabId: "t1", state: "held" }],
+      ["programs:state", { tabId: "t1", state: "held", fixedSize: true }],
+    ]);
+  });
+
   it("MD5 main-side triggers only: app activation and a mouse down/up on the page start a settle", async (t) => {
     const { views, calls, win, app } = macRig(t, { on: true });
     await views.open("t1", "app");

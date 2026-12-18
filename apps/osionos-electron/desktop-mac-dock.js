@@ -56,7 +56,7 @@ function buildDock(options, win, loaded, onOff) {
       displays: screen.getAllDisplays().map((display) => display.bounds),
       stageManager: await loaded.readStageManager(),
     }),
-    onState: (tabId, state) => { if (!win.isDestroyed()) win.webContents.send("programs:state", { tabId, state }); },
+    onState: (tabId, state, extra) => { if (!win.isDestroyed()) win.webContents.send("programs:state", { tabId, state, ...extra }); },
     // LB16 option 3a ships dark: only this env flag turns the follow lead on, never the config file.
     extrapolate: flagOf(options.env.ASAP_MAC_DOCK_EXTRAPOLATE, undefined, false),
     log,
