@@ -255,6 +255,8 @@ function wireClient(socket, setup, leftover) {
       return act(fixes, 1, Buffer.concat([Buffer.from([insert ? 0 : 1, 1, 0, 0]), u32s(window)]));
     },
     queryExtension,
+    // An extension request that has a reply, for callers that own the extension's encoding.
+    request: (opcode, data, body) => send(opcode, data, pad4(body), true),
     reparentWindow(window, parent, x, y) {
       const at = Buffer.alloc(4);
       at.writeInt16LE(x, 0);
