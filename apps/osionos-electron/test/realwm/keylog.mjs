@@ -1,5 +1,8 @@
 // Tiny X11 test client for PP7 and PP10: maps a normal window, optionally ignores
-// WM_DELETE_WINDOW, and prints the running count of KeyPress events to stdout.
+// WM_DELETE_WINDOW, and prints the running count of KeyPress events to stdout. With
+// --map-on-signal it prints "armed" and maps its window only on SIGUSR2 (T-LP2a: an already
+// running program that a later launch asks for a new window, the way kate does). SIGUSR1 starts
+// Node's inspector, so it is not used.
 import { hostname } from "node:os";
 import { connectX11 } from "../../native/x11Wire.mjs";
 
@@ -12,10 +15,11 @@ const KEY_PRESS_MASK = 0x1;
 const KEY_PRESS_EVENT = 2;
 
 function parseArgs(argv) {
-  const opts = { ignoreDelete: false, x: 120, y: 120, w: 360, h: 240, cls: "keylog" };
+  const opts = { ignoreDelete: false, mapOnSignal: false, x: 120, y: 120, w: 360, h: 240, cls: "keylog" };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "--ignore-delete") opts.ignoreDelete = true;
+    else if (a === "--map-on-signal") opts.mapOnSignal = true;
     else if (a === "--x") opts.x = Number(argv[++i]);
     else if (a === "--y") opts.y = Number(argv[++i]);
     else if (a === "--w") opts.w = Number(argv[++i]);
@@ -27,6 +31,14 @@ function parseArgs(argv) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.mapOnSignal) {
+    // A signal listener alone does not keep Node running; the timer does until the signal comes.
+    const alive = setInterval(() => undefined, 60_000);
+    const asked = new Promise((resolve) => process.once("SIGUSR2", resolve));
+    process.stdout.write("armed\n");
+    await asked;
+    clearInterval(alive);
+  }
   const x11 = await connectX11();
   const [pidAtom, typeAtom, normalAtom, protoAtom, delAtom] = await Promise.all([
     x11.internAtom("_NET_WM_PID"),

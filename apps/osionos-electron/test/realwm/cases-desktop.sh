@@ -153,3 +153,32 @@ pp10_control() {
   echo "control no_asap visible_windows before=$before prompt=$during escapes=$escapes" >>"$out"
   kill "$kpid" 2>/dev/null
 }
+
+# T-LP2a (LP2): a keylog of the entry's class already runs, and the launch only asks it for a new
+# window, the way a second kate hands off to the first and exits. That window is not held and
+# nothing is sent to it: it stays mapped outside any container, its process outlives ASAP's quit
+# (keylog exits on WM_DELETE_WINDOW), and the open reports opened_outside.
+case_lp2a() {
+  local n="$1" out="$2" dlog="$RUN_TMP/decoy.txt" i dp w reason boxed shown alive
+  for i in $(seq "$n"); do
+    : >"$dlog"
+    node "$DIR/keylog.mjs" --map-on-signal >"$dlog" 2>/dev/null &
+    dp=$!; PIDS+=("$dp")
+    for _ in $(seq 50); do grep -q armed "$dlog" && break; sleep 0.1; done
+    if ! start_harness "[\"sh\",\"-c\",\"kill -USR2 $dp; sleep 1\"]" keylog "${WIRING:-panes}"; then
+      echo "run=$i FAIL setup" >>"$out"; kill "$dp" 2>/dev/null; wait "$dp" 2>/dev/null; continue
+    fi
+    send open
+    wait_log '"ev":"open_failed"' 100
+    reason="$(grep -o '"reason":"[a-z_]*"' "$RUN_TMP/harness.log" | tail -1 | cut -d'"' -f4)"
+    w="$(xdotool search --classname '^keylog$' 2>/dev/null | head -1)"
+    boxed="$(containers)"
+    shown=0; [ -n "$w" ] && is_viewable "$w" && shown=1
+    stop_harness
+    sleep 0.3
+    alive=0; kill -0 "$dp" 2>/dev/null && alive=1
+    verdict "$out" "run=$i" "$([ "$reason" = opened_outside ] && [ "$boxed" -eq 0 ] && [ "$shown" -eq 1 ] && [ "$alive" -eq 1 ] && echo 1 || echo 0)" \
+      "reason=${reason:-none} containers=$boxed decoy_shown=$shown decoy_alive=$alive"
+    kill "$dp" 2>/dev/null; wait "$dp" 2>/dev/null
+  done
+}
