@@ -29,5 +29,8 @@ test("Stage Manager reads the WindowManager preference; unreadable reads as on",
   assert.equal(await readStageManager(answer(null, "0\n")), false);
   const missing = Object.assign(new Error("The domain/default pair of (com.apple.WindowManager, GloballyEnabled) does not exist"), { code: 1 });
   assert.equal(await readStageManager(answer(missing)), false);
+  // macOS 27 words a missing key differently; the owner's Mac has none, which is Stage Manager off.
+  const missingKey = Object.assign(new Error("Command failed: /usr/bin/defaults read com.apple.WindowManager GloballyEnabled\n2026-12-18 13:40:01.123 defaults[1234:5678] \nThe domain/default pair was not found.\nError: Could not find key 'GloballyEnabled' in domain 'com.apple.WindowManager'.\n"), { code: 1 });
+  assert.equal(await readStageManager(answer(missingKey)), false);
   assert.equal(await readStageManager(answer(Object.assign(new Error("timed out"), { killed: true, code: null }))), true);
 });

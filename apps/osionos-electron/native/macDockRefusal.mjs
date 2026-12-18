@@ -21,11 +21,13 @@ export function dockRefusal({ fullScreen, bounds, displays, stageManager }) {
 
 // Caveat: the preference is what System Settings wrote; a Stage Manager turned on from Control
 // Centre a moment ago may not be in it yet (the read is made at each open, so the next open sees
-// it). An unreadable preference reads as on — docking refused, never docked under Stage Manager.
+// it). A missing key is the default, off: older macOS says "does not exist", macOS 27 "Could not
+// find key" (measured 2026-12-18 on a Mac never switched). Any other failure reads as on — docking
+// refused, never docked under Stage Manager; a future wording of "missing" refuses too.
 export function readStageManager(exec = execFile) {
   return new Promise((resolve) => {
     exec("/usr/bin/defaults", ["read", "com.apple.WindowManager", "GloballyEnabled"], { timeout: DEFAULTS_TIMEOUT_MS }, (error, out) => {
-      if (error) resolve(!/does not exist/.test(String(error.message)));
+      if (error) resolve(!/does not exist|Could not find key/.test(String(error.message)));
       else resolve(String(out).trim() === "1");
     });
   });
