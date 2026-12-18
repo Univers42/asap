@@ -10,7 +10,7 @@
 // outside ("opened_outside") rather than guessed. "opened_outside" needs a fresh window the
 // launched process owns, or one of the entry's class from another owner (for a terminal entry, any
 // normal window with a class, so another program opened meanwhile reads as the hand-off LP8
-// names); any other new window leaves "no_new_window", which does not tell a tray-only program
+// names, and is reported as "handoff" once the launched terminal has ended); any other new window leaves "no_new_window", which does not tell a tray-only program
 // from a slow one.
 
 import { ownsWindow } from "./programOwner.mjs";

@@ -81,7 +81,10 @@ export function createProgramFinder({ x11, ownPid, launch, windowMatch, isHeld, 
       .finally(unwatch);
     if (job.aborted) return { reason: "closed" };
     if (window) return { window, found: { match, before, record } };
-    if (job.ended) return { reason: job.sawOutside ? "opened_outside" : "ended_without_window" };
+    // LP8: a terminal that ended while another's window opened handed its command to one already
+    // running; "close it and open it again" cannot work while that one runs, so it is a hand-off.
+    if (job.ended && job.sawOutside) return { reason: match?.terminal ? "handoff" : "opened_outside" };
+    if (job.ended) return { reason: "ended_without_window" };
     return { reason: job.sawOwn || job.sawOutside ? "opened_outside" : "no_new_window" };
   }
 

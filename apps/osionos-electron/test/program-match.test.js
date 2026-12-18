@@ -29,9 +29,9 @@ describe("program window match", XVFB, () => {
     return made;
   }
 
-  async function expectOutside(id, make) {
+  async function expectOutside(id, make, reason = "opened_outside") {
     const { result, made } = await open(id, make);
-    assert.deepEqual(result, { ok: false, reason: "opened_outside" });
+    assert.deepEqual(result, { ok: false, reason });
     assert.equal(await parent(made.w), rig.main.root);
     assert.deepEqual(await rig.containers(), []);
   }
@@ -67,10 +67,16 @@ describe("program window match", XVFB, () => {
       await expectOutside("terminal", async () => rig.program({ cls: "konsole", type: ["DIALOG"], transient: (await leader()).w }));
     });
 
-    // T-LP8: the launched konsole handed the command to one already running and ended.
-    it("T-LP8 never holds a decoy terminal's window, and says the program opened outside", async () => {
+    // T-LP8: the launched konsole handed the command to one already running and ended. The page's
+    // "close it and open it again" cannot work while that konsole runs, so this is a hand-off.
+    it("T-LP8 never holds a decoy terminal's window, and says it started through another program", async () => {
       rig.life.running = false;
-      await expectOutside("terminal", () => rig.program({ pid: [5151], cls: "konsole" }));
+      await expectOutside("terminal", () => rig.program({ pid: [5151], cls: "konsole" }), "handoff");
+    });
+
+    it("an app whose launch ended while another window of its class opened still says it opened outside", async () => {
+      rig.life.running = false;
+      await expectOutside("app", () => rig.program({ pid: [5151], cls: "kate" }));
     });
 
     it("T-LP8 holds the launched terminal's window beside a decoy's", async () => {
