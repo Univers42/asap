@@ -1,6 +1,6 @@
 // A program from this computer, shown inside its pane (Linux X11; groot ruling PH1–PH12 and devil
 // ruling S9 PP1–PP16): main launches it by id, takes the one new window of the entry's class
-// (programWindow.mjs), holds it in a container main's own connection owns (programHold.mjs), and
+// (programFind.mjs), holds it in a container main's own connection owns (programHold.mjs), and
 // keeps that container over the pane. The window manager decides who has the keyboard: main only
 // passes the focus it gives a container on to the program, and gives it to ASAP before a focused
 // pane hides (PP7c). One place moves the keyboard (giveKeyboard, PP7g).
@@ -11,7 +11,8 @@
 // apply a move gets the pane hidden ("hidden") until the next move places it.
 
 import { EVENT_MASK, clientMessage } from "./x11Wire.mjs";
-import { clientList, findNewWindow, internAtoms, processRunning } from "./programWindow.mjs";
+import { internAtoms, processRunning } from "./programWindow.mjs";
+import { createProgramFinder } from "./programFind.mjs";
 import { holdWindow, releaseWindow } from "./programHold.mjs";
 
 export { readWindowManager } from "./programWindow.mjs";
@@ -28,17 +29,14 @@ const NOTIFY_INFERIOR = 2;
 const WM_NORMAL_HINTS = 40;
 const WM_SIZE_HINTS = 41;
 const OWN_SIZES_KEPT = 8;
-const RUNNING_CHECK_MS = 250;
 const quietly = (p) => p.catch(() => undefined);
 
 export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onState, scale = () => 1, timers = globalThis, findMs = FIND_MS, closeGraceMs = CLOSE_GRACE_MS, placeCheckMs = PLACE_CHECK_MS, pidAlive = processRunning }) {
   const tabs = new Map();
-  const finding = new Map();
   let atoms = null;
   let watching = false;
   let hostShown = true;
   let covers = 0;
-  let queue = Promise.resolve();
   const wait = (ms) => new Promise((resolve) => timers.setTimeout(resolve, ms));
 
   // PP14: the root and ASAP's window are watched only while a tab holds or finds a program.
@@ -48,8 +46,9 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     await quietly(x11.changeWindowAttributes(x11.root, { eventMask: on ? EVENT_MASK.property : 0 }));
     await quietly(x11.changeWindowAttributes(host, { eventMask: on ? EVENT_MASK.structure : 0 }));
   }
-  const settleWatch = () => watch(tabs.size > 0 || finding.size > 0);
   const isHeld = (w) => [...tabs.values()].some((t) => t.window === w);
+  const finder = createProgramFinder({ x11, ownPid, launch, windowClass, isHeld, timers, findMs, pidAlive });
+  const settleWatch = () => watch(tabs.size > 0 || finder.count() > 0);
   const windowPid = (w) => x11.getProperty(w, atoms._NET_WM_PID, 6).then((p) => p.values[0] ?? 0, () => 0);
 
   // PP7g: the one place main moves the keyboard. `activate` also asks the window manager to make
@@ -86,19 +85,9 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
   async function openNow(tabId, appId, job) {
     atoms ??= await internAtoms(x11);
     await watch(true);
-    const cls = await windowClass(appId).catch(() => null);
-    if (job.aborted) return { ok: false, reason: "closed" };
-    // PP4: a program whose entry names no window class is never held; it starts on the desktop.
-    if (!cls) {
-      const started = await launch(appId);
-      return { ok: false, reason: started?.ok ? "no_class" : started?.reason ?? "launch_failed" };
-    }
-    const before = new Set(await clientList(x11, atoms));
-    const started = await launch(appId);
-    if (!started?.ok) return { ok: false, reason: started?.reason ?? "launch_failed" };
-    const window = job.aborted ? null : await findNewWindow({ x11, atoms, before, rules: { cls, ownPid, isHeld }, job, timers, deadlineMs: findMs });
-    if (!window || job.aborted) return { ok: false, reason: job.aborted ? "closed" : "opened_outside" };
-    return (await hold(tabId, window, { cls, before })) ? { ok: true } : { ok: false, reason: "hold_failed" };
+    const got = await finder.launched(atoms, appId, job);
+    if (!got.window) return { ok: false, reason: got.reason };
+    return (await hold(tabId, got.window, got.found)) ? { ok: true } : { ok: false, reason: "hold_failed" };
   }
 
   // `found` (the class and the client list before the launch) is what a search for the program's
@@ -114,35 +103,22 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
   }
 
   // A first window that goes while its process runs (CLion's splash): the tab waits up to findMs
-  // for that process's next window of the class, through the one find queue (PP4), and closes when
-  // none comes or the process ends.
+  // for that process's next window of the class, and closes when none comes or the process ends.
   async function followNext(tabId, tab) {
-    const job = { done: false, aborted: false, follows: tab };
-    finding.set(tabId, job);
-    const running = timers.setInterval(() => { if (!pidAlive(tab.pid)) { job.aborted = true; job.stop?.(); } }, RUNNING_CHECK_MS);
-    const rules = { cls: tab.cls, ownPid, isHeld, fromPid: tab.pid };
-    const turn = queue.then(() => (job.aborted ? null : findNewWindow({ x11, atoms, before: tab.before, rules, job, timers, deadlineMs: findMs })));
-    queue = turn.catch(() => undefined);
-    const window = await turn.catch(() => null);
-    timers.clearInterval(running);
-    const held = window && !job.aborted && (await hold(tabId, window, { cls: tab.cls, before: tab.before }, tab.local));
-    finding.delete(tabId);
+    const held = await finder.search(tabId, async (job) => {
+      const window = await finder.nextWindow(atoms, tab, job);
+      return Boolean(window) && hold(tabId, window, { cls: tab.cls, before: tab.before }, tab.local);
+    }, tab);
     if (!held) onState(tabId, "closed");
     await settleWatch();
   }
 
-  // PP4: one find at a time across all tabs, so two programs started together are each told
-  // apart from a client list that already holds the other.
+  // PP4: one search at a time across all tabs (programFind.mjs).
   async function open(tabId, appId) {
-    if (tabs.has(tabId) || finding.has(tabId)) return { ok: false, reason: "busy" };
-    const job = { done: false, aborted: false };
-    finding.set(tabId, job);
-    const turn = queue.then(() => openNow(tabId, appId, job));
-    queue = turn.catch(() => undefined);
+    if (tabs.has(tabId) || finder.has(tabId)) return { ok: false, reason: "busy" };
     try {
-      return await turn;
+      return await finder.search(tabId, (job) => openNow(tabId, appId, job));
     } finally {
-      finding.delete(tabId);
       await settleWatch();
     }
   }
@@ -182,7 +158,7 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
 
   // A tab between two windows of its program only records where its pane is, for the next one.
   async function place(tabId, bounds) {
-    const tab = tabs.get(tabId) ?? finding.get(tabId)?.follows;
+    const tab = tabs.get(tabId) ?? finder.follows(tabId);
     if (!tab) return;
     const s = scale();
     tab.local = bounds && { x: Math.round(bounds.x * s), y: Math.round(bounds.y * s), width: Math.max(1, Math.round(bounds.width * s)), height: Math.max(1, Math.round(bounds.height * s)) };
@@ -206,12 +182,7 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
   // the grace (it asked to save, or ignored the ask) goes back to the desktop. Never killed, never
   // left hidden without a tab.
   async function close(tabId) {
-    const job = finding.get(tabId);
-    if (job) {
-      job.aborted = true;
-      job.stop?.();
-      return { released: true };
-    }
+    if (finder.stop(tabId)) return { released: true };
     const tab = tabs.get(tabId);
     if (!tab) return { released: true };
     const protocols = await x11.getProperty(tab.window, atoms.WM_PROTOCOLS, 4).catch(() => ({ values: [] }));
@@ -304,7 +275,7 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
 
   x11.onEvent((e) => {
     if (e.type === "closed") {
-      for (const job of finding.values()) { job.aborted = true; job.stop?.(); }
+      finder.stopAll();
       for (const id of [...tabs.keys()]) { tabs.delete(id); onState(id, "released"); }
       return;
     }
