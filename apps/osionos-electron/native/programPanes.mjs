@@ -21,6 +21,9 @@ const FIND_MS = 15000;
 // Caveat: a program that takes longer than this to close (a slow save on exit) comes back to the
 // desktop for the rest of it; it is never killed, only shown again.
 const CLOSE_GRACE_MS = 1500;
+// Caveat: a window unmapped and destroyed further apart than this (CLion's splash: 5 ms on kwin,
+// 2026-12-18) is taken for one hidden to a tray, so its tab closes instead of following.
+const WITHDRAW_GRACE_MS = 500;
 const PLACE_CHECK_MS = 100;
 // Caveat: a program that resizes itself more than this many times in a second is taken for one
 // fighting the pane and hidden; a program animating its own size legitimately is hidden too.
@@ -201,11 +204,11 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
 
   const releaseAll = () => Promise.all([...tabs.keys()].map((id) => release(id)));
 
-  // A program that exits unmaps its window and then destroys it. The destroy is already queued
-  // before a sync's answer, so a tab still held after one round trip was only hidden (to a tray):
-  // that one goes back to the desktop.
+  // A program that exits, or drops a splash, unmaps its window and then destroys it; a tab still
+  // held after the grace was only hidden (to a tray): that one goes back to the desktop.
   async function releaseUnlessDestroyed(id, tab) {
     await quietly(x11.sync());
+    if (tabs.get(id) === tab) await new Promise((resolve) => timers.setTimeout(resolve, WITHDRAW_GRACE_MS));
     if (tabs.get(id) === tab) await release(id);
   }
 

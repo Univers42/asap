@@ -114,6 +114,33 @@ describe("program panes", XVFB, () => {
     assert.deepEqual(rig.panes.held(), ["t1"]);
   });
 
+  // CLion on kwin (2026-12-18): its next window is listed, then the splash is unmapped, and the
+  // destroy comes 5 ms later, after a round trip has already answered.
+  it("a first window unmapped, then destroyed a moment later, still gives the tab to the next window", async () => {
+    rig.panes = rig.createPanes({ pidAlive: () => true });
+    let splash;
+    rig.launching(async () => { splash = await rig.program(); });
+    await rig.panes.open("t1", "app");
+    const next = await rig.program();
+    await splash.x.unmapWindow(splash.w);
+    await splash.x.sync();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await splash.x.destroyWindow(splash.w);
+    await until(async () => (await rig.main.queryTree(next.w)).parent !== rig.main.root, "the next window held");
+    assert.deepEqual(rig.states, ["t1:held", "t1:held"]);
+  });
+
+  it("a held window its running program only unmaps (to a tray) goes back to the desktop", async () => {
+    rig.panes = rig.createPanes({ pidAlive: () => true });
+    let made;
+    rig.launching(async () => { made = await rig.program(); });
+    await rig.panes.open("t1", "app");
+    await made.x.unmapWindow(made.w);
+    await until(() => rig.states.includes("t1:released"), "released");
+    assert.equal((await rig.main.queryTree(made.w)).parent, rig.main.root);
+    assert.deepEqual(rig.panes.held(), []);
+  });
+
   it("a pane hidden or moved while its program is between windows takes the next window there", async () => {
     rig.panes = rig.createPanes({ pidAlive: () => true });
     let splash;
