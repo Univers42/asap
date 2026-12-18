@@ -1,12 +1,14 @@
 // The X-Resource (XRes) query a program tab uses to cross-check a window's _NET_WM_PID (devil
 // ruling S9 LP3): the X server names the pid of the local client that owns a window id, from the
 // socket's peer credentials, so a program cannot claim another one's pid by writing a property.
-// XRes ≥ 1.2 is needed for QueryClientIds; with none, the caller keeps _NET_WM_PID alone (QC3).
+// XRes ≥ 1.2 is needed for QueryClientIds; with none, the caller keeps _NET_WM_PID alone (QC3),
+// and a window that writes no _NET_WM_PID cannot be owned at all.
 //
 // Caveat: the server answers for the client whose id range holds the window id, not for the
 // window itself, so an id no live window has still names whichever client owns that range. The
 // caller only asks about windows it saw mapped. A client on a network socket, or one the server
-// could not read credentials for, names no pid: that is "no answer" (null), never a refusal.
+// could not read credentials for, names no pid: that is "no answer" (null), which refuses only a
+// window that names no _NET_WM_PID of its own.
 
 const XRES_VERSION = [1, 2];
 const QUERY_VERSION = 0;

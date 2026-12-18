@@ -2,7 +2,9 @@
 // whether a tab may ask it to close. Holding, following and closing all go through ownsWindow, so
 // a window from a program that was already running, or from a reused pid, is never held or asked.
 // Caveat: a program that writes no WM_CLIENT_MACHINE, or writes a name other than os.hostname()
-// (a fully qualified one), is refused: it opens outside rather than being held on a guess.
+// (a fully qualified one), is refused: it opens outside rather than being held on a guess. One
+// that writes no _NET_WM_PID is owned only when the X server names its client pid (XRes ≥ 1.2, a
+// local socket); on a server without XRes, or over TCP, it opens outside.
 
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -47,15 +49,16 @@ const values = (x11, window, prop, type) => x11.getProperty(window, prop, type).
 const machineOf = (bytes) => (bytes?.length ? Buffer.from(bytes).toString("latin1").replace(/\0+$/, "") : null);
 
 /** LP2: `window` is the recorded process's, on this host, and that process still runs this boot.
- *  LP3: when the X server names the client's pid, it must be the same pid in our namespace. */
+ *  LP3: when the X server names the client's pid, it must be the same pid in our namespace; a
+ *  window that writes no _NET_WM_PID is owned only on the X server's word (U3), never guessed. */
 export async function ownsWindow(x11, atoms, window, record, deps) {
   if (!record || !(record.pid > 0)) return false;
   const [pid, machine] = await Promise.all([
     values(x11, window, atoms._NET_WM_PID, XA_CARDINAL), values(x11, window, WM_CLIENT_MACHINE, XA_STRING),
   ]);
-  if (pid?.[0] !== record.pid || machineOf(machine) !== deps.host) return false;
+  if (!pid || (pid.length && pid[0] !== record.pid) || machineOf(machine) !== deps.host) return false;
   const [client, runs, bootId] = await Promise.all([deps.clientPid(x11, window), deps.runs(record), deps.bootId()]);
-  if (client !== null && (client !== record.pid || !(await deps.sameNamespace(client)))) return false;
+  if (client === null ? !pid.length : client !== record.pid || !(await deps.sameNamespace(client))) return false;
   return runs && bootId === record.bootId;
 }
 

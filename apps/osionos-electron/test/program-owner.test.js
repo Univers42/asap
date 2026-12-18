@@ -72,9 +72,28 @@ describe("window ownership (LP2, LP3, LP13)", () => {
     assert.equal(await ownsWindow(fakeX11({ pid: [5151] }), ATOMS, W, RECORD, deps()), false);
   });
 
-  it("refuses a window with no _NET_WM_PID: it is never guessed", async () => {
+  it("LP3: refuses a window with no _NET_WM_PID when the X server names no client pid: it is never guessed", async () => {
     const { ownsWindow } = await load();
     assert.equal(await ownsWindow(fakeX11({ pid: null }), ATOMS, W, RECORD, deps()), false);
+    assert.equal(await ownsWindow(fakeX11({ pid: [] }), ATOMS, W, RECORD, deps()), false);
+  });
+
+  // U3: Xvfb 21.1.12 answers XRes 1.2 with the host pid of a local client (`display` sets no pid).
+  it("LP3: owns a window with no _NET_WM_PID when the X server names the launched process", async () => {
+    const { ownsWindow } = await load();
+    const xres = deps({ clientPid: async () => 4242 });
+    assert.equal(await ownsWindow(fakeX11({ pid: null }), ATOMS, W, RECORD, xres), true);
+    assert.equal(await ownsWindow(fakeX11({ pid: [] }), ATOMS, W, RECORD, xres), true);
+  });
+
+  it("LP3: refuses a window with no _NET_WM_PID that the X server gives another process, namespace, host or boot", async () => {
+    const { ownsWindow } = await load();
+    const x = () => fakeX11({ pid: null });
+    assert.equal(await ownsWindow(x(), ATOMS, W, RECORD, deps({ clientPid: async () => 777 })), false);
+    assert.equal(await ownsWindow(x(), ATOMS, W, RECORD, deps({ clientPid: async () => 4242, sameNamespace: async () => false })), false);
+    assert.equal(await ownsWindow(fakeX11({ pid: null, machine: "elsewhere" }), ATOMS, W, RECORD, deps({ clientPid: async () => 4242 })), false);
+    assert.equal(await ownsWindow(x(), ATOMS, W, RECORD, deps({ clientPid: async () => 4242, runs: async () => false })), false);
+    assert.equal(await ownsWindow(x(), ATOMS, W, RECORD, deps({ clientPid: async () => 4242, bootId: async () => "boot-b" })), false);
   });
 
   it("refuses a window from another machine, or one that names none", async () => {

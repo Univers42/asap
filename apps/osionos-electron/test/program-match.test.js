@@ -2,7 +2,9 @@
 
 // LP7, LP8, LP10, LP11 (devil ruling S9 re-rule): the first windows a launch's recorded process may
 // have held beyond PP4's normal top-level of the entry's class, and the ones that stay outside.
-const { describe, it, beforeEach } = require("node:test");
+const { describe, it, beforeEach, afterEach } = require("node:test");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const assert = require("node:assert/strict");
 const { XVFB, programRig } = require("./program-rig");
 
@@ -128,6 +130,68 @@ describe("program window match", XVFB, () => {
       const made = await expectHeld("app", async () => rig.program({ type: ["DIALOG"], transient: (await leader()).w }));
       assert.deepEqual(await panes.close("t1"), { released: true });
       assert.equal(await parent(made.w), rig.main.root);
+    });
+  });
+
+  // The no-pid lift (S9 "What lifts the BLOCKs"): a window that writes no _NET_WM_PID is the
+  // record's only on the X server's word. `xres` stands in for that word, window by window.
+  describe("LP3 / LP10 with XRes as the owner source", () => {
+    const xres = new Map();
+    beforeEach(() => { xres.clear(); rig.owner.clientPid = async (x11, w) => xres.get(w) ?? null; });
+    afterEach(() => { rig.owner.clientPid = async () => null; });
+
+    async function drawn(client, options = {}) {
+      const made = await rig.program({ pid: null, ...options });
+      if (client !== null) xres.set(made.w, client);
+      return made;
+    }
+
+    // U3/U4: ImageMagick's `display` writes no _NET_WM_PID and no window type.
+    it("holds a window that names no process when the X server names the launched one", async () => {
+      await expectHeld("unknown", () => drawn(4242, { cls: "display" }));
+    });
+
+    it("holds it under a class that differs from the one guessed from Exec", async () => {
+      await expectHeld("guessed", () => drawn(4242, { cls: "display" }));
+    });
+
+    it("refuses a window that names no process when the X server names another one, or none", async () => {
+      await expectOutside("app", () => drawn(5151));
+      await expectOutside("app", () => drawn(null));
+    });
+
+    it("T-LP10a holds a group transient whose unshown leader the X server gives the record", async () => {
+      await expectHeld("app", async () => drawn(4242, { type: ["DIALOG"], transient: (await drawn(4242, { map: false, list: false })).w }));
+    });
+
+    it("T-LP10b refuses a transient of a window the record already shows", async () => {
+      const managed = await drawn(4242);
+      await expectOutside("app", () => drawn(4242, { type: ["DIALOG"], transient: managed.w }));
+    });
+
+    it("T-LP10c refuses a group transient whose leader the X server gives another process", async () => {
+      await expectOutside("app", async () => drawn(4242, { type: ["DIALOG"], transient: (await drawn(5151, { map: false, list: false })).w }));
+    });
+
+    // "The only fresh window of that pid" counts the X server's pid when the window names none.
+    it("refuses a dialog beside a shown window the X server gives the same process", async () => {
+      await expectOutside("app", async () => {
+        await drawn(4242, { machine: null, cls: "other" });
+        return drawn(4242, { type: ["DIALOG"] });
+      });
+    });
+
+    // The rig's windows are this process's, so the real server names process.pid for each.
+    it("T-LP10a holds on the real X server's answer", async () => {
+      const { windowClientPid } = await import(pathToFileURL(path.join(__dirname, "..", "native", "x11Res.mjs")).href);
+      const pid = rig.record.pid;
+      rig.owner.clientPid = windowClientPid;
+      rig.record.pid = process.pid;
+      try {
+        await expectHeld("app", async () => rig.program({ pid: null, type: ["DIALOG"], transient: (await leader({ pid: null })).w }));
+      } finally {
+        rig.record.pid = pid;
+      }
     });
   });
 

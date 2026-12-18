@@ -81,20 +81,22 @@ async function windowFacts(x11, atoms, w, rules) {
   const [pid, type, transient, wmClass] = await Promise.all([
     read(x11, w, atoms._NET_WM_PID, XA_CARDINAL), read(x11, w, atoms._NET_WM_WINDOW_TYPE, XA_ATOM), read(x11, w, WM_TRANSIENT_FOR, XA_WINDOW), read(x11, w, WM_CLASS, XA_STRING),
   ]);
-  return { w, pid, type, transient, names: classNames(wmClass), held: rules.isHeld(w), owned: await ownsWindow(x11, atoms, w, rules.record, rules.owner) };
+  const [owned, client] = await Promise.all([ownsWindow(x11, atoms, w, rules.record, rules.owner), rules.owner.clientPid(x11, w).catch(() => null)]);
+  return { w, pid, type, transient, client, names: classNames(wmClass), held: rules.isHeld(w), owned };
 }
 
 /** Sorts the fresh windows: the ones the record may have held (`ok`), and whether the recorded
  *  process drew another (`sawOwn`) or another owner drew one of the entry's shape (`sawOutside`).
- *  Caveat: LP10's "only window of that pid" counts listed windows; a viewable NORMAL window the
- *  manager has not listed yet, or lists after the hold, is not seen. */
+ *  LP10's "only window of that pid" takes the pid from _NET_WM_PID or the X server (XRes).
+ *  Caveat: it counts listed windows; a viewable NORMAL window the manager has not listed yet, or
+ *  lists after the hold, is not seen. */
 async function sortFresh(x11, atoms, fresh, listed, rules) {
   const facts = [];
   for (const w of fresh) {
     const f = await windowFacts(x11, atoms, w, rules);
     if (f.pid?.[0] !== rules.ownPid) facts.push(f);
   }
-  const ofRecord = facts.filter((f) => f.owned || f.pid?.[0] === rules.record.pid).length;
+  const ofRecord = facts.filter((f) => f.owned || f.pid?.[0] === rules.record.pid || f.client === rules.record.pid).length;
   const sorted = { ok: [], sawOwn: false, sawOutside: false };
   for (const f of facts) {
     if (f.owned) {
