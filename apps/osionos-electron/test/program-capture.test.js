@@ -103,3 +103,15 @@ describe("program capture", XVFB, () => {
     assert.deepEqual(type.values, [await rig.wm.internAtom("_NET_WM_WINDOW_TYPE_UTILITY")]);
   });
 });
+
+describe("program process", () => {
+  it("counts a process as running until it has exited, and one it may not signal as running", async () => {
+    const { processRunning } = await import("../native/programWindow.mjs");
+    const { spawn } = require("node:child_process");
+    assert.equal(processRunning(process.pid), true);
+    const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+    await new Promise((resolve) => child.on("exit", resolve));
+    assert.equal(processRunning(child.pid), false, "exited and reaped");
+    if (process.getuid() !== 0) assert.equal(processRunning(1), true, "init, which this user may not signal");
+  });
+});

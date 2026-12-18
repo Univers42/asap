@@ -42,6 +42,7 @@ describe("program panes", XVFB, () => {
   });
 
   it("a closed tab hides the program and asks it to close; gone, its tab state says closed", async () => {
+    rig.panes = rig.createPanes({ pidAlive: () => true, findMs: 60000 });
     let made;
     rig.launching(async () => { made = await rig.program(); });
     await rig.panes.open("t1", "app");
@@ -90,6 +91,60 @@ describe("program panes", XVFB, () => {
     await until(() => rig.states.includes("t2:closed"), "t2 closed");
     await rig.panes.releaseAll();
     assert.equal((await rig.main.queryTree(made[0].w)).parent, rig.main.root);
+    assert.deepEqual(rig.panes.held(), []);
+  });
+
+  // A splash, then the main window (CLion): the tab follows the launched process to its next window.
+  it("a first window that goes while its program runs gives the tab to that program's next window", async () => {
+    rig.panes = rig.createPanes({ pidAlive: (pid) => pid === 4242 });
+    let splash;
+    rig.launching(async () => { splash = await rig.program(); });
+    await rig.panes.open("t1", "app");
+    await rig.panes.place("t1", { x: 10, y: 20, width: 200, height: 100 });
+    const other = await rig.program({ pid: [5151] });
+    await splash.x.destroyWindow(splash.w);
+    const next = await rig.program();
+    await until(async () => (await rig.main.queryTree(next.w)).parent !== rig.main.root, "the next window held");
+    const box = (await rig.main.queryTree(next.w)).parent;
+    await until(async () => (await rig.main.getWindowAttributes(box)).viewable, "placed over the pane");
+    const g = await rig.main.getGeometry(box);
+    assert.deepEqual([g.x, g.y, g.width, g.height], [65, 70, 300, 150], "where the first window was");
+    assert.equal((await rig.main.queryTree(other.w)).parent, rig.main.root, "another process's window of the class is never taken");
+    assert.deepEqual(rig.states, ["t1:held", "t1:held"]);
+    assert.deepEqual(rig.panes.held(), ["t1"]);
+  });
+
+  it("a pane hidden or moved while its program is between windows takes the next window there", async () => {
+    rig.panes = rig.createPanes({ pidAlive: () => true });
+    let splash;
+    rig.launching(async () => { splash = await rig.program(); });
+    await rig.panes.open("t1", "app");
+    await rig.panes.place("t1", { x: 10, y: 20, width: 200, height: 100 });
+    await splash.x.destroyWindow(splash.w);
+    await rig.panes.place("t1", null);
+    const next = await rig.program();
+    await until(async () => (await rig.main.queryTree(next.w)).parent !== rig.main.root, "the next window held");
+    const box = (await rig.main.queryTree(next.w)).parent;
+    assert.equal((await rig.main.getWindowAttributes(box)).viewable, false, "a hidden pane stays hidden");
+    await rig.panes.place("t1", { x: 20, y: 30, width: 100, height: 50 });
+    await until(async () => (await rig.main.getWindowAttributes(box)).viewable, "shown where the pane is now");
+    const g = await rig.main.getGeometry(box);
+    assert.deepEqual([g.x, g.y, g.width, g.height], [80, 85, 150, 75]);
+  });
+
+  it("a first window that goes closes its tab when no next window comes, at once when its program ends", async () => {
+    let alive = true;
+    rig.panes = rig.createPanes({ pidAlive: () => alive, findMs: 300 });
+    const made = [];
+    rig.launching(async () => { made.push(await rig.program()); });
+    await rig.panes.open("t1", "app");
+    await made[0].x.destroyWindow(made[0].w);
+    await until(() => rig.states.includes("t1:closed"), "closed after the bounded search");
+    rig.panes = rig.createPanes({ pidAlive: () => alive, findMs: 60000 });
+    await rig.panes.open("t2", "app");
+    await made[1].x.destroyWindow(made[1].w);
+    alive = false;
+    await until(() => rig.states.includes("t2:closed"), "closed once the program ended, long before the bound");
     assert.deepEqual(rig.panes.held(), []);
   });
 

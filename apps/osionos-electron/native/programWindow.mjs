@@ -27,6 +27,17 @@ export async function internAtoms(x11) {
 
 const text = (values) => Buffer.from(values).toString("utf8");
 
+// Caveat: a process that exited but was not reaped yet (a zombie) still counts as running, so a
+// tab waits out the search for its program's next window; gio's children are reaped by init at once.
+export function processRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
 /** PP12: the running EWMH window manager's name, or null when none answers. A check window that
  *  does not point at itself is a leftover of a manager that died, so it counts as none. */
 export async function readWindowManager(x11) {
@@ -38,14 +49,14 @@ export async function readWindowManager(x11) {
   return name.values.length ? text(name.values) : null;
 }
 
-/** PP4: a window main may hold for an entry of class `cls`. */
-export async function isProgramWindow(x11, atoms, w, { cls, ownPid, isHeld }) {
+/** PP4: a window main may hold for an entry of class `cls`; with `fromPid`, only that process's. */
+export async function isProgramWindow(x11, atoms, w, { cls, ownPid, isHeld, fromPid }) {
   if (!cls || isHeld(w)) return false;
   const read = (prop, type) => x11.getProperty(w, prop, type).then((p) => p.values, () => null);
   const [pid, type, transient, wmClass] = await Promise.all([
     read(atoms._NET_WM_PID, XA_CARDINAL), read(atoms._NET_WM_WINDOW_TYPE, XA_ATOM), read(WM_TRANSIENT_FOR, XA_WINDOW), read(WM_CLASS, XA_STRING),
   ]);
-  if (!pid?.length || !pid[0] || pid[0] === ownPid) return false;
+  if (!pid?.length || !pid[0] || pid[0] === ownPid || (fromPid !== undefined && pid[0] !== fromPid)) return false;
   if (!type || (type.length && !type.includes(atoms._NET_WM_WINDOW_TYPE_NORMAL))) return false;
   if (transient === null || transient.length) return false;
   return Buffer.from(wmClass ?? []).toString("latin1").toLowerCase().split("\0").includes(cls.toLowerCase());
@@ -58,7 +69,7 @@ export async function clientList(x11, atoms) {
 
 /** Resolves the one new program window, or null when none or several came before `deadlineMs`
  *  or the job was aborted. A client-list change that lands while a check runs is checked again
- *  right after it, never dropped. */
+ *  right after it, never dropped. `job.stop()` ends the search at once. */
 export function findNewWindow({ x11, atoms, before, rules, job, timers, deadlineMs }) {
   return new Promise((resolve) => {
     let busy = false;
@@ -79,6 +90,7 @@ export function findNewWindow({ x11, atoms, before, rules, job, timers, deadline
     };
     const off = x11.onEvent((e) => { if (e.type === "property" && e.window === x11.root && e.atom === atoms._NET_CLIENT_LIST) void check(); });
     const timer = timers.setTimeout(() => finish(null), deadlineMs);
+    job.stop = () => { if (!job.done) finish(null); };
     void check();
   });
 }

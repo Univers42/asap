@@ -66,6 +66,8 @@ async function makeRig(connect) {
     // Caveat: slow clients can miss discovery or be released early with these short test deadlines.
     findMs: 1500,
     closeGraceMs: 300,
+    // The fake programs share no real process: each is gone unless a test says otherwise.
+    pidAlive: () => false,
     ...options,
   });
   const listAtom = await wm.internAtom("_NET_CLIENT_LIST");
