@@ -28,6 +28,10 @@ export function createMacDock(deps) {
   const tabs = new Map();
   // MDR3: a match in progress, by tab; close, releaseAll and a helper death cancel it.
   const pending = new Map();
+  // MDR3 after a helper death: every program the dock had hidden, by pid, until a helper shows it
+  // again. A tab leaves `tabs` at the death, so without this a second death during recovery, or the
+  // revival cap turning docking off, left it hidden for good (MDR8 run3, VS Code, 2026-12-18).
+  const stranded = new Map();
   const respawns = [];
   let front = null;
   let off = false;
@@ -192,29 +196,45 @@ export function createMacDock(deps) {
     const lost = [...tabs.entries()];
     tabs.clear();
     front = null;
+    for (const [, tab] of lost) stranded.set(tab.pid, tab);
     log(`[programs] helper ended (${reason}); ${lost.length} program(s) undocked`);
     for (const [tabId] of lost) onState(tabId, "released");
     const decision = afterDeath(now(), respawns);
     if (decision === "off") {
-      lost.forEach(([, tab]) => records.forget(tab.appId));
       if (!off) { off = true; deps.onOff?.(); }
+      // One last helper, only to show what the dock hid: unhide is no AX call, so the program
+      // that kept the helper from answering cannot stop it.
+      if (stranded.size) {
+        client.revive();
+        for (const tab of [...stranded.values()]) await recover(tab, { showOnly: true });
+        client.close();
+      }
+      for (const tab of stranded.values()) records.forget(tab.appId);
+      stranded.clear();
       return;
     }
     respawns.push(now());
     client.revive();
-    for (const [, tab] of lost) await recover(tab);
+    for (const tab of [...stranded.values()]) await recover(tab);
     if (!tabs.size) client.close();
   }
 
   // Recovery only, never a re-dock: allow the recorded pid again if it is still the same process,
-  // rebind, show it at its dock-time frame, drop it.
-  async function recover(tab) {
+  // rebind, show it at its dock-time frame (not when only showing it), drop it. It stays stranded
+  // until the unhide is answered, so a death mid-recovery hands it to the next one.
+  async function recover(tab, { showOnly = false } = {}) {
     const live = await quiet(records.live(tab.appId));
-    records.forget(tab.appId);
-    if (!live || live.pid !== tab.pid) return;
+    if (!live || live.pid !== tab.pid) {
+      records.forget(tab.appId);
+      stranded.delete(tab.pid);
+      return;
+    }
     await quiet(request("allow", [tab.pid]));
-    if (await quiet(request("bind", [tab.pid, tab.index]))) await quiet(setFrame(tab, tab.saved));
-    await quiet(request("unhide", [tab.pid]));
+    if (!showOnly && await quiet(request("bind", [tab.pid, tab.index]))) await quiet(setFrame(tab, tab.saved));
+    if (await quiet(request("unhide", [tab.pid]))) {
+      records.forget(tab.appId);
+      stranded.delete(tab.pid);
+    }
     await quiet(request("drop", [tab.pid]));
   }
 

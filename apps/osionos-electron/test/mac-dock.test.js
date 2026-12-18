@@ -221,6 +221,34 @@ test("MD25: a helper death releases every tab, recovers once, then turns docking
   assert.deepEqual(await dock.open("t2", "calc"), { ok: false, reason: "helper_off" });
 });
 
+test("MDR3: a program hidden when the helper died is shown again, even if the revived helper dies too", async () => {
+  const { createMacDock } = await load();
+  let time = 0;
+  let unhides = 0;
+  const client = fakeClient({ unhide: () => { unhides += 1; if (unhides === 1) throw new Error("helper gone"); return { ok: true }; } });
+  // The fake answers a thrown answer as a rejected request, like a helper that died mid-request.
+  const request = client.request.bind(client);
+  client.request = (command, args) => { try { return request(command, args); } catch (e) { return Promise.reject(e); } };
+  const t = setup({ client, clock: () => time });
+  const dock = createMacDock(t.deps);
+  await dock.open("t1", "calc");
+  assert.ok(t.client.sent.includes(`hide ${PID}`), "docked programs wait hidden for the page");
+  await dock.helperDied("no_answer");
+  assert.equal(unhides, 1, "the revived helper was asked and died before answering");
+  t.client.sent.length = 0;
+  time += 1000;
+  await dock.helperDied("no_answer");
+  assert.equal(dock.isOff(), true);
+  assert.equal(t.client.revived(), 2, "one last helper, only to show it");
+  assert.deepEqual(t.client.sent, [`allow ${PID}`, `unhide ${PID}`, `drop ${PID}`], "no bind and no frame: no AX call");
+  assert.ok(t.client.closed() >= 1);
+  assert.ok(t.forgotten.includes("calc"));
+  t.client.sent.length = 0;
+  time += 1000;
+  await dock.helperDied("eof");
+  assert.deepEqual(t.client.sent, [], "nothing is left to show");
+});
+
 test("MD25: turning itself off tells the owner once, and only then", async () => {
   const { createMacDock } = await load();
   let time = 0;
