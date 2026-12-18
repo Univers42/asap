@@ -11,7 +11,7 @@ describe("program capture", XVFB, () => {
 
   const parent = async (w) => (await rig.main.queryTree(w)).parent;
 
-  // PP4 needs evidence of a launch even when the entry cannot identify a window.
+  // PP4 needs evidence of a launch even when its window is refused.
   async function expectOutside(id, options, reason) {
     let made;
     rig.launching(async () => { made = await rig.program(options); });
@@ -21,10 +21,6 @@ describe("program capture", XVFB, () => {
     assert.deepEqual(await rig.containers(), []);
     assert.deepEqual(panes.held(), []);
   }
-
-  it("PP4 launches an entry with no class on the desktop", async () => {
-    await expectOutside("unknown", {}, "no_class");
-  });
 
   it("PP4 refuses an empty _NET_WM_PID", async () => {
     await expectOutside("app", { pid: [] }, "opened_outside");

@@ -53,7 +53,7 @@ const systemApps = {
     child.unref();
     return { ok: true, ...(await recordLaunch({ id: "app1", name: "app1", token, after, waitMs: 5000 })) };
   },
-  windowClass: async () => process.env.HARNESS_CLASS || "",
+  windowMatch: async () => ({ cls: process.env.HARNESS_CLASS || null, declared: Boolean(process.env.HARNESS_CLASS), terminal: process.env.HARNESS_TERMINAL === "1" }),
 };
 
 async function isBoxOf(x11, w, host) {

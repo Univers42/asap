@@ -23,7 +23,7 @@ function every(timers, check) {
   return () => { ended = true; timers.clearTimeout(id); };
 }
 
-export function createProgramFinder({ x11, ownPid, launch, windowClass, isHeld, timers, findMs, owner }) {
+export function createProgramFinder({ x11, ownPid, launch, windowMatch, isHeld, timers, findMs, owner }) {
   const searches = new Map();
   let queue = Promise.resolve();
 
@@ -54,16 +54,14 @@ export function createProgramFinder({ x11, ownPid, launch, windowClass, isHeld, 
     return true;
   }
 
-  // Answers { window, found } or { reason }; `found` (the class, the client list before the launch
-  // and the launch record) is what a search for the program's next window needs.
+  // Answers { window, found } or { reason }; `found` (what the window is matched by, the client
+  // list before the launch and the launch record) is what a search for the program's next window
+  // needs. An entry whose match cannot be read is not launched: a declared class it would have
+  // refused a window by is never dropped.
   async function launched(atoms, appId, job) {
-    const cls = await windowClass(appId).catch(() => null);
+    let match;
+    try { match = await windowMatch(appId); } catch { return { reason: "launch_failed" }; }
     if (job.aborted) return { reason: "closed" };
-    // PP4: a program whose entry names no window class is never held; it starts on the desktop.
-    if (!cls) {
-      const started = await launch(appId);
-      return { reason: started?.ok ? "no_class" : started?.reason ?? "launch_failed" };
-    }
     const before = new Set(await clientList(x11, atoms));
     const started = await launch(appId);
     if (!started?.ok) return { reason: started?.reason ?? "launch_failed" };
@@ -79,18 +77,18 @@ export function createProgramFinder({ x11, ownPid, launch, windowClass, isHeld, 
       job.ended = true;
       job.stop?.();
     });
-    const window = await findNewWindow({ x11, atoms, before, rules: { cls, ownPid, isHeld, record, owner }, job, timers, deadlineMs: findMs })
+    const window = await findNewWindow({ x11, atoms, before, rules: { match, ownPid, isHeld, record, owner }, job, timers, deadlineMs: findMs })
       .finally(unwatch);
     if (job.aborted) return { reason: "closed" };
-    if (window) return { window, found: { cls, before, record } };
+    if (window) return { window, found: { match, before, record } };
     if (job.ended) return { reason: job.sawOutside ? "opened_outside" : "ended_without_window" };
     return { reason: job.sawOwn || job.sawOutside ? "opened_outside" : "no_new_window" };
   }
 
-  // The next window of the held program's class from its recorded process, or null when none comes
-  // within findMs, or the search is stopped.
-  async function nextWindow(atoms, { cls, before, record }, job) {
-    const window = job.aborted ? null : await findNewWindow({ x11, atoms, before, rules: { cls, ownPid, isHeld, record, owner }, job, timers, deadlineMs: findMs });
+  // The next window its match lets the held program's recorded process hold, or null when none
+  // comes within findMs, or the search is stopped.
+  async function nextWindow(atoms, { match, before, record }, job) {
+    const window = job.aborted ? null : await findNewWindow({ x11, atoms, before, rules: { match, ownPid, isHeld, record, owner }, job, timers, deadlineMs: findMs });
     return job.aborted ? null : window;
   }
 

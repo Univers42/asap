@@ -35,7 +35,7 @@ const WM_SIZE_HINTS = 41;
 const OWN_SIZES_KEPT = 8;
 const quietly = (p) => p.catch(() => undefined);
 
-export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onState, scale = () => 1, timers = globalThis, findMs = FIND_MS, closeGraceMs = CLOSE_GRACE_MS, placeCheckMs = PLACE_CHECK_MS, owner = ownerDeps() }) {
+export function createProgramPanes({ x11, host, ownPid, launch, windowMatch, onState, scale = () => 1, timers = globalThis, findMs = FIND_MS, closeGraceMs = CLOSE_GRACE_MS, placeCheckMs = PLACE_CHECK_MS, owner = ownerDeps() }) {
   const tabs = new Map();
   let atoms = null;
   let watching = false;
@@ -51,7 +51,7 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     await quietly(x11.changeWindowAttributes(host, { eventMask: on ? EVENT_MASK.structure : 0 }));
   }
   const isHeld = (w) => [...tabs.values()].some((t) => t.window === w);
-  const finder = createProgramFinder({ x11, ownPid, launch, windowClass, isHeld, timers, findMs, owner });
+  const finder = createProgramFinder({ x11, ownPid, launch, windowMatch, isHeld, timers, findMs, owner });
   const settleWatch = () => watch(tabs.size > 0 || finder.count() > 0);
 
   // PP7g: the one place main moves the keyboard. `activate` also asks the window manager to make
@@ -93,8 +93,9 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     return (await hold(tabId, got.window, got.found)) ? { ok: true } : { ok: false, reason: "hold_failed" };
   }
 
-  // `found` (the class, the client list before the launch, the launch record) is what a search for
-  // the next window needs; `local` puts a window that takes over a placed tab where the last one was.
+  // `found` (the window match, the client list before the launch, the launch record) is what a
+  // search for the next window needs; `local` puts a window that takes over a placed tab where the
+  // last one was.
   async function hold(tabId, window, found, local = null) {
     const held = await holdWindow(x11, atoms, { window, host, ownPid }).catch(() => null);
     if (!held) return false;
@@ -111,7 +112,7 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowClass, onS
     const held = await finder.search(tabId, async (job) => {
       if (!(await owner.runs(tab.record))) return false;
       const window = await finder.nextWindow(atoms, tab, job);
-      return Boolean(window) && hold(tabId, window, { cls: tab.cls, before: tab.before, record: tab.record }, tab.local);
+      return Boolean(window) && hold(tabId, window, { match: tab.match, before: tab.before, record: tab.record }, tab.local);
     }, tab);
     if (!held) onState(tabId, "closed");
     await settleWatch();

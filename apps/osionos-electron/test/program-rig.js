@@ -49,6 +49,15 @@ function programRig(first) {
   return rig;
 }
 
+// LP7 / LP11: what each test entry's window is matched by, as systemApps.windowMatch answers. Any
+// other id is "app", whose class is declared: a window of another class is refused even from the
+// launched process.
+const MATCHES = {
+  unknown: { cls: null, declared: false, terminal: false },
+  guessed: { cls: "kate-bin", declared: false, terminal: false },
+  terminal: { cls: "htop", declared: false, terminal: true },
+};
+
 async function makeRig(connect) {
   const { createProgramPanes } = await import("../native/programPanes.mjs");
   const [wm, asap, main] = await Promise.all([connect(), connect(), connect()]);
@@ -67,7 +76,7 @@ async function makeRig(connect) {
     host,
     ownPid: process.pid,
     launch: async () => { await next?.(); return { ok: true, record }; },
-    windowClass: async (id) => (id === "unknown" ? null : "kate"),
+    windowMatch: async (id) => MATCHES[id] ?? { cls: "kate", declared: true, terminal: false },
     onState: (tabId, state) => states.push(`${tabId}:${state}`),
     scale: () => 1.5,
     // Caveat: slow clients can miss discovery or be released early with these short test deadlines.
@@ -88,16 +97,19 @@ async function makeRig(connect) {
 function programFactory(connect, wm, publish) {
   const listed = [];
   const atom = (n) => wm.internAtom(n);
-  return async function program({ cls = "kate", pid = [4242], machine = os.hostname(), transient, extents, deleteProtocol = true, list = true } = {}) {
+  // `null` leaves a property unset; `type` names _NET_WM_WINDOW_TYPE_* suffixes; `map: false` with
+  // `list: false` is a group leader a toolkit never shows (U4).
+  return async function program({ cls = "kate", pid = [4242], machine = os.hostname(), type, transient, extents, deleteProtocol = true, map = true, list = true } = {}) {
     const x = await connect();
     const w = await x.createWindow({ parent: x.root, x: 100, y: 100, width: 300, height: 200 });
-    await x.changeProperty(w, await atom("_NET_WM_PID"), 6, pid);
+    if (pid !== null) await x.changeProperty(w, await atom("_NET_WM_PID"), 6, pid);
     if (machine !== null) await x.changeProperty(w, 36, 31, Buffer.from(machine));
-    await x.changeProperty(w, 67, 31, Buffer.from(`${cls}\0${cls[0].toUpperCase()}${cls.slice(1)}\0`));
+    if (cls !== null) await x.changeProperty(w, 67, 31, Buffer.from(`${cls}\0${cls[0].toUpperCase()}${cls.slice(1)}\0`));
+    if (type) await x.changeProperty(w, await atom("_NET_WM_WINDOW_TYPE"), 4, await Promise.all(type.map((t) => atom(`_NET_WM_WINDOW_TYPE_${t}`))));
     if (transient !== undefined) await x.changeProperty(w, 68, 33, [transient]);
     if (extents) await x.changeProperty(w, await atom("_GTK_FRAME_EXTENTS"), 6, extents);
     if (deleteProtocol) await x.changeProperty(w, await atom("WM_PROTOCOLS"), 4, [await atom("WM_DELETE_WINDOW")]);
-    await x.mapWindow(w);
+    if (map) await x.mapWindow(w);
     if (list) { listed.push(w); await publish(listed); }
     return { x, w };
   };

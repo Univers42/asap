@@ -1,0 +1,142 @@
+"use strict";
+
+// LP7, LP8, LP10, LP11 (devil ruling S9 re-rule): the first windows a launch's recorded process may
+// have held beyond PP4's normal top-level of the entry's class, and the ones that stay outside.
+const { describe, it, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { XVFB, programRig } = require("./program-rig");
+
+describe("program window match", XVFB, () => {
+  const rig = programRig(260);
+  let panes;
+  // Every window here is drawn before the launch answers, so a short find only shortens refusals.
+  beforeEach(() => { panes = rig.createPanes({ findMs: 600 }); });
+
+  const parent = async (w) => (await rig.main.queryTree(w)).parent;
+
+  async function open(id, make) {
+    let made;
+    rig.launching(async () => { made = await make(); });
+    return { result: await panes.open("t1", id), made };
+  }
+
+  async function expectHeld(id, make) {
+    const { result, made } = await open(id, make);
+    assert.deepEqual(result, { ok: true });
+    assert.deepEqual(await rig.containers(), [await parent(made.w)]);
+    return made;
+  }
+
+  async function expectOutside(id, make) {
+    const { result, made } = await open(id, make);
+    assert.deepEqual(result, { ok: false, reason: "opened_outside" });
+    assert.equal(await parent(made.w), rig.main.root);
+    assert.deepEqual(await rig.containers(), []);
+  }
+
+  // A toolkit's group leader: never mapped, never listed, drawn by the same process (U4).
+  const leader = (options = {}) => rig.program({ map: false, list: false, ...options });
+
+  describe("LP11 class under the record", () => {
+    it("holds the launched process's window when the entry names no class", async () => {
+      await expectHeld("unknown", () => rig.program({ cls: "display" }));
+    });
+
+    it("holds it when a class guessed from Exec differs from WM_CLASS", async () => {
+      await expectHeld("guessed", () => rig.program({ cls: "kate" }));
+    });
+
+    it("still refuses it when the entry declared another class", async () => {
+      await expectOutside("app", () => rig.program({ cls: "gimp" }));
+    });
+  });
+
+  describe("LP7 / LP8 terminal entries", () => {
+    it("holds the launched terminal's window whatever class the terminal gives it", async () => {
+      await expectHeld("terminal", () => rig.program({ cls: "konsole" }));
+    });
+
+    it("refuses the launched process's window when it names no class", async () => {
+      await expectOutside("terminal", () => rig.program({ cls: null }));
+    });
+
+    // LP7 replaces the class only; PP4's normal top-level stays, so LP10 is not a terminal's way in.
+    it("refuses the launched terminal's dialog-shaped first window", async () => {
+      await expectOutside("terminal", async () => rig.program({ cls: "konsole", type: ["DIALOG"], transient: (await leader()).w }));
+    });
+
+    // T-LP8: the launched konsole handed the command to one already running and ended.
+    it("T-LP8 never holds a decoy terminal's window, and says the program opened outside", async () => {
+      rig.life.running = false;
+      await expectOutside("terminal", () => rig.program({ pid: [5151], cls: "konsole" }));
+    });
+
+    it("T-LP8 holds the launched terminal's window beside a decoy's", async () => {
+      let decoy;
+      const made = await expectHeld("terminal", async () => {
+        decoy = await rig.program({ pid: [5151], cls: "konsole" });
+        return rig.program({ cls: "konsole" });
+      });
+      assert.equal(await parent(decoy.w), rig.main.root);
+      assert.notEqual(await parent(made.w), rig.main.root);
+    });
+  });
+
+  describe("LP10 a dialog-shaped first window", () => {
+    it("T-LP10a holds a group transient whose unshown leader is the record's", async () => {
+      await expectHeld("app", async () => rig.program({ type: ["DIALOG"], transient: (await leader()).w }));
+    });
+
+    it("holds a group transient that names the root", async () => {
+      await expectHeld("app", () => rig.program({ transient: rig.main.root }));
+    });
+
+    it("holds a dialog-typed window that is transient for no window", async () => {
+      await expectHeld("app", () => rig.program({ type: ["DIALOG", "NORMAL"] }));
+    });
+
+    it("T-LP10b refuses a transient of a window the record already shows", async () => {
+      const managed = await rig.program();
+      await expectOutside("app", () => rig.program({ type: ["DIALOG"], transient: managed.w }));
+    });
+
+    // A minimized window is listed yet not viewable: the list, not the map state, says it is shown.
+    it("T-LP10b refuses a transient of a listed window of the record that is not mapped", async () => {
+      const minimized = await rig.program({ map: false });
+      await expectOutside("app", () => rig.program({ type: ["DIALOG"], transient: minimized.w }));
+    });
+
+    it("T-LP10b refuses a transient of a viewable window the window manager does not list", async () => {
+      await expectOutside("app", async () => rig.program({ type: ["DIALOG"], transient: (await leader({ map: true })).w }));
+    });
+
+    it("T-LP10c refuses a group transient whose leader another process drew", async () => {
+      await expectOutside("app", async () => rig.program({ type: ["DIALOG"], transient: (await leader({ pid: [5151] })).w }));
+    });
+
+    it("refuses a utility or splash window, and a dialog beside another new window of the process", async () => {
+      await expectOutside("app", async () => rig.program({ type: ["UTILITY"], transient: (await leader()).w }));
+      await expectOutside("app", () => rig.program({ type: ["SPLASH"] }));
+      await expectOutside("app", async () => {
+        await rig.program({ type: ["UTILITY"] });
+        return rig.program({ type: ["DIALOG"] });
+      });
+    });
+
+    // QC3 is unchanged: a transient is never asked to close.
+    it("releases a held dialog on close instead of asking it", async () => {
+      const made = await expectHeld("app", async () => rig.program({ type: ["DIALOG"], transient: (await leader()).w }));
+      assert.deepEqual(await panes.close("t1"), { released: true });
+      assert.equal(await parent(made.w), rig.main.root);
+    });
+  });
+
+  // A failed read of the entry must not lose a declared class: nothing is launched.
+  it("does not launch when the entry's match cannot be read", async () => {
+    let launched = false;
+    const failing = rig.createPanes({ windowMatch: async () => { throw new Error("unreadable"); } });
+    rig.launching(async () => { launched = true; });
+    assert.deepEqual(await failing.open("t1", "app"), { ok: false, reason: "launch_failed" });
+    assert.equal(launched, false);
+  });
+});

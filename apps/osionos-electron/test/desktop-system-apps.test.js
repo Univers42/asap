@@ -64,9 +64,7 @@ describe("Linux desktop entries (AO112, AO118)", POSIX_ONLY, () => {
     const view = await apps.list();
     assert.deepEqual(view.apps.map((a) => [a.name, a.kind, a.source]), [["Terminal FR", "desktop", "system"], ["Tool", "desktop", "system"]]);
     assert.ok(view.apps.every((a) => /^d[0-9a-f]{16}$/u.test(a.id) && !("path" in a) && !("wmClass" in a) && !("terminal" in a) && !("classDeclared" in a)), "the page gets ids, never paths (AO109)");
-    assert.equal(await apps.windowClass(view.apps[0].id), "terminal", "Exec=terminal %U");
     assert.deepEqual(await apps.windowMatch(view.apps[0].id), { cls: "terminal", declared: false, terminal: false }, "Exec=terminal %U");
-    assert.equal(await apps.windowClass("d0000000000000000"), null);
     assert.equal(await apps.windowMatch("d0000000000000000"), null);
   });
 

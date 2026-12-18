@@ -181,12 +181,6 @@ export function createSystemApps({ file, cacheFile, iconDir, platform, env, home
       if (!token) return handoff ? { ok: true, handoff } : { ok: true };
       return { ok: true, ...(await recordLaunch({ id: app.id, name: app.name, token, after, procDir, waitMs: LAUNCH_WAIT_MS, wait })) };
     },
-    /** Main only, never sent to the page: the window class a started program's window should
-     *  carry (a Linux desktop entry's), null for any other kind or an unknown id. */
-    async windowClass(id) {
-      const app = await byId(id);
-      return app?.kind === "desktop" ? app.wmClass ?? null : null;
-    },
     /** Main only, never sent to the page: what a started program's window is matched by (LP7,
      *  LP11): a Linux desktop entry's class, whether the entry declared it (StartupWMClass) or it is
      *  guessed from Exec, and whether the entry runs in a terminal; null for any other kind or an
