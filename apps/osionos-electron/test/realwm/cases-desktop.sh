@@ -169,7 +169,9 @@ case_lp2a() {
       echo "run=$i FAIL setup" >>"$out"; kill "$dp" 2>/dev/null; wait "$dp" 2>/dev/null; continue
     fi
     send open
-    wait_log '"ev":"open_failed"' 100
+    # LP12 lets the search wait out FIND_MS (15 s) when a process it cannot read started meanwhile
+    # (a late answer, never a wrong one): wait past it, or that run reads as no reason at all.
+    wait_log '"ev":"open_failed"' 200
     reason="$(grep -o '"reason":"[a-z_]*"' "$RUN_TMP/harness.log" | tail -1 | cut -d'"' -f4)"
     w="$(xdotool search --classname '^keylog$' 2>/dev/null | head -1)"
     boxed="$(containers)"
