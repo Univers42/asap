@@ -17,7 +17,8 @@ const APP_ID_MAX = 64;
 const isAppId = (id) => typeof id === "string" && id.length > 0 && id.length <= APP_ID_MAX;
 
 // osascript cannot read a script inside app.asar; the packaged helper is unpacked beside it.
-const helperPathOf = (nativeDir) => path.join(nativeDir, "macDockHelper.js").replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+// A macOS path is POSIX whatever host runs the tests (path.join gave backslashes on Windows CI).
+const helperPathOf = (nativeDir) => path.posix.join(nativeDir, "macDockHelper.js").replace("app.asar/", "app.asar.unpacked/");
 
 function macModules(nativeDir) {
   const load = (file) => import(pathToFileURL(path.join(nativeDir, file)).href);

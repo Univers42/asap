@@ -26,7 +26,8 @@ export function parsePs(text) {
   return rows;
 }
 
-export const executableDir = (bundlePath) => path.join(bundlePath, "Contents", "MacOS") + path.sep;
+// A bundle path is POSIX on macOS, the only platform this runs on; tests run it on Windows too.
+export const executableDir = (bundlePath) => path.posix.join(bundlePath, "Contents", "MacOS") + "/";
 
 const inBundle = (rows, dir) => rows.filter((row) => row.comm.startsWith(dir));
 
