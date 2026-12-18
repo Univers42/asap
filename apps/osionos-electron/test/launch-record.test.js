@@ -32,6 +32,7 @@ function fakeProc({ uptime = "6.00 1.00", bootId = "boot-a\n", procs = [] } = {}
   put(path.join(dir, "sys/kernel/random/boot_id"), bootId);
   for (const p of procs) {
     put(path.join(dir, String(p.pid), "stat"), statLine(p.pid, p));
+    if (p.uid !== undefined) put(path.join(dir, String(p.pid), "status"), `Name:\tprog\nUid:\t${p.uid}\t0\t0\t0\n`);
     if (p.env === null) continue;
     const file = path.join(dir, String(p.pid), "environ");
     put(file, p.env === "unreadable" ? `ASAP_LAUNCH_TOKEN=${TOKEN}\0` : `${p.env.join("\0")}\0`);
@@ -84,15 +85,28 @@ describe("launch record (LP1, QC1)", LINUX_ONLY, () => {
 
   it("keeps reading until the program has exec'd, up to the wait", async () => {
     const { recordLaunch } = await load();
-    const procDir = fakeProc();
+    // The launcher (sh, gio-launch-desktop) carries the token before it execs with its own pid.
+    const procDir = fakeProc({ procs: [{ pid: 40, start: 610, env: [`ASAP_LAUNCH_TOKEN=${TOKEN}`] }] });
     let reads = 0;
     const wait = async () => {
       if (++reads !== 2) return;
-      put(path.join(procDir, "40", "stat"), statLine(40, { start: 610 }));
       put(path.join(procDir, "40", "environ"), own(40).join("\0"));
     };
     const got = await recordLaunch({ id: "d1", name: "Kate", token: TOKEN, after: 599, procDir, waitMs: 5000, wait });
     assert.equal(got.record.pid, 40);
+  });
+
+  it("answers at once when no process of the launch is left, without waiting out the wait (T-LP12a)", async () => {
+    const { recordLaunch } = await load();
+    let waits = 0;
+    const wait = async () => { waits++; };
+    const gone = fakeProc({ procs: [{ pid: 41, start: 620, env: ["X=1"] }] });
+    const args = { id: "d1", name: "True", token: TOKEN, after: 599, waitMs: 5000, wait };
+    assert.deepEqual(await recordLaunch({ ...args, procDir: gone }), { handoff: "no_new_process" });
+    assert.equal(waits, 0);
+    const hidden = fakeProc({ procs: [{ pid: 40, start: 610, env: "unreadable" }] });
+    assert.deepEqual(await recordLaunch({ ...args, procDir: hidden }), { handoff: "no_new_process" });
+    assert.ok(waits >= 50, "an unreadable carrier may still exec into the program, so it waits");
   });
 
   it("a record runs while its pid is there, not a zombie, with the same start time (LP4)", async () => {
@@ -114,6 +128,15 @@ describe("launch record (LP1, QC1)", LINUX_ONLY, () => {
     assert.equal(await carrierAlive(record, fakeProc({ procs: [{ pid: 41, start: 620, flags: 0x200000, env: "unreadable" }] })), false);
     // An unreadable environ counts as alive, so false here proves the old one was never opened.
     assert.equal(await carrierAlive(record, fakeProc({ procs: [{ pid: 41, start: 100, env: "unreadable" }] })), false, "older than the launch");
+  });
+
+  it("another user's process is never a candidate: the launch runs as this user and sudo or pkexec drop the token", async () => {
+    const { carrierAlive } = await load();
+    const record = { token: TOKEN, after: 599 };
+    const me = process.getuid();
+    const hidden = (uid) => fakeProc({ procs: [{ pid: 41, start: 620, env: "unreadable", uid }] });
+    assert.equal(await carrierAlive(record, hidden(me + 1)), false, "a root loop's sleep must not hold the find open");
+    assert.equal(await carrierAlive(record, hidden(me)), true, "a non-dumpable process of this user (setuid sandbox: real uid kept)");
   });
 
   it("finds a real child started the way gio-launch-desktop starts a program, and times the scan (T-LP12c)", async (t) => {
