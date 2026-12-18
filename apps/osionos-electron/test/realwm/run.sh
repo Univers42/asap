@@ -23,12 +23,12 @@ export ASAP_PROGRAM_PANES=1
 # Mirrors MEASURED_WMS in desktop-program-gate.js: main's own wiring refuses any other WM, so its
 # views-wiring cases are recorded as SKIP there rather than as a failure of the WM.
 ADMITTED_WMS="kwin"
-ALL_CASES="pp7a pp7b pp7c pp7c2 pp7d pp7e pp9-dialog pp9-raise pp2-killA pp2-killB pp2-kill9 pp10 pp13 minimize pp3-crash pp3-reload pp3-closeWindow pp3-quit pp3-listeners pp14 pp12 lp2a"
+ALL_CASES="pp7a pp7b pp7c pp7c2 pp7d pp7e pp9-dialog pp9-raise pp2-killA pp2-killB pp2-kill9 pp10 pp13 minimize pp3-crash pp3-reload pp3-closeWindow pp3-quit pp3-listeners pp14 pp12 lp2a lp9"
 
 default_runs() {
   case "$1" in
     pp2-*) echo 20 ;; pp10 | pp3-crash | pp3-reload | pp3-closeWindow | pp3-quit) echo 10 ;;
-    pp13 | minimize | lp2a) echo 20 ;; pp3-listeners | pp12) echo 1 ;; *) echo 50 ;;
+    pp13 | minimize | lp2a | lp9) echo 20 ;; pp3-listeners | pp12) echo 1 ;; *) echo 50 ;;
   esac
 }
 
@@ -51,6 +51,7 @@ run_case() {
     pp3-*) case_pp3 "${name#pp3-}" "$n" "$out" ;;
     pp12) case_pp12 "$n" "$out" ;;
     lp2a) case_lp2a "$n" "$out" ;;
+    lp9) case_lp9 "$n" "$out" ;;
     *) echo "unknown case: $name (cases: $ALL_CASES)" >&2; return 2 ;;
   esac
   sweep_programs

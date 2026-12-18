@@ -143,12 +143,13 @@ wait_log() {
   return 1
 }
 
-# start_harness <command json> <window class> [panes|views]
+# start_harness <command json> <window class> [panes|views]; HARNESS_TERMINAL=1 makes the entry a
+# Terminal=true one (LP7).
 start_harness() {
   rm -f "$RUN_TMP/in.fifo"
   mkfifo "$RUN_TMP/in.fifo"
   : >"$RUN_TMP/harness.log"
-  HARNESS_CMD="$1" HARNESS_CLASS="$2" HARNESS_WIRING="${3:-panes}" "$ELECTRON" --no-sandbox --ozone-platform=x11 "$DIR/harness/main.js" \
+  HARNESS_CMD="$1" HARNESS_CLASS="$2" HARNESS_WIRING="${3:-panes}" HARNESS_TERMINAL="${HARNESS_TERMINAL:-0}" "$ELECTRON" --no-sandbox --ozone-platform=x11 "$DIR/harness/main.js" \
     <"$RUN_TMP/in.fifo" >"$RUN_TMP/harness.log" 2>"$RUN_TMP/harness.err" &
   HARNESS_PID=$!
   PIDS+=("$HARNESS_PID")

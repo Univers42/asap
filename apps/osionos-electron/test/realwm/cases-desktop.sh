@@ -182,3 +182,44 @@ case_lp2a() {
     kill "$dp" 2>/dev/null; wait "$dp" 2>/dev/null
   done
 }
+
+# The pids of the processes that carry launch token <token>, read from /proc. Only a token this
+# rig's harness made matches, so only processes the rig started are named.
+token_pids() {
+  [ -n "$1" ] || return 0
+  grep -lzsxF "ASAP_LAUNCH_TOKEN=$1" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3
+}
+
+# T-LP9 (LP9): closing the tab of a held `konsole -e htop` asks konsole's own window to close
+# (LP5, "closing":true) and nothing else. Once the grace is over, either no process carrying the
+# launch token is left (konsole ended with htop), or konsole asked something and its window is
+# viewable outside the container. Either way no container is left.
+# Caveat: each run waits at most 4 s past the close for one of the two ends; a konsole slower than
+# that to exit reads as FAIL (outcome=none), never as a PASS.
+case_lp9() {
+  local n="$1" out="$2" i kpid tok left closing view par boxed outcome p
+  for i in $(seq "$n"); do
+    HARNESS_TERMINAL=1 harness_open '["konsole","-e","htop"]' konsole "${WIRING:-panes}" || { echo "run=$i FAIL setup" >>"$out"; stop_harness; continue; }
+    kpid="$(pid_of "$PROG")"
+    tok="$(tr '\0' '\n' <"/proc/$kpid/environ" 2>/dev/null | sed -n 's/^ASAP_LAUNCH_TOKEN=//p')"
+    send close
+    wait_log '"ev":"closed"' 50
+    closing=0; grep '"ev":"closed"' "$RUN_TMP/harness.log" | tail -1 | grep -q '"closing":true' && closing=1
+    for _ in $(seq 40); do
+      [ -z "$(token_pids "$tok")" ] && break
+      grep -q '"state":"released"' "$RUN_TMP/harness.log" && { sleep 0.3; break; }
+      sleep 0.1
+    done
+    left="$(token_pids "$tok")"
+    view=0; par=0
+    if xwininfo -id "$PROG" >/dev/null 2>&1; then is_viewable "$PROG" && view=1; par="$(parent_id "$PROG")"; fi
+    boxed="$(containers)"
+    outcome=none
+    if [ -z "$left" ]; then outcome=gone; elif [ "$view" -eq 1 ] && [ "$par" -ne "$BOX" ]; then outcome=outside; fi
+    verdict "$out" "run=$i" "$([ -n "$tok" ] && [ "$closing" -eq 1 ] && [ "$outcome" != none ] && [ "$boxed" -eq 0 ] && echo 1 || echo 0)" \
+      "outcome=$outcome closing=$closing containers=$boxed token_procs=$(echo "$left" | grep -c .) viewable=$view parent=$par box=$BOX"
+    for p in $left; do kill "$p" 2>/dev/null; done
+    [ -z "$tok" ] && [ "$kpid" -gt 0 ] && kill "$kpid" 2>/dev/null
+    stop_harness
+  done
+}
