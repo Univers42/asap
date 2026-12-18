@@ -3,29 +3,36 @@
 // by mtime on each list, and started by id only, with no argument and no shell.
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { constants, promises as fs } from "node:fs";
 import path from "node:path";
 import { readJson, writeJson } from "./jsonStore.mjs";
 import { appId, currentDesktops, rootChanged, scanRoot, systemRoots } from "./systemAppScan.mjs";
 import { iconFor } from "./systemAppIcons.mjs";
+import { LAUNCH_TOKEN, launchTick, recordLaunch } from "./launchRecord.mjs";
 
-// 2: a desktop entry carries wmClass; 3: and tryExec. An older cache is read again once.
-const CACHE_VERSION = 3;
+// 2: a desktop entry carries wmClass; 3: and tryExec; 4: and whether it runs flatpak. An older
+// cache is read again once.
+const CACHE_VERSION = 4;
 const PATH_EMPTY = Object.freeze({ folders: [], programs: [], hidden: [] });
 const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
 const isPathFile = (d) => d && strings(d.folders) && strings(d.programs) && strings(d.hidden);
 // Caveat: gio answers once the program is started, so this only bounds a launcher that hangs;
-// a program that starts and then fails is not seen.
+// a program that starts and then fails is not seen. It also bounds the wait for the launched
+// process (QC1): a program that takes longer to exec is a handoff.
 const LAUNCH_WAIT_MS = 5000;
 
-/** The environment a started program gets (AO116): the session's, not the app's. */
-export function programEnv(env, platform) {
+/** The environment a started program gets (AO116): the session's, not the app's, plus this
+ *  launch's record token when one is taken (QC1), never an inherited one. */
+export function programEnv(env, platform, token = null) {
   const out = {};
   for (const [key, value] of Object.entries(env)) if (!key.startsWith("ELECTRON_") && key !== "NODE_OPTIONS") out[key] = value;
   if (platform === "linux" && env.ORIGINAL_XDG_CURRENT_DESKTOP) {
     out.XDG_CURRENT_DESKTOP = env.ORIGINAL_XDG_CURRENT_DESKTOP;
     delete out.ORIGINAL_XDG_CURRENT_DESKTOP;
   }
+  delete out[LAUNCH_TOKEN];
+  if (token) out[LAUNCH_TOKEN] = token;
   return out;
 }
 
@@ -52,9 +59,14 @@ function runDetached(command, args, env) {
   });
 }
 
+// Why a program-tab launch takes no record (LP1, LP13), or null when it can: only gio sets the
+// self-pid variable QC1 matches on, and a flatpak program runs in a pid namespace of its own.
+const handoffOf = (app, command) => app.kind !== "desktop" ? "not_desktop"
+  : app.flatpak ? "flatpak" : path.basename(command) !== "gio" ? "gtk_launch" : null;
+
 /** deps: { file, cacheFile, iconDir, platform, env, home,
- *  platformIcon(path) → PNG bytes or null, run and shares (tests) }. */
-export function createSystemApps({ file, cacheFile, iconDir, platform, env, home, platformIcon, run = runDetached, shares }) {
+ *  platformIcon(path) → PNG bytes or null, run, shares, procDir and wait (tests) }. */
+export function createSystemApps({ file, cacheFile, iconDir, platform, env, home, platformIcon, run = runDetached, shares, procDir, wait }) {
   const context = () => ({ platform, lang: env.LC_ALL || env.LC_MESSAGES || env.LANG || "", desktops: currentDesktops(env), masked: new Set() });
   const readPath = () => readJson(file, { isValid: isPathFile, empty: PATH_EMPTY, name: "system_apps" });
   const writePath = (data) => writeJson(file, data, { name: "system_apps" });
@@ -107,6 +119,21 @@ export function createSystemApps({ file, cacheFile, iconDir, platform, env, home
     return { apps, folders: roots.map((r) => ({ dir: r.dir, source: r.source })), programs: own.programs };
   };
 
+  // What starts an app: [command, args], or null when a desktop entry has no launcher here.
+  const commandFor = async (app) => {
+    if (app.kind === "bundle") return ["/usr/bin/open", ["-a", app.path]];
+    if (app.kind === "desktop") {
+      const gio = await onPath("gio", env);
+      if (gio) return [gio, ["launch", app.path]];
+      const gtk = await onPath("gtk-launch", env);
+      return gtk && app.desktopId ? [gtk, [app.desktopId]] : null;
+    }
+    // Explorer opens a shortcut as the Start Menu does: its target with its own arguments. WB6
+    // keeps the shell module's open-a-path call out of the desktop app.
+    if (platform === "win32" && app.kind === "shortcut") return [path.join(env.SystemRoot || env.windir || "C:\\Windows", "explorer.exe"), [app.path]];
+    return [app.path, []];
+  };
+
   const byId = async (id) => {
     const own = readPath();
     return (await programs(own)).find((a) => a.id === id) ?? roots?.flatMap((r) => r.apps).find((a) => a.id === id) ?? null;
@@ -139,26 +166,20 @@ export function createSystemApps({ file, cacheFile, iconDir, platform, env, home
       })();
       return checking;
     },
-    async launch(id) {
+    /** Starts an app by id. With `record` (a program tab, main only) it also answers the
+     *  launched-pid record (QC1) or why there is none: `{ok, record}` or `{ok, handoff}`. */
+    async launch(id, { record = false } = {}) {
       const app = await byId(id);
       if (!app || app.missing) return { ok: false, reason: "gone" };
-      const childEnv = programEnv(env, platform);
-      let command = app.path;
-      let args = [];
-      if (app.kind === "bundle") [command, args] = ["/usr/bin/open", ["-a", app.path]];
-      else if (app.kind === "desktop") {
-        const gio = await onPath("gio", childEnv);
-        const gtk = gio ? null : await onPath("gtk-launch", childEnv);
-        if (gio) [command, args] = [gio, ["launch", app.path]];
-        else if (gtk && app.desktopId) [command, args] = [gtk, [app.desktopId]];
-        else return { ok: false, reason: "no_launcher" };
-      } else if (platform === "win32" && app.kind === "shortcut") {
-        // Explorer opens a shortcut as the Start Menu does: its target with its own arguments. WB6
-        // keeps the shell module's open-a-path call out of the desktop app.
-        [command, args] = [path.join(env.SystemRoot || env.windir || "C:\\Windows", "explorer.exe"), [app.path]];
-      }
-      const code = await run(command, args, childEnv);
-      return code === null || code === 0 ? { ok: true } : { ok: false, reason: "launch_failed" };
+      const [command, args] = (await commandFor(app)) ?? [];
+      if (!command) return { ok: false, reason: "no_launcher" };
+      const handoff = record ? handoffOf(app, command) : null;
+      const token = record && !handoff ? randomUUID() : null;
+      const after = token ? await launchTick(procDir) : null;
+      const code = await run(command, args, programEnv(env, platform, token));
+      if (code !== null && code !== 0) return { ok: false, reason: "launch_failed" };
+      if (!token) return handoff ? { ok: true, handoff } : { ok: true };
+      return { ok: true, ...(await recordLaunch({ id: app.id, name: app.name, token, after, procDir, waitMs: LAUNCH_WAIT_MS, wait })) };
     },
     /** Main only, never sent to the page: the window class a started program's window should
      *  carry (a Linux desktop entry's), null for any other kind or an unknown id. */
