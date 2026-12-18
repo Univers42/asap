@@ -103,12 +103,13 @@ describe("program capture", XVFB, () => {
     assert.deepEqual(await cardinals("_NET_WM_USER_TIME"), [0]);
   });
 
-  it("PP7e types the container as a utility window so the window switcher offers only the host", async () => {
+  it("PP7e keeps the container out of the window switcher as a dialog, which KWin never hides for an inactive host", async () => {
     rig.launching(() => rig.program());
     assert.deepEqual(await panes.open("t1", "app"), { ok: true });
     const [box] = await rig.containers();
-    const type = await rig.main.getProperty(box, await rig.wm.internAtom("_NET_WM_WINDOW_TYPE"), 4);
-    assert.deepEqual(type.values, [await rig.wm.internAtom("_NET_WM_WINDOW_TYPE_UTILITY")]);
+    const atoms = async (name) => (await rig.main.getProperty(box, await rig.wm.internAtom(name), 4)).values;
+    assert.deepEqual(await atoms("_NET_WM_WINDOW_TYPE"), [await rig.wm.internAtom("_NET_WM_WINDOW_TYPE_DIALOG")]);
+    assert.ok((await atoms("_NET_WM_STATE")).includes(await rig.wm.internAtom("_KDE_NET_WM_STATE_SKIP_SWITCHER")));
   });
 });
 

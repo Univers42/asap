@@ -26,9 +26,11 @@ case_pp9_dialog() {
   stop_harness
 }
 
-# PP9: a third program raised over ASAP goes above the container too.
+# PP9: a third program raised over ASAP goes above the container too, and the pane stays drawn
+# while it is active: KWin hides a utility window 200 ms after its main window stops being active
+# (VS Code's pane went blank behind a KWallet prompt, sweep of 0.6.110), so it is read at 0.6 s.
 case_pp9_raise() {
-  local n="$1" out="$2" k3="$RUN_TMP/k3.txt" i w3 bp p3 p
+  local n="$1" out="$2" k3="$RUN_TMP/k3.txt" i w3 bp p3 p bv pv
   : >"$k3"
   node "$DIR/keylog.mjs" --x 350 --y 250 --w 360 --h 240 --class keylog3 >"$k3" 2>/dev/null &
   p=$!; PIDS+=("$p")
@@ -36,13 +38,17 @@ case_pp9_raise() {
   w3="$(xdotool search --classname '^keylog3$' 2>/dev/null | head -1)"
   keylog_harness || { echo "run=0 FAIL setup" >>"$out"; return; }
   for i in $(seq "$n"); do
+    pv=0; is_viewable "$BOX" && pv=1
     xdotool windowactivate "$w3" 2>/dev/null
     sleep 0.15
     bp="$(stacking_pos "$BOX")"; p3="$(stacking_pos "${w3:-0}")"
+    sleep 0.45
+    bv=0; is_viewable "$BOX" && bv=1
     [ "$i" -eq 1 ] && shot "pp9-raise-1.png"
-    verdict "$out" "run=$i" "$([ "$p3" -gt "$bp" ] && [ "$bp" -gt 0 ] && echo 1 || echo 0)" "third_pos=$p3 box_pos=$bp"
+    verdict "$out" "run=$i" "$([ "$p3" -gt "$bp" ] && [ "$bp" -gt 0 ] && [ "$bv" -eq 1 ] && echo 1 || echo 0)" \
+      "third_pos=$p3 box_pos=$bp box_viewable_before=$pv box_viewable=$bv active=$(active_win) third=$w3"
     xdotool windowactivate "$HOST" 2>/dev/null
-    sleep 0.1
+    sleep 0.5
   done
   kill "$p" 2>/dev/null
   stop_harness
