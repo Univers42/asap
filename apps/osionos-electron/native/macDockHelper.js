@@ -24,6 +24,13 @@ const FOLLOW_TICK_MS = 4;
 // MD19: the follow ends 100 ms after the host's last change.
 const FOLLOW_IDLE_S = 0.1;
 const MAX_COORD = 1e6;
+// Every AX call of this process gives up after this long. The system default is about 6 s, past
+// main's 1 s answer deadline (macDockClient.mjs ANSWER_MS): one call on a program still starting
+// got the helper killed as not answering, and three such deaths turned docking off (MDR8 run3,
+// VS Code, 2026-12-18). A call that gives up answers -25204, which the match reads as not ready.
+// Caveat: a program that answers AX slower than this is never docked; it is read as still starting
+// until the match's 10 s ends, then left outside.
+const AX_TIMEOUT_S = 0.25;
 
 const allowed = {};
 const lastWindows = {};
@@ -271,4 +278,5 @@ function run() {
   }
 }
 
+$.AXUIElementSetMessagingTimeout($.AXUIElementCreateSystemWide(), AX_TIMEOUT_S);
 run();

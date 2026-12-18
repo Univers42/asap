@@ -38,6 +38,8 @@ function fakeJxa({ input = [], windows = [], polls = [], axWindowsError = 0, axP
     NSRunningApplication: { runningApplicationWithProcessIdentifier: (pid) => { calls.push(["app", pid]); return { isNil: () => false, hide: true, unhide: true, hidden: false }; } },
     AXIsProcessTrusted: () => { calls.push(["trust"]); return true; },
     AXIsProcessTrustedWithOptions: () => { calls.push(["trust-prompt"]); return false; },
+    AXUIElementCreateSystemWide: () => ({ systemWide: true }),
+    AXUIElementSetMessagingTimeout: (el, seconds) => { calls.push(["ax-timeout", el, seconds]); return 0; },
     AXUIElementCreateApplication: (pid) => { calls.push(["ax-app", pid]); return { pid }; },
     AXUIElementCopyAttributeValue: (el, attr, r) => { if (attr.js === "AXWindows" && axWindowsError) return axWindowsError; if (attr.js === "AXPosition" && axPositionError) return axPositionError; r[0] = AX[attr.js]; return r[0] ? 0 : -25205; },
     AXUIElementSetAttributeValue: (el, attr) => { calls.push(["ax-set", attr.js]); return 0; },
@@ -69,6 +71,14 @@ describe("macDockHelper.js source (MD17, MD25, MD26)", () => {
       assert.doesNotMatch(args, /Ref\(/u, call);
     }
     assert.doesNotMatch(code, /AXValueCreate\([^)]*Ref\(|AXValueGetValue\([^)]*Ref\(/u);
+  });
+
+  it("every AX call gives up before main's answer deadline, set once before the first request", async () => {
+    const { ANSWER_MS } = await import("../native/macDockClient.mjs");
+    const { calls } = fakeJxa({ input: ["1 trust\n"] });
+    assert.deepEqual(calls[0], ["ax-timeout", { systemWide: true }, 0.25]);
+    assert.equal(calls.filter(([kind]) => kind === "ax-timeout").length, 1);
+    assert.ok(0.25 * 1000 * 2 < ANSWER_MS, "two timed-out calls still answer inside the deadline");
   });
 
   it("MD17 no event, key, AX action, value set, focus or activation is reachable", () => {
@@ -105,7 +115,8 @@ describe("macDockHelper.js command loop on a fake bridge", () => {
     for (const cmd of ["7 windows 42", "8 bind 42 0", "9 frame 42", "10 set 42 0 0 10 10", "11 hide 42", "12 unhide 42", "13 hidden 42", "14 follow 99 42 0 0 0 0", "15 drop 42"]) {
       assert.equal(ask(cmd).err, "pid_not_allowed", cmd);
     }
-    assert.deepEqual(calls, []);
+    // The startup timeout is set on the system-wide element, never on a program.
+    assert.deepEqual(calls.filter(([kind]) => kind !== "ax-timeout"), []);
   });
 
   it("MD25 fuzz: bad numbers, unknown commands and garbage answer an error and never throw", () => {
