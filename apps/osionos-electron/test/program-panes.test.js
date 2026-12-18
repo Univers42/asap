@@ -82,6 +82,24 @@ describe("program panes", XVFB, () => {
     assert.ok(rig.states.includes("t1:released"));
   });
 
+  // T-LP9: konsole ends its command with no prompt when asked to close (a vim edit was lost; the
+  // realwm lp9 case), so a terminal tab hands its window back running and asks nothing.
+  it("T-LP9 a closed terminal tab hands its window back to the desktop, running, and asks nothing", async () => {
+    let made;
+    rig.launching(async () => { made = await rig.program({ cls: "konsole" }); });
+    assert.deepEqual(await rig.panes.open("t1", "terminal"), { ok: true });
+    const asked = [];
+    made.x.onEvent((e) => e.type === "client" && asked.push(e.data[0]));
+    assert.deepEqual(await rig.panes.close("t1"), { released: true });
+    assert.equal((await rig.main.queryTree(made.w)).parent, rig.main.root);
+    assert.equal((await rig.main.getWindowAttributes(made.w)).mapped, true);
+    assert.ok(rig.states.includes("t1:released"));
+    assert.deepEqual(rig.panes.held(), []);
+    await rig.main.getGeometry(made.w);
+    await made.x.getGeometry(made.w);
+    assert.deepEqual(asked, [], "no WM_DELETE_WINDOW reached konsole");
+  });
+
   it("releases every held window on the way out, and a program's own exit closes its tab", async () => {
     const made = [];
     rig.launching(async () => { made.push(await rig.program()); });

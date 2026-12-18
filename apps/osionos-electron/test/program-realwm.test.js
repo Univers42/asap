@@ -70,7 +70,7 @@ const MEASURED = {
   xfwm4: { bins: ["xfwm4"], cases: ["pp7a", "pp7b", "pp7c", "pp7d", "pp9-dialog", "pp2-killA", "pp12", "pp14", "lp2a"] },
 };
 
-// T-LP9 closes a held konsole; a desktop without konsole or htop skips that case alone.
+// T-LP9 closes a held konsole running vim; a desktop without konsole or vim skips that case alone.
 const TERMINAL_CASES = ["lp9"];
 
 for (const [wm, { bins, cases }] of Object.entries(MEASURED)) {
@@ -78,7 +78,7 @@ for (const [wm, { bins, cases }] of Object.entries(MEASURED)) {
     it(`${cases.join(", ")} pass ${RUNS} times each`, { skip: whyNot(bins), timeout: 360_000 }, (t) => {
       assertGreen(runRig(t, wm, cases), cases);
     });
-    it(`${TERMINAL_CASES.join(", ")} pass ${RUNS} times each`, { skip: whyNot([...bins, "konsole", "htop"]), timeout: 360_000 }, (t) => {
+    it(`${TERMINAL_CASES.join(", ")} pass ${RUNS} times each`, { skip: whyNot([...bins, "konsole", "vim"]), timeout: 360_000 }, (t) => {
       assertGreen(runRig(t, wm, TERMINAL_CASES), TERMINAL_CASES);
     });
   });

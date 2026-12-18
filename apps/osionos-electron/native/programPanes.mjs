@@ -186,11 +186,13 @@ export function createProgramPanes({ x11, host, ownPid, launch, windowMatch, onS
   // PH8/PP10/LP5: the tab has gone. The launched process's own window is hidden and asked to close
   // (any other window is released, never asked); one still running after the grace (it asked to
   // save, or ignored the ask) goes back to the desktop. Never killed, never left hidden without a tab.
+  // A terminal is released, never asked: asked, konsole closed with no prompt and its vim lost an
+  // unsaved edit (kwin and xfwm4, 5/5; the realwm lp9 case), so what runs in it keeps running.
   async function close(tabId) {
     if (finder.stop(tabId)) return { released: true };
     const tab = tabs.get(tabId);
     if (!tab) return { released: true };
-    if (!(await isCloseTarget(x11, atoms, tab.window, tab.record, owner).catch(() => false))) {
+    if (tab.match?.terminal || !(await isCloseTarget(x11, atoms, tab.window, tab.record, owner).catch(() => false))) {
       await release(tabId);
       return { released: true };
     }
