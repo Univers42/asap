@@ -49,7 +49,8 @@ export function createProgramFinder({ x11, ownPid, launch, windowClass, isHeld, 
     const started = await launch(appId);
     if (!started?.ok) return { reason: started?.reason ?? "launch_failed" };
     const window = job.aborted ? null : await findNewWindow({ x11, atoms, before, rules: { cls, ownPid, isHeld }, job, timers, deadlineMs: findMs });
-    if (!window || job.aborted) return { reason: job.aborted ? "closed" : "opened_outside" };
+    if (job.aborted) return { reason: "closed" };
+    if (!window) return { reason: job.sawNew ? "opened_outside" : "no_new_window" };
     return { window, found: { cls, before } };
   }
 

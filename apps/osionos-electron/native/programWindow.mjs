@@ -5,7 +5,8 @@
 // as a normal top-level (no WM_TRANSIENT_FOR) of another process, carrying the entry's window
 // class. A program that opens two such windows at once, or one that maps its window under another
 // class, is left outside ("opened_outside") rather than guessed; one that never names a class is
-// never held.
+// never held. "no_new_window" means no new client at all; a window another program opened meanwhile
+// turns it into "opened_outside", and a tray-only program is not told apart from a slow one.
 
 export const ATOM_NAMES = [
   "_NET_CLIENT_LIST", "_NET_WM_PID", "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_NORMAL", "_NET_WM_WINDOW_TYPE_UTILITY",
@@ -68,7 +69,7 @@ export async function clientList(x11, atoms) {
 }
 
 /** Resolves the one new program window, or null when none or several came before `deadlineMs`
- *  or the job was aborted. A client-list change that lands while a check runs is checked again
+ *  or the job was aborted; `job.sawNew` says whether any new client came at all. A client-list change that lands while a check runs is checked again
  *  right after it, never dropped. `job.stop()` ends the search at once. */
 export function findNewWindow({ x11, atoms, before, rules, job, timers, deadlineMs }) {
   return new Promise((resolve) => {
@@ -80,6 +81,7 @@ export function findNewWindow({ x11, atoms, before, rules, job, timers, deadline
       if (busy) return void (again = true);
       busy = true;
       const fresh = (await clientList(x11, atoms).catch(() => [])).filter((w) => !before.has(w));
+      if (fresh.length) job.sawNew = true;
       const ok = [];
       for (const w of fresh) if (await isProgramWindow(x11, atoms, w, rules)) ok.push(w);
       busy = false;

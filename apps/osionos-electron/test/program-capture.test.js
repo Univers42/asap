@@ -30,6 +30,14 @@ describe("program capture", XVFB, () => {
     await expectOutside("app", { pid: [] }, "opened_outside");
   });
 
+  // A tray-only program (KNotes) shows no window at all: the page says it started with none,
+  // not that it opened in its own window.
+  it("a launch that adds no window is told apart from one whose window is refused", async () => {
+    rig.launching(async () => {});
+    assert.deepEqual(await panes.open("t1", "app"), { ok: false, reason: "no_new_window" });
+    assert.deepEqual(panes.held(), []);
+  });
+
   it("PP4 refuses a window with WM_TRANSIENT_FOR", async () => {
     await expectOutside("app", { transient: rig.host }, "opened_outside");
   });
