@@ -9,8 +9,8 @@ import { readJson, writeJson } from "./jsonStore.mjs";
 import { appId, currentDesktops, rootChanged, scanRoot, systemRoots } from "./systemAppScan.mjs";
 import { iconFor } from "./systemAppIcons.mjs";
 
-// 2: a desktop entry carries wmClass; a version-1 cache is read again once.
-const CACHE_VERSION = 2;
+// 2: a desktop entry carries wmClass; 3: and tryExec. An older cache is read again once.
+const CACHE_VERSION = 3;
 const PATH_EMPTY = Object.freeze({ folders: [], programs: [], hidden: [] });
 const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
 const isPathFile = (d) => d && strings(d.folders) && strings(d.programs) && strings(d.hidden);
@@ -36,6 +36,11 @@ const onPath = async (command, env) => {
   }
   return null;
 };
+
+// freedesktop TryExec: a name is looked up on PATH, a path must be executable; a miss hides the
+// entry. Checked on each list, never cached, so a program installed later shows at once.
+const tryExecFound = async (tryExec, env) => !tryExec
+  || (path.isAbsolute(tryExec) ? fs.access(tryExec, constants.X_OK).then(() => true, () => false) : (await onPath(tryExec, env)) !== null);
 
 // runs(command, args, env): resolves to the exit code, or null when it is still running.
 function runDetached(command, args, env) {
@@ -94,7 +99,7 @@ export function createSystemApps({ file, cacheFile, iconDir, platform, env, home
     const seen = new Set();
     const apps = [];
     for (const app of [...(await programs(own)), ...roots.flatMap((r) => r.apps.map((a) => ({ ...a, source: r.source })))]) {
-      if (seen.has(app.id)) continue;
+      if (seen.has(app.id) || !(await tryExecFound(app.tryExec, env))) continue;
       seen.add(app.id);
       apps.push({ id: app.id, name: app.name, kind: app.kind, source: app.source, hidden: hidden.has(app.id), missing: app.missing === true, removable: Boolean(app.program) });
     }

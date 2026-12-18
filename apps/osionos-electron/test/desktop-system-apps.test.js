@@ -98,6 +98,23 @@ describe("Linux desktop entries (AO112, AO118)", POSIX_ONLY, () => {
     assert.deepEqual(await apps.launch("d0000000000000000"), { ok: false, reason: "gone" });
   });
 
+  it("leaves out an entry whose TryExec is not installed, and shows it once it is", async () => {
+    const at = linuxHome("lin6");
+    const bin = path.join(at.home, "bin");
+    const tool = (name, mode) => fs.chmodSync(put(path.join(bin, name), "#!/bin/sh\n"), mode);
+    put(path.join(at.sys, "gone.desktop"), entry("Gone", "TryExec=coredumpctl"));
+    put(path.join(at.sys, "here.desktop"), entry("Here", "TryExec=here"));
+    put(path.join(at.sys, "absolute.desktop"), entry("Absolute", `TryExec=${path.join(bin, "absolute")}`));
+    tool("here", 0o755);
+    tool("absolute", 0o644);
+    at.env = { ...at.env, PATH: bin };
+    const { apps } = await service("linux", at);
+    assert.deepEqual((await apps.list()).apps.map((a) => a.name), ["Here"], "a missing name on PATH, or a path that is not executable");
+    tool("coredumpctl", 0o755);
+    fs.chmodSync(path.join(bin, "absolute"), 0o755);
+    assert.deepEqual((await apps.list()).apps.map((a) => a.name), ["Absolute", "Gone", "Here"], "checked on each list, not cached");
+  });
+
   it("refuses with no launcher rather than reading Exec", async () => {
     const at = linuxHome("lin4");
     put(path.join(at.sys, "a.desktop"), entry("Alpha"));
